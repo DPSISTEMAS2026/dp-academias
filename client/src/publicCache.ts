@@ -46,6 +46,8 @@ export async function fetchPublicJson<T>(url: string, name: string): Promise<T> 
   if (hit != null) return hit;
   const res = await fetch(url);
   const data = await res.json();
-  writePublicCache(name, data);
+  // No cachear respuestas vacías / "sin academia" para que una academia recién creada aparezca al instante
+  const isEmptyAcademy = name === 'academy' && (!data || typeof data !== 'object' || !(data as { id?: unknown }).id);
+  if (res.ok && !isEmptyAcademy) writePublicCache(name, data);
   return data as T;
 }

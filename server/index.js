@@ -380,6 +380,7 @@ const STUDENT_SOFT_CAP = 120;
 function sendPublicJson(req, res, body) {
     if (!tenantId(req)) {
         res.set('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
+        res.set('Vary', 'Origin, X-Academy-Host, X-Academy-Slug');
     } else {
         res.set('Cache-Control', 'private, no-store');
     }

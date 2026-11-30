@@ -2574,8 +2574,19 @@ app.post('/api/public/students/register', async (req, res) => {
             targetSedeId = firstSede?.id ? Number(firstSede.id) : null;
         }
 
+        const isStrictNorthside = String(academy.slug || '').toLowerCase().includes('northside');
+        const normalizeStrictDisc = (raw) => {
+            const v = String(raw || '').trim().toUpperCase();
+            if (v === 'MMA' || v === 'BJJ') return v;
+            return '';
+        };
+        const strictDiscipline = isStrictNorthside ? normalizeStrictDisc(b.discipline || b.plan) : '';
+        if (isStrictNorthside && !strictDiscipline) {
+            return res.status(400).json({ error: 'Debes seleccionar estrictamente una disciplina: BJJ o MMA.' });
+        }
+
         const fees = await loadFeesForSede(academiaId, targetSedeId);
-        const planKey = String(b.plan || 'Mensualidad').trim();
+        const planKey = isStrictNorthside ? strictDiscipline : String(b.plan || 'Mensualidad').trim();
         const feeGroup = age !== null && age < 18 ? fees.kids : fees.adults;
         const defaultSingleFee = Number(feeGroup?.['Ilimitado'] ?? feeGroup?.['2'] ?? fees.adults?.['Ilimitado'] ?? 35000);
         const monthlyFee = Number(feeGroup?.[planKey] ?? fees.adults?.[planKey] ?? defaultSingleFee);
@@ -2592,6 +2603,9 @@ app.post('/api/public/students/register', async (req, res) => {
             if (!fmName || !fmBirth) {
                 return res.status(400).json({ error: 'Cada familiar agregado debe tener nombre completo y fecha de nacimiento.' });
             }
+            if (isStrictNorthside && !normalizeStrictDisc(fm?.discipline || fm?.plan)) {
+                return res.status(400).json({ error: `Debes elegir la disciplina (BJJ o MMA) para ${fmName}.` });
+            }
         }
 
         const newId = await nextStudentIdForAcademy(academiaId);
@@ -2604,7 +2618,7 @@ app.post('/api/public/students/register', async (req, res) => {
             emergencyPhone: b.emergencyPhone,
             emergencyRelation: b.emergencyRelation,
             allergies: b.allergies,
-            discipline: b.discipline,
+            discipline: isStrictNorthside ? strictDiscipline : b.discipline,
         });
 
         const newStudent = {
@@ -2646,7 +2660,8 @@ app.post('/api/public/students/register', async (req, res) => {
             const fmBirth = String(fm.birthDate || '').trim().slice(0, 20);
             const fmAge = ageFromBirth(fmBirth);
             const fmFeeGroup = fmAge !== null && fmAge < 18 ? fees.kids : fees.adults;
-            const fmPlanKey = String(fm.plan || planKey || 'Mensualidad').trim();
+            const fmStrictDisc = isStrictNorthside ? normalizeStrictDisc(fm.discipline || fm.plan) : '';
+            const fmPlanKey = isStrictNorthside ? fmStrictDisc : String(fm.plan || planKey || 'Mensualidad').trim();
             const fmDefaultFee = Number(fmFeeGroup?.['Ilimitado'] ?? fmFeeGroup?.['2'] ?? fees.adults?.['Ilimitado'] ?? monthlyFee);
             const fmMonthlyFee = Number(fmFeeGroup?.[fmPlanKey] ?? fmFeeGroup?.[planKey] ?? fmDefaultFee);
             const fmBelt = allowedBelts.has(String(fm.belt || '').toUpperCase()) ? String(fm.belt).toUpperCase() : 'WHITE';
@@ -2685,7 +2700,7 @@ app.post('/api/public/students/register', async (req, res) => {
                     emergencyPhone: b.emergencyPhone || phone,
                     emergencyRelation: b.emergencyRelation || 'Familiar titular',
                     allergies: fm.allergies || '',
-                    discipline: fm.discipline || b.discipline || '',
+                    discipline: isStrictNorthside ? fmStrictDisc : (fm.discipline || b.discipline || ''),
                 }),
             };
 

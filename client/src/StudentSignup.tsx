@@ -14,10 +14,46 @@ type FamilyDraft = {
   gender: 'MALE' | 'FEMALE' | '';
   weight: string;
   belt: Belt;
+  discipline: string;
   allergies: string;
 };
 
-function createEmptyFamily(): FamilyDraft {
+type StrictDisciplineOption = {
+  id: 'BJJ' | 'MMA';
+  label: string;
+  subtitle: string;
+  schedule: { day: string; time: string; detail: string }[];
+};
+
+const NORTHSIDE_DISCIPLINES: StrictDisciplineOption[] = [
+  {
+    id: 'BJJ',
+    label: 'Brazilian Jiu-Jitsu (BJJ)',
+    subtitle: 'Plan mensual BJJ',
+    schedule: [
+      { day: 'Lunes', time: '20:30 hrs', detail: 'BJJ con Kimono' },
+      { day: 'Martes', time: '19:00 hrs', detail: 'BJJ' },
+      { day: 'Miércoles', time: '20:30 hrs', detail: 'BJJ con Kimono' },
+      { day: 'Jueves', time: '19:00 hrs', detail: 'BJJ NoGi' },
+      { day: 'Viernes', time: '20:00 hrs', detail: 'Solo Luchas BJJ' },
+      { day: 'Sábado', time: '10:00 hrs', detail: 'Solo Luchas' },
+    ],
+  },
+  {
+    id: 'MMA',
+    label: 'MMA',
+    subtitle: 'Plan mensual MMA',
+    schedule: [
+      { day: 'Lunes', time: '19:00 hrs', detail: 'MMA' },
+      { day: 'Martes', time: '20:30 hrs', detail: 'MMA' },
+      { day: 'Miércoles', time: '19:00 hrs', detail: 'MMA' },
+      { day: 'Jueves', time: '20:30 hrs', detail: 'MMA' },
+      { day: 'Sábado', time: '10:00 hrs', detail: 'Solo Luchas' },
+    ],
+  },
+];
+
+function createEmptyFamily(defaultDiscipline = ''): FamilyDraft {
   return {
     key: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     name: '',
@@ -26,6 +62,7 @@ function createEmptyFamily(): FamilyDraft {
     gender: '',
     weight: '',
     belt: 'WHITE',
+    discipline: defaultDiscipline,
     allergies: '',
   };
 }
@@ -144,6 +181,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
   const rawAccent = activeAcademy?.color || '#006970';
   const isDarkBrand = ['#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#09090b', '#000000', '#111111'].includes(rawAccent.toLowerCase())
     || String(activeAcademy?.slug || '').toLowerCase().includes('northside');
+  const isStrictNorthside = String(activeAcademy?.slug || '').toLowerCase().includes('northside');
   const accent = isDarkBrand && ['#dc2626', '#d91e18'].includes(rawAccent.toLowerCase()) ? '#B82626' : rawAccent;
   const academyName = activeAcademy?.name || 'la academia';
   const logoSrc = activeAcademy ? academyLogoSrc(activeAcademy, apiUrl) : '';
@@ -154,12 +192,18 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
     [feeGroup]
   );
   const isSinglePlan = planPrices.length > 0 && new Set(planPrices).size === 1;
-  const singleMonthlyPrice = isSinglePlan ? planPrices[0] : null;
+  const singleMonthlyPrice = isSinglePlan ? planPrices[0] : (feeGroup?.['Ilimitado'] || feeGroup?.['2'] || 40000);
+
+  useEffect(() => {
+    if (isStrictNorthside && discipline !== 'BJJ' && discipline !== 'MMA') {
+      setDiscipline('');
+    }
+  }, [isStrictNorthside]);
 
   const toggleFamilyDrawer = () => {
     if (!familyOpen) {
       if (familyMembers.length === 0) {
-        setFamilyMembers([createEmptyFamily()]);
+        setFamilyMembers([createEmptyFamily(isStrictNorthside ? (discipline === 'MMA' ? 'MMA' : 'BJJ') : discipline)]);
       }
       setFamilyOpen(true);
     } else {
@@ -182,11 +226,22 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setSubmitError('');
+    if (isStrictNorthside && discipline !== 'BJJ' && discipline !== 'MMA') {
+      setSubmitError('Debes seleccionar una disciplina (BJJ o MMA) antes de enviar tu registro.');
+      return;
+    }
+    const activeFamily = familyOpen
+      ? familyMembers.filter((fm) => fm.name.trim() || fm.birthDate.trim())
+      : [];
+    if (isStrictNorthside) {
+      const missingDisc = activeFamily.find((fm) => fm.discipline !== 'BJJ' && fm.discipline !== 'MMA');
+      if (missingDisc) {
+        setSubmitError(`Debes elegir la disciplina (BJJ o MMA) para ${missingDisc.name || 'el familiar agregado'}.`);
+        return;
+      }
+    }
     setSubmitting(true);
     try {
-      const activeFamily = familyOpen
-        ? familyMembers.filter((fm) => fm.name.trim() || fm.birthDate.trim())
-        : [];
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (familyToken) headers.Authorization = `Bearer ${familyToken}`;
       const res = await fetch(`${apiUrl}/api/public/students/register`, {
@@ -204,7 +259,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
           discipline,
           belt,
           sedeId: sedeId ? Number(sedeId) : undefined,
-          plan: isSinglePlan ? 'Mensualidad' : plan,
+          plan: isStrictNorthside ? discipline : (isSinglePlan ? 'Mensualidad' : plan),
           emergencyName,
           emergencyPhone,
           emergencyRelation,
@@ -222,7 +277,8 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
             weight: fm.weight ? Number(fm.weight) : undefined,
             belt: fm.belt,
             allergies: fm.allergies,
-            discipline,
+            discipline: isStrictNorthside ? fm.discipline : discipline,
+            plan: isStrictNorthside ? fm.discipline : undefined,
           })),
         }),
       });
@@ -430,10 +486,12 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                 <label className="ss-label">Peso aprox. (kg)</label>
                 <input type="number" min={15} max={250} step="0.5" className="ss-input" value={weight} onChange={(e) => setWeight(e.target.value)} placeholder="Ej: 75" />
               </div>
-              <div className="ss-field">
-                <label className="ss-label">Disciplina principal</label>
-                <input className="ss-input" value={discipline} onChange={(e) => setDiscipline(e.target.value)} placeholder="Jiu Jitsu, MMA, Kickboxing..." />
-              </div>
+              {!isStrictNorthside && (
+                <div className="ss-field">
+                  <label className="ss-label">Disciplina principal</label>
+                  <input className="ss-input" value={discipline} onChange={(e) => setDiscipline(e.target.value)} placeholder="Jiu Jitsu, MMA, Kickboxing..." />
+                </div>
+              )}
               <div className="ss-field">
                 <label className="ss-label">Cinturón / Grado actual</label>
                 <select className="ss-select" value={belt} onChange={(e) => setBelt(e.target.value as Belt)}>
@@ -445,7 +503,10 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
 
           <section className="ss-card">
             <h2 className="ss-card-title">
-              <span className="ss-step">2</span> {isSinglePlan ? 'Valor de mensualidad' : 'Sede y plan mensual'}
+              <span className="ss-step">2</span>{' '}
+              {isStrictNorthside
+                ? 'Selecciona tu disciplina y horarios *'
+                : (isSinglePlan ? 'Valor de mensualidad' : 'Sede y plan mensual')}
             </h2>
             {(info?.sedes?.length || 0) > 1 && (
               <div className="ss-field" style={{ marginBottom: '1rem' }}>
@@ -457,7 +518,49 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                 </select>
               </div>
             )}
-            {isSinglePlan && singleMonthlyPrice ? (
+            {isStrictNorthside ? (
+              <>
+                <p style={{ margin: '0 0 1rem', fontSize: '0.86rem', color: '#475569', lineHeight: 1.5 }}>
+                  Elige la disciplina en la que te inscribes (<strong>BJJ</strong> o <strong>MMA</strong>). Cada disciplina tiene su propio horario y una mensualidad de <strong>${clp.format(singleMonthlyPrice)} / mes</strong>.
+                </p>
+                <div className="ss-disciplines">
+                  {NORTHSIDE_DISCIPLINES.map((disc) => {
+                    const selected = discipline === disc.id;
+                    return (
+                      <button
+                        type="button"
+                        key={disc.id}
+                        onClick={() => setDiscipline(disc.id)}
+                        className={`ss-disc-card${selected ? ' is-selected' : ''}`}
+                      >
+                        <div className="ss-disc-head">
+                          <div>
+                            <span className="ss-disc-tag">{disc.subtitle}</span>
+                            <div className="ss-disc-name">{disc.label}</div>
+                          </div>
+                          <div className="ss-disc-price">
+                            <strong>${clp.format(singleMonthlyPrice)}</strong>
+                            <span>/ mes</span>
+                          </div>
+                        </div>
+                        <div className="ss-disc-schedule">
+                          <div className="ss-disc-schedule-title">Horarios definidos</div>
+                          {disc.schedule.map((row) => (
+                            <div key={`${disc.id}-${row.day}`} className="ss-disc-row">
+                              <b>{row.day}</b>
+                              <span>{row.time} · {row.detail}</span>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="ss-disc-check">
+                          {selected ? '✓ Disciplina seleccionada' : 'Tocar para seleccionar esta disciplina'}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            ) : isSinglePlan && singleMonthlyPrice ? (
               <div className="ss-single-fee">
                 <div>
                   <div className="ss-single-fee-label">Mensualidad {academyName}</div>
@@ -593,6 +696,21 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                             placeholder="Ej: 38"
                           />
                         </div>
+                        {isStrictNorthside && (
+                          <div className="ss-field">
+                            <label className="ss-label">Disciplina *</label>
+                            <select
+                              required={familyOpen}
+                              className="ss-select"
+                              value={fm.discipline}
+                              onChange={(e) => updateFamilyMember(fm.key, { discipline: e.target.value })}
+                            >
+                              <option value="">Seleccionar disciplina…</option>
+                              <option value="BJJ">BJJ — Brazilian Jiu-Jitsu (${clp.format(singleMonthlyPrice)} / mes)</option>
+                              <option value="MMA">MMA (${clp.format(singleMonthlyPrice)} / mes)</option>
+                            </select>
+                          </div>
+                        )}
                         <div className="ss-field">
                           <label className="ss-label">Cinturón / Grado actual</label>
                           <select
@@ -621,7 +739,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                   <button
                     type="button"
                     className="ss-family-add-btn"
-                    onClick={() => setFamilyMembers((prev) => [...prev, createEmptyFamily()])}
+                    onClick={() => setFamilyMembers((prev) => [...prev, createEmptyFamily(isStrictNorthside ? (discipline === 'MMA' ? 'MMA' : 'BJJ') : discipline)])}
                   >
                     <Plus size={15} /> Agregar otro familiar
                   </button>

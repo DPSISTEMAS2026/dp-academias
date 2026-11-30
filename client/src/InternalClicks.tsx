@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Copy, ExternalLink, Link2, Plus, RefreshCw, ShieldCheck } from 'lucide-react';
+import { Copy, ExternalLink, Link2, Lock, Plus, RefreshCw, ShieldCheck } from 'lucide-react';
 import { BRAND, appPath } from './brand';
+import './Onboarding.css';
 
 type ClickRow = {
   id: string;
@@ -111,7 +112,7 @@ export default function InternalClicks({ apiUrl }: Props) {
     })
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
-        if (res.status === 401) throw new Error('Clave inválida para gestión interna (revisa INTERNAL_KEY / TELEMETRY_KEY).');
+        if (res.status === 401) throw new Error('Clave inválida para gestión interna.');
         if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
         setLinks(Array.isArray(data.links) ? data.links : []);
         setSubmissions(Array.isArray(data.submissions) ? data.submissions : []);
@@ -129,6 +130,7 @@ export default function InternalClicks({ apiUrl }: Props) {
   };
 
   useEffect(() => {
+    document.title = `Control interno | ${BRAND.companyShort}`;
     if (!key) return;
     loadAll(key);
     const t = window.setInterval(() => loadAll(key), 20000);
@@ -218,222 +220,193 @@ export default function InternalClicks({ apiUrl }: Props) {
     }
   };
 
-  const cardStyle = {
-    background: '#151c1a',
-    border: '1px solid #243330',
-    borderRadius: 14,
-    padding: '1.1rem',
-  } as const;
-
-  const inputStyle = {
-    width: '100%',
-    boxSizing: 'border-box' as const,
-    padding: '0.68rem 0.85rem',
-    borderRadius: 10,
-    border: '1px solid #2a3b38',
-    background: '#0f1412',
-    color: '#fff',
-    fontSize: 13,
-    outline: 'none',
-  };
-
   return (
-    <div data-telemetry="off" style={{ minHeight: '100vh', background: '#0f1412', color: '#e7eeec', fontFamily: 'Outfit, system-ui, sans-serif', padding: '2rem 1.2rem 3rem' }}>
-      <div style={{ maxWidth: 960, margin: '0 auto' }}>
-        <p style={{ margin: 0, fontSize: 11, letterSpacing: '0.16em', textTransform: 'uppercase', color: '#7aa3a0' }}>DP Sistemas · interno</p>
-        <h1 style={{ margin: '0.35rem 0 0.4rem', fontSize: 28, fontWeight: 700 }}>{BRAND.companyShort} · control interno</h1>
-        <p style={{ margin: '0 0 1.2rem', color: '#93a4a2', fontSize: 14 }}>Links privados de ingreso, fichas recibidas en Supabase y clics de producción.</p>
+    <div data-telemetry="off" className="dp-ob-page">
+      <header className="dp-ob-nav">
+        <div className="dp-ob-nav-inner">
+          <div className="dp-ob-brand">
+            <img src={BRAND.logoLight} alt={BRAND.companyShort} />
+            <div className="dp-ob-brand-meta">
+              <strong>{BRAND.companyShort} · Control Interno</strong>
+              <span>Gestión de ingresos, links privados y telemetría</span>
+            </div>
+          </div>
+          <span className="dp-ob-pill">
+            <Lock size={13} /> Acceso interno
+          </span>
+        </div>
+      </header>
 
+      <main className="dp-ob-shell" style={{ maxWidth: 1040 }}>
         {!unlocked && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setKey(draft.trim());
-            }}
-            style={{ display: 'flex', gap: 8, marginBottom: 18 }}
-          >
-            <input
-              type="password"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder="Clave interna"
-              style={{ flex: 1, padding: '0.75rem 0.9rem', borderRadius: 10, border: '1px solid #2a3b38', background: '#151c1a', color: '#fff' }}
-            />
-            <button type="submit" style={{ background: '#006970', color: '#fff', border: 0, borderRadius: 10, padding: '0.75rem 1rem', fontWeight: 700, cursor: 'pointer' }}>
-              Ver
-            </button>
-          </form>
+          <div className="dp-ob-card" style={{ maxWidth: 480, margin: '2.5rem auto' }}>
+            <div className="dp-ob-kicker">Acceso restringido</div>
+            <h1 style={{ margin: '0 0 0.45rem', fontSize: '1.5rem' }}>Consola interna DP Sistemas</h1>
+            <p style={{ margin: '0 0 1.2rem', color: '#475569', fontSize: '0.9rem' }}>
+              Ingresa tu clave interna para crear enlaces de ingreso, revisar fichas recibidas y ver la actividad.
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setKey(draft.trim());
+              }}
+              style={{ display: 'flex', gap: 8 }}
+            >
+              <input
+                type="password"
+                className="dp-ob-input"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder="Clave interna"
+                required
+              />
+              <button type="submit" className="dp-ob-btn dp-ob-btn-primary">
+                Entrar
+              </button>
+            </form>
+            {error && <div className="dp-ob-alert is-error" style={{ marginTop: '1rem', marginBottom: 0 }}>{error}</div>}
+          </div>
         )}
-
-        {error && <p style={{ color: '#f0a8a8', fontSize: 13, marginBottom: 12 }}>{error}</p>}
-        {notice && <p style={{ color: '#7ee0c6', fontSize: 13, marginBottom: 12 }}>{notice}</p>}
 
         {unlocked && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.8rem' }}>
+              <div className="dp-ob-tabs">
                 <button
                   type="button"
+                  className={`dp-ob-tab${tab === 'onboarding' ? ' is-active' : ''}`}
                   onClick={() => setTab('onboarding')}
-                  style={{
-                    padding: '0.55rem 0.95rem',
-                    borderRadius: 10,
-                    border: '1px solid #2a3b38',
-                    background: tab === 'onboarding' ? '#006970' : '#151c1a',
-                    color: '#fff',
-                    fontWeight: 700,
-                    fontSize: 13,
-                    cursor: 'pointer',
-                  }}
                 >
                   Links e Ingresos ({submissions.length})
                 </button>
                 <button
                   type="button"
+                  className={`dp-ob-tab${tab === 'clicks' ? ' is-active' : ''}`}
                   onClick={() => setTab('clicks')}
-                  style={{
-                    padding: '0.55rem 0.95rem',
-                    borderRadius: 10,
-                    border: '1px solid #2a3b38',
-                    background: tab === 'clicks' ? '#006970' : '#151c1a',
-                    color: '#fff',
-                    fontWeight: 700,
-                    fontSize: 13,
-                    cursor: 'pointer',
-                  }}
                 >
                   Clics de producción ({rows.length})
                 </button>
               </div>
-              <button
-                type="button"
-                onClick={() => loadAll(key)}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: '#151c1a', border: '1px solid #2a3b38', color: '#b7c7c4', borderRadius: 10, padding: '0.5rem 0.85rem', fontSize: 12, cursor: 'pointer' }}
-              >
-                <RefreshCw size={14} /> Actualizar
+              <button type="button" onClick={() => loadAll(key)} className="dp-ob-btn dp-ob-btn-outline">
+                <RefreshCw size={15} /> Actualizar
               </button>
             </div>
 
+            {error && <div className="dp-ob-alert is-error" style={{ marginBottom: 0 }}>{error}</div>}
+            {notice && <div className="dp-ob-alert is-success" style={{ marginBottom: 0 }}>{notice}</div>}
+
             {activatedResult && (
-              <div style={{ ...cardStyle, borderColor: '#1f7a68', background: '#102420' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, marginBottom: 6 }}>
-                  <ShieldCheck size={17} color="#5eead4" /> Academia activada en Supabase: {activatedResult.name}
-                </div>
-                <div style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.6 }}>
-                  Dominio configurado: <code>{activatedResult.domain}</code> · Admin: <code>{activatedResult.email}</code> · Clave: <code>{activatedResult.password}</code>
+              <div className="dp-ob-alert is-info" style={{ marginBottom: 0 }}>
+                <ShieldCheck size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+                <div>
+                  <strong>Academia activada en Supabase: {activatedResult.name}</strong><br />
+                  Dominio: <code>{activatedResult.domain}</code> · Admin: <code>{activatedResult.email}</code> · Clave: <code>{activatedResult.password}</code>
                 </div>
               </div>
             )}
 
             {tab === 'onboarding' && (
               <>
-                <form onSubmit={handleCreateLink} style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 15 }}>
-                    <Link2 size={16} color="#7aa3a0" /> Crear enlace privado de ingreso (a gusto)
+                <form onSubmit={handleCreateLink} className="dp-ob-card">
+                  <div className="dp-ob-card-head">
+                    <h2 className="dp-ob-step-title">
+                      <Link2 size={18} color="#006970" /> Crear enlace privado de ingreso
+                    </h2>
+                    <span className="dp-ob-hint">Para compartir o abrir directo en reunión</span>
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.7rem' }}>
-                    <input
-                      style={inputStyle}
-                      value={linkLabel}
-                      onChange={(e) => setLinkLabel(e.target.value)}
-                      placeholder="Etiqueta (ej: Reunión martes)"
-                    />
-                    <input
-                      style={{ ...inputStyle, fontFamily: 'monospace' }}
-                      value={customToken}
-                      onChange={(e) => setCustomToken(e.target.value)}
-                      placeholder="Alias link (opcional, ej: pepes)"
-                    />
-                    <input
-                      style={inputStyle}
-                      value={academyHint}
-                      onChange={(e) => setAcademyHint(e.target.value)}
-                      placeholder="Nombre academia sugerido"
-                    />
-                    <input
-                      style={{ ...inputStyle, fontFamily: 'monospace' }}
-                      value={domainHint}
-                      onChange={(e) => setDomainHint(e.target.value)}
-                      placeholder="Dominio sugerido (ej: pepes.cl)"
-                    />
-                    <select style={inputStyle} value={expiresHours} onChange={(e) => setExpiresHours(e.target.value)}>
-                      <option value="24">Vence en 24 horas</option>
-                      <option value="168">Vence en 7 días</option>
-                      <option value="720">Vence en 30 días</option>
-                      <option value="">Sin vencimiento</option>
-                    </select>
+                  <div className="dp-ob-grid" style={{ marginBottom: '1rem' }}>
+                    <div className="dp-ob-field">
+                      <label className="dp-ob-label">Etiqueta / reunión</label>
+                      <input className="dp-ob-input" value={linkLabel} onChange={(e) => setLinkLabel(e.target.value)} placeholder="Ej: Reunión lunes — Pepes" />
+                    </div>
+                    <div className="dp-ob-field">
+                      <label className="dp-ob-label">Alias del link (opcional)</label>
+                      <input className="dp-ob-input is-mono" value={customToken} onChange={(e) => setCustomToken(e.target.value)} placeholder="ej: pepes (vacío = aleatorio)" />
+                    </div>
+                    <div className="dp-ob-field">
+                      <label className="dp-ob-label">Academia sugerida (opcional)</label>
+                      <input className="dp-ob-input" value={academyHint} onChange={(e) => setAcademyHint(e.target.value)} placeholder="Ej: Academia Pepes" />
+                    </div>
+                    <div className="dp-ob-field">
+                      <label className="dp-ob-label">Dominio sugerido (opcional)</label>
+                      <input className="dp-ob-input is-mono" value={domainHint} onChange={(e) => setDomainHint(e.target.value)} placeholder="ej: academiapepes.cl" />
+                    </div>
+                    <div className="dp-ob-field">
+                      <label className="dp-ob-label">Vigencia</label>
+                      <select className="dp-ob-select" value={expiresHours} onChange={(e) => setExpiresHours(e.target.value)}>
+                        <option value="24">24 horas</option>
+                        <option value="168">7 días</option>
+                        <option value="720">30 días</option>
+                        <option value="">Sin vencimiento</option>
+                      </select>
+                    </div>
                   </div>
-                  <div>
-                    <button
-                      type="submit"
-                      disabled={creatingLink}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: '#006970', color: '#fff', border: 0, borderRadius: 10, padding: '0.68rem 1rem', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}
-                    >
-                      <Plus size={15} /> {creatingLink ? 'Creando…' : 'Crear link privado'}
-                    </button>
-                  </div>
+                  <button type="submit" disabled={creatingLink} className="dp-ob-btn dp-ob-btn-primary">
+                    <Plus size={16} /> {creatingLink ? 'Creando…' : 'Crear link privado'}
+                  </button>
                 </form>
 
-                <div style={cardStyle}>
-                  <h2 style={{ margin: '0 0 0.85rem', fontSize: 15 }}>Links privados creados ({links.length})</h2>
-                  {links.length === 0 && <p style={{ color: '#93a4a2', fontSize: 13, margin: 0 }}>Aún no creas links privados.</p>}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                <section className="dp-ob-card">
+                  <div className="dp-ob-card-head">
+                    <h2 className="dp-ob-step-title">Links privados creados ({links.length})</h2>
+                  </div>
+                  {links.length === 0 && <p style={{ margin: 0, color: '#64748b', fontSize: '0.9rem' }}>Aún no creas links privados.</p>}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                     {links.map((item) => (
-                      <div key={item.id} style={{ padding: '0.75rem', borderRadius: 10, background: '#0f1412', border: '1px solid #22302d', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
-                        <div style={{ minWidth: 220 }}>
-                          <div style={{ fontWeight: 700, fontSize: 14 }}>
-                            {item.academy_name || item.label || item.token}{' '}
-                            <span style={{ fontSize: 11, padding: '2px 7px', borderRadius: 999, background: '#1e2c29', color: item.status === 'revoked' ? '#f0a8a8' : '#7ee0c6', marginLeft: 6 }}>
-                              {item.status}
-                            </span>
+                      <div key={item.id} className="dp-ob-list-item" style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <div style={{ minWidth: 230 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <strong style={{ fontSize: '0.96rem', color: '#0f172a' }}>{item.academy_name || item.label || item.token}</strong>
+                            <span className={`dp-ob-status is-${item.status}`}>{item.status}</span>
                           </div>
-                          <div style={{ fontSize: 12, fontFamily: 'monospace', color: '#8aa09d', marginTop: 3 }}>
+                          <div style={{ fontSize: '0.8rem', fontFamily: 'monospace', color: '#475569', marginTop: 4 }}>
                             {linkHref(item.token)}
                           </div>
                         </div>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          <button type="button" onClick={() => copyLink(item.token)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: '#1a2523', border: '1px solid #2c3d39', color: '#e7eeec', borderRadius: 8, padding: '0.45rem 0.7rem', fontSize: 12, cursor: 'pointer' }}>
-                            <Copy size={13} /> Copiar
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          <button type="button" onClick={() => copyLink(item.token)} className="dp-ob-btn dp-ob-btn-outline" style={{ padding: '0.48rem 0.8rem', fontSize: '0.8rem' }}>
+                            <Copy size={14} /> Copiar link
                           </button>
-                          <a href={linkHref(item.token)} target="_blank" rel="noopener noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: '#006970', color: '#fff', textDecoration: 'none', borderRadius: 8, padding: '0.45rem 0.7rem', fontSize: 12, fontWeight: 700 }}>
-                            <ExternalLink size={13} /> Abrir ventana
+                          <a href={linkHref(item.token)} target="_blank" rel="noopener noreferrer" className="dp-ob-btn dp-ob-btn-primary" style={{ padding: '0.48rem 0.85rem', fontSize: '0.8rem' }}>
+                            <ExternalLink size={14} /> Abrir ventana
                           </a>
-                          <button type="button" onClick={() => toggleLinkStatus(item)} style={{ background: 'transparent', border: '1px solid #2c3d39', color: '#9fb2af', borderRadius: 8, padding: '0.45rem 0.7rem', fontSize: 12, cursor: 'pointer' }}>
+                          <button type="button" onClick={() => toggleLinkStatus(item)} className="dp-ob-btn dp-ob-btn-outline" style={{ padding: '0.48rem 0.8rem', fontSize: '0.8rem', color: '#64748b' }}>
                             {item.status === 'revoked' ? 'Reactivar' : 'Revocar'}
                           </button>
                         </div>
                       </div>
                     ))}
                   </div>
-                </div>
+                </section>
 
-                <div style={cardStyle}>
-                  <h2 style={{ margin: '0 0 0.85rem', fontSize: 15 }}>Fichas recibidas en Supabase ({submissions.length})</h2>
-                  {submissions.length === 0 && <p style={{ color: '#93a4a2', fontSize: 13, margin: 0 }}>Todavía no se envía ninguna ficha desde los links privados.</p>}
+                <section className="dp-ob-card">
+                  <div className="dp-ob-card-head">
+                    <h2 className="dp-ob-step-title">Fichas recibidas en Supabase ({submissions.length})</h2>
+                  </div>
+                  {submissions.length === 0 && <p style={{ margin: 0, color: '#64748b', fontSize: '0.9rem' }}>Todavía no se envía ninguna ficha desde los links privados.</p>}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                     {submissions.map((sub) => (
-                      <div key={sub.id} style={{ padding: '0.9rem', borderRadius: 12, background: '#0f1412', border: '1px solid #22302d', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <span style={{ width: 14, height: 14, borderRadius: 4, background: sub.color || '#006970', display: 'inline-block' }} />
-                            <strong style={{ fontSize: 15 }}>{sub.academy_name}</strong>
-                            <code style={{ fontSize: 12, color: '#7aa3a0' }}>{sub.slug}</code>
-                            <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 999, background: '#1e2c29', color: sub.status === 'activated' ? '#7ee0c6' : '#f6c453' }}>
-                              {sub.status}
-                            </span>
+                      <div key={sub.id} className="dp-ob-list-item">
+                        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                            <span style={{ width: 15, height: 15, borderRadius: 4, background: sub.color || '#006970', display: 'inline-block', border: '1px solid rgba(15,23,42,0.12)' }} />
+                            <strong style={{ fontSize: '1rem', color: '#0f172a' }}>{sub.academy_name}</strong>
+                            <code style={{ fontSize: '0.8rem', color: '#006970', background: '#e6f3f4', padding: '2px 7px', borderRadius: 6 }}>{sub.slug}</code>
+                            <span className={`dp-ob-status is-${sub.status}`}>{sub.status}</span>
                           </div>
                           {sub.status !== 'activated' && (
                             <button
                               type="button"
                               disabled={activatingId === sub.id}
                               onClick={() => handleActivate(sub)}
-                              style={{ background: '#006970', color: '#fff', border: 0, borderRadius: 8, padding: '0.5rem 0.85rem', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+                              className="dp-ob-btn dp-ob-btn-primary"
+                              style={{ padding: '0.48rem 0.9rem', fontSize: '0.8rem' }}
                             >
                               {activatingId === sub.id ? 'Activando…' : 'Activar academia en Supabase'}
                             </button>
                           )}
                         </div>
-                        <div style={{ fontSize: 12.5, color: '#a8bbb8', lineHeight: 1.55 }}>
+                        <div style={{ fontSize: '0.85rem', color: '#334155', lineHeight: 1.6 }}>
                           <strong>Dominio:</strong> <code>{sub.custom_domain || '(sin definir)'}</code> · <strong>DNS:</strong> {sub.dns_owner || '-'} · <strong>Botón:</strong> {sub.cta_label} · <strong>Tema login:</strong> {sub.login_theme}<br />
                           <strong>Admin:</strong> {sub.admin_name || '-'} (<code>{sub.admin_email}</code>) · <strong>Tel:</strong> {sub.phone || '-'} · <strong>Sede:</strong> {sub.sede_name} ({sub.sede_address || 'sin dirección'})<br />
                           <strong>Cobros:</strong> {sub.payments_mode} · <strong>Plan DP:</strong> {sub.dp_plan} · <strong>Disciplina:</strong> {sub.discipline || '-'}
@@ -444,18 +417,20 @@ export default function InternalClicks({ apiUrl }: Props) {
                       </div>
                     ))}
                   </div>
-                </div>
+                </section>
               </>
             )}
 
             {tab === 'clicks' && (
-              <div>
-                <p style={{ fontSize: 13, color: '#7aa3a0' }}>{rows.length} eventos recientes · se actualiza solo</p>
-                {rows.length === 0 && <p style={{ color: '#93a4a2' }}>Todavía no hay clics en esta base.</p>}
+              <section className="dp-ob-card">
+                <div className="dp-ob-card-head">
+                  <h2 className="dp-ob-step-title">Actividad reciente ({rows.length})</h2>
+                </div>
+                {rows.length === 0 && <p style={{ margin: 0, color: '#64748b' }}>Todavía no hay clics en esta base.</p>}
                 {rows.map((row) => (
-                  <div key={row.id} style={{ padding: '0.85rem 0', borderTop: '1px solid #243330' }}>
-                    <div style={{ fontWeight: 700 }}>{row.label}</div>
-                    <div style={{ fontSize: 12, color: '#8aa09d', marginTop: 4 }}>
+                  <div key={row.id} style={{ padding: '0.85rem 0', borderTop: '1px solid #f1f5f9' }}>
+                    <div style={{ fontWeight: 700, color: '#0f172a' }}>{row.label}</div>
+                    <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: 4 }}>
                       {new Date(row.created_at).toLocaleString('es-CL')}
                       {row.path ? ` · ${row.path}` : ''}
                       {row.module ? ` · ${row.module}` : ''}
@@ -464,11 +439,11 @@ export default function InternalClicks({ apiUrl }: Props) {
                     </div>
                   </div>
                 ))}
-              </div>
+              </section>
             )}
           </div>
         )}
-      </div>
+      </main>
     </div>
   );
 }

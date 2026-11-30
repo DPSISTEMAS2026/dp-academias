@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CheckCircle2, Globe, Lock, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, Globe, Lock, ShieldAlert, Sparkles } from 'lucide-react';
 import { BRAND } from './brand';
+import './Onboarding.css';
 
 type LinkInfo = {
   token: string;
@@ -38,6 +39,11 @@ function slugify(raw: string) {
     .slice(0, 40);
 }
 
+function initials(name: string) {
+  const parts = (name || 'DP').trim().split(/\s+/).slice(0, 2);
+  return parts.map((p) => p[0]?.toUpperCase() || '').join('') || 'DP';
+}
+
 export default function OnboardingPublic({ token, apiUrl }: Props) {
   const [linkInfo, setLinkInfo] = useState<LinkInfo | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -45,6 +51,7 @@ export default function OnboardingPublic({ token, apiUrl }: Props) {
   const [sending, setSending] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [previewStep, setPreviewStep] = useState<'web' | 'login'>('web');
 
   const [academyName, setAcademyName] = useState('');
   const [slug, setSlug] = useState('');
@@ -81,7 +88,7 @@ export default function OnboardingPublic({ token, apiUrl }: Props) {
   const [notes, setNotes] = useState('');
 
   useEffect(() => {
-    document.title = `Ficha de Ingreso | ${BRAND.companyShort}`;
+    document.title = `Ingreso de Academia | ${BRAND.companyShort}`;
     setLoading(true);
     fetch(`${apiUrl}/api/onboarding/${encodeURIComponent(token)}`)
       .then(async (res) => {
@@ -112,6 +119,8 @@ export default function OnboardingPublic({ token, apiUrl }: Props) {
 
   const cleanDomain = customDomain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
   const previewDomain = cleanDomain || `${slug || 'tuacademia'}.cl`;
+  const displayName = academyName.trim() || 'Tu Academia';
+  const badgeIni = initials(displayName);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -158,327 +167,399 @@ export default function OnboardingPublic({ token, apiUrl }: Props) {
     }
   };
 
-  const pageWrap = {
-    minHeight: '100vh',
-    background: '#0b1014',
-    color: '#e6edf2',
-    fontFamily: 'Outfit, system-ui, -apple-system, sans-serif',
-    padding: '2rem 1rem 4rem',
-  } as const;
-
-  const cardStyle = {
-    background: '#131a20',
-    border: '1px solid #24313b',
-    borderRadius: '18px',
-    padding: '1.35rem',
-  } as const;
-
-  const inputStyle = {
-    width: '100%',
-    boxSizing: 'border-box' as const,
-    padding: '0.72rem 0.9rem',
-    borderRadius: '10px',
-    border: '1px solid #2a3944',
-    background: '#0d1318',
-    color: '#f1f5f9',
-    fontSize: '0.92rem',
-    outline: 'none',
-  };
-
-  const labelStyle = {
-    display: 'block',
-    fontSize: '0.78rem',
-    fontWeight: 600,
-    color: '#9db0be',
-    marginBottom: '0.35rem',
-  } as const;
+  const TopNav = (
+    <header className="dp-ob-nav">
+      <div className="dp-ob-nav-inner">
+        <div className="dp-ob-brand">
+          <img src={BRAND.logoLight} alt={BRAND.companyShort} />
+          <div className="dp-ob-brand-meta">
+            <strong>{BRAND.companyShort}</strong>
+            <span>Plataforma para Academias</span>
+          </div>
+        </div>
+        <span className="dp-ob-pill">
+          <Lock size={13} /> Ficha privada de ingreso
+        </span>
+      </div>
+    </header>
+  );
 
   if (loading) {
     return (
-      <div style={pageWrap}>
-        <div style={{ maxWidth: 760, margin: '3rem auto', ...cardStyle }}>Cargando ficha privada de ingreso…</div>
+      <div className="dp-ob-page">
+        {TopNav}
+        <main className="dp-ob-shell">
+          <div className="dp-ob-card">Cargando ficha de ingreso…</div>
+        </main>
       </div>
     );
   }
 
   if (loadError) {
     return (
-      <div style={pageWrap}>
-        <div style={{ maxWidth: 620, margin: '3rem auto', ...cardStyle }}>
-          <p style={{ margin: 0, fontSize: 12, textTransform: 'uppercase', letterSpacing: '0.12em', color: '#7aa3a0' }}>DP Sistemas · Enlace privado</p>
-          <h1 style={{ margin: '0.5rem 0', fontSize: 24 }}>Enlace no disponible</h1>
-          <p style={{ color: '#f3a6a6', marginBottom: 0 }}>{loadError}</p>
-        </div>
+      <div className="dp-ob-page">
+        {TopNav}
+        <main className="dp-ob-shell" style={{ maxWidth: 640 }}>
+          <div className="dp-ob-card">
+            <div className="dp-ob-kicker">Enlace privado</div>
+            <h1 style={{ margin: '0 0 0.5rem', fontSize: '1.5rem' }}>Enlace no disponible</h1>
+            <div className="dp-ob-alert is-error" style={{ marginBottom: 0 }}>{loadError}</div>
+          </div>
+        </main>
       </div>
     );
   }
 
   if (submitted) {
     return (
-      <div style={pageWrap}>
-        <div style={{ maxWidth: 660, margin: '3rem auto', ...cardStyle, textAlign: 'center', padding: '2.5rem 1.8rem' }}>
-          <CheckCircle2 size={46} color={color} style={{ margin: '0 auto 1rem' }} />
-          <h1 style={{ margin: '0 0 0.6rem', fontSize: 26 }}>¡Ficha recibida por DP Sistemas!</h1>
-          <p style={{ color: '#9db0be', lineHeight: 1.6, margin: '0 0 1.4rem' }}>
-            Guardamos toda la información de <strong>{academyName}</strong> en nuestro sistema para preparar tu sitio web y tu acceso personalizado en:
-          </p>
-          <div style={{ background: '#0d1318', border: '1px solid #24313b', borderRadius: 12, padding: '1rem', fontFamily: 'monospace', fontSize: 14 }}>
-            Sitio web: <strong>https://{previewDomain}</strong><br />
-            Acceso / Login: <strong>https://{previewDomain}/acceso</strong>
+      <div className="dp-ob-page">
+        {TopNav}
+        <main className="dp-ob-shell" style={{ maxWidth: 700 }}>
+          <div className="dp-ob-card" style={{ textAlign: 'center', padding: '2.5rem 2rem' }}>
+            <CheckCircle2 size={52} color="#006970" style={{ margin: '0 auto 1rem' }} />
+            <h1 style={{ margin: '0 0 0.65rem', fontSize: '1.75rem' }}>¡Ficha recibida con éxito!</h1>
+            <p style={{ color: '#475569', lineHeight: 1.6, margin: '0 0 1.4rem' }}>
+              Los datos de <strong>{displayName}</strong> quedaron guardados en el sistema de DP Sistemas. Así quedará configurado tu sitio y tu acceso:
+            </p>
+            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 12, padding: '1rem 1.25rem', fontFamily: 'monospace', fontSize: '0.92rem', color: '#0f172a', display: 'inline-block', textAlign: 'left' }}>
+              <div>Sitio web: <strong>https://{previewDomain}</strong></div>
+              <div style={{ marginTop: 4 }}>Acceso / Login: <strong>https://{previewDomain}/acceso</strong></div>
+            </div>
+            <p style={{ color: '#64748b', fontSize: '0.86rem', marginTop: '1.4rem', marginBottom: 0 }}>
+              El logo en alta resolución lo coordinamos directo por WhatsApp o correo ({BRAND.email}).
+            </p>
           </div>
-          <p style={{ color: '#7d93a1', fontSize: 13, marginTop: '1.3rem', marginBottom: 0 }}>
-            El logo en alta resolución lo coordinamos directo por WhatsApp o correo ({BRAND.email}).
-          </p>
-        </div>
+        </main>
       </div>
     );
   }
 
   return (
-    <div style={pageWrap}>
-      <div style={{ maxWidth: 860, margin: '0 auto' }}>
-        <header style={{ marginBottom: '1.6rem', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, letterSpacing: '0.14em', textTransform: 'uppercase', color: '#7aa3a0', fontWeight: 700 }}>
-              <Lock size={13} /> Ficha privada de ingreso · {BRAND.companyShort}
-            </div>
-            <h1 style={{ margin: '0.35rem 0 0.3rem', fontSize: 'clamp(1.5rem, 3vw, 2rem)', fontWeight: 800 }}>
-              Configuración inicial de tu academia
-            </h1>
-            <p style={{ margin: 0, color: '#9db0be', fontSize: '0.92rem' }}>
-              {linkInfo?.label ? `Referencia: ${linkInfo.label} · ` : ''}La información queda guardada directo bajo el control de DP Sistemas.
-            </p>
-          </div>
-          <img src={BRAND.logoMark} alt={BRAND.companyShort} style={{ width: 44, height: 44, objectFit: 'contain' }} />
-        </header>
+    <div className="dp-ob-page">
+      {TopNav}
+      <main className="dp-ob-shell">
+        <div className="dp-ob-hero">
+          <div className="dp-ob-kicker">Alta inicial de academia</div>
+          <h1>Configura la web y el sistema de tu academia</h1>
+          <p>
+            {linkInfo?.label ? `Referencia: ${linkInfo.label}. ` : ''}
+            Completa estos datos para preparar tu sitio web personalizado, tu acceso único en tu dominio y tu panel de gestión.
+          </p>
+        </div>
 
-        <div style={{ ...cardStyle, marginBottom: '1.2rem', borderColor: '#3b331e', background: '#191710', display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
-          <ShieldAlert size={18} color="#f6c453" style={{ flexShrink: 0, marginTop: 2 }} />
-          <div style={{ fontSize: '0.85rem', color: '#e5d4a6', lineHeight: 1.5 }}>
-            <strong>Carga de fotos deshabilitada temporalmente:</strong> este formulario no sube archivos de imagen para proteger el almacenamiento. El logo (PNG/SVG) nos lo envías aparte por WhatsApp o correo cuando activemos el sitio.
+        <div className="dp-ob-alert">
+          <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+          <div>
+            <strong>Carga de fotos deshabilitada temporalmente:</strong> este formulario no sube archivos de imagen para proteger el almacenamiento. El logo (PNG o SVG) nos lo envías aparte por WhatsApp o correo al activar tu sitio.
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
-          <section style={cardStyle}>
-            <h2 style={{ margin: '0 0 1rem', fontSize: '1.05rem' }}>1. Identidad de la academia</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.9rem' }}>
-              <div>
-                <label style={labelStyle}>Nombre oficial de la academia *</label>
-                <input
-                  required
-                  style={inputStyle}
-                  value={academyName}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setAcademyName(val);
-                    if (!slugEdited) setSlug(slugify(val));
-                  }}
-                  placeholder="Ej: Academia Pepes"
-                />
+        <form onSubmit={handleSubmit} className="dp-ob-layout">
+          <div>
+            <section className="dp-ob-card">
+              <div className="dp-ob-card-head">
+                <h2 className="dp-ob-step-title">
+                  <span className="dp-ob-step-num">1</span>
+                  Identidad visual de la academia
+                </h2>
+                <span className="dp-ob-hint">Obligatorio</span>
               </div>
-              <div>
-                <label style={labelStyle}>Identificador corto (slug) *</label>
-                <input
-                  required
-                  style={{ ...inputStyle, fontFamily: 'monospace' }}
-                  value={slug}
-                  onChange={(e) => { setSlugEdited(true); setSlug(slugify(e.target.value)); }}
-                  placeholder="ej: pepes"
-                />
+              <div className="dp-ob-grid">
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">Nombre oficial de la academia *</label>
+                  <input
+                    required
+                    className="dp-ob-input"
+                    value={academyName}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setAcademyName(val);
+                      if (!slugEdited) setSlug(slugify(val));
+                    }}
+                    placeholder="Ej: Academia Pepes"
+                  />
+                </div>
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">Identificador corto (slug) *</label>
+                  <input
+                    required
+                    className="dp-ob-input is-mono"
+                    value={slug}
+                    onChange={(e) => { setSlugEdited(true); setSlug(slugify(e.target.value)); }}
+                    placeholder="ej: pepes"
+                  />
+                </div>
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">Disciplina(s) principal(es)</label>
+                  <input className="dp-ob-input" value={discipline} onChange={(e) => setDiscipline(e.target.value)} placeholder="Ej: Jiu Jitsu, MMA, Pilates..." />
+                </div>
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">Color principal y estilo del login</label>
+                  <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                    <input
+                      type="color"
+                      value={color}
+                      onChange={(e) => setColor(e.target.value)}
+                      style={{ width: 46, height: 40, border: '1px solid #cbd5e1', borderRadius: 8, background: '#fff', cursor: 'pointer', padding: 2 }}
+                    />
+                    <input className="dp-ob-input is-mono" style={{ width: 105 }} value={color} onChange={(e) => setColor(e.target.value)} />
+                    <select className="dp-ob-select" value={loginTheme} onChange={(e) => setLoginTheme(e.target.value === 'light' ? 'light' : 'dark')}>
+                      <option value="dark">Login oscuro</option>
+                      <option value="light">Login claro</option>
+                    </select>
+                  </div>
+                </div>
               </div>
-              <div>
-                <label style={labelStyle}>Disciplina(s) principal(es)</label>
-                <input style={inputStyle} value={discipline} onChange={(e) => setDiscipline(e.target.value)} placeholder="Ej: Jiu Jitsu, MMA, Pilates..." />
+            </section>
+
+            <section className="dp-ob-card">
+              <div className="dp-ob-card-head">
+                <h2 className="dp-ob-step-title">
+                  <span className="dp-ob-step-num">2</span>
+                  Dominio del sitio y enlace de acceso
+                </h2>
+                <Globe size={18} color="#006970" />
               </div>
-              <div>
-                <label style={labelStyle}>Color principal y estilo del login</label>
-                <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                  <input type="color" value={color} onChange={(e) => setColor(e.target.value)} style={{ width: 46, height: 40, border: '1px solid #2a3944', borderRadius: 8, background: 'transparent', cursor: 'pointer' }} />
-                  <input style={{ ...inputStyle, width: 105, fontFamily: 'monospace' }} value={color} onChange={(e) => setColor(e.target.value)} />
-                  <select style={{ ...inputStyle, flex: 1 }} value={loginTheme} onChange={(e) => setLoginTheme(e.target.value === 'light' ? 'light' : 'dark')}>
-                    <option value="dark">Login oscuro</option>
-                    <option value="light">Login claro</option>
+              <div className="dp-ob-grid">
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">Dominio deseado o actual</label>
+                  <input className="dp-ob-input is-mono" value={customDomain} onChange={(e) => setCustomDomain(e.target.value)} placeholder="ej: academiapepes.cl" />
+                </div>
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">Administración del dominio / DNS</label>
+                  <select className="dp-ob-select" value={dnsOwner} onChange={(e) => setDnsOwner(e.target.value)}>
+                    <option value="dp_registra">Aún no lo tenemos / DP Sistemas lo gestiona</option>
+                    <option value="cliente_con_acceso">Ya lo tenemos — entregaremos acceso DNS a DP</option>
+                    <option value="cliente_configura">Ya lo tenemos — nosotros configuramos los DNS</option>
                   </select>
                 </div>
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">Texto del botón en tu web</label>
+                  <input className="dp-ob-input" value={ctaLabel} onChange={(e) => setCtaLabel(e.target.value)} placeholder="Ej: Acceso Alumnos / Ingresar" />
+                </div>
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">URL resultante del login</label>
+                  <input className="dp-ob-input is-mono" readOnly value={`https://${previewDomain}/acceso`} style={{ background: '#f8fafc', color: '#00585e', fontWeight: 600 }} />
+                </div>
               </div>
-            </div>
-          </section>
+            </section>
 
-          <section style={cardStyle}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', marginBottom: '1rem' }}>
-              <h2 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Globe size={17} color={color} /> 2. Dominio del sitio y acceso al sistema
-              </h2>
+            <section className="dp-ob-card">
+              <div className="dp-ob-card-head">
+                <h2 className="dp-ob-step-title">
+                  <span className="dp-ob-step-num">3</span>
+                  Administrador inicial y sede
+                </h2>
+              </div>
+              <div className="dp-ob-grid">
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">Nombre del administrador principal</label>
+                  <input className="dp-ob-input" value={adminName} onChange={(e) => setAdminName(e.target.value)} placeholder="Nombre completo" />
+                </div>
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">Correo de acceso al panel (superadmin) *</label>
+                  <input required type="email" className="dp-ob-input" value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} placeholder="admin@tuacademia.cl" />
+                </div>
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">Teléfono / WhatsApp de contacto</label>
+                  <input className="dp-ob-input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+56 9 ..." />
+                </div>
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">Nombre de la sede principal</label>
+                  <input className="dp-ob-input" value={sedeName} onChange={(e) => setSedeName(e.target.value)} />
+                </div>
+                <div className="dp-ob-field is-full">
+                  <label className="dp-ob-label">Dirección de la sede (o sedes adicionales)</label>
+                  <input className="dp-ob-input" value={sedeAddress} onChange={(e) => setSedeAddress(e.target.value)} placeholder="Calle, número, comuna" />
+                </div>
+              </div>
+            </section>
+
+            <section className="dp-ob-card">
+              <div className="dp-ob-card-head">
+                <h2 className="dp-ob-step-title">
+                  <span className="dp-ob-step-num">4</span>
+                  Planes, horarios, web y facturación
+                </h2>
+              </div>
+              <div className="dp-ob-grid" style={{ marginBottom: '1rem' }}>
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">Medios de cobro a alumnos</label>
+                  <select className="dp-ob-select" value={paymentsMode} onChange={(e) => setPaymentsMode(e.target.value)}>
+                    <option value="solo_manual">Solo Transferencia / Efectivo (registro manual)</option>
+                    <option value="manual_y_mp_academia">Transferencia + Mercado Pago (asume academia)</option>
+                    <option value="manual_y_mp_recargo">Transferencia + Mercado Pago (con recargo al alumno)</option>
+                  </select>
+                </div>
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">Modalidad Plan Academia (DP Sistemas)</label>
+                  <select className="dp-ob-select" value={dpPlan} onChange={(e) => setDpPlan(e.target.value)}>
+                    <option value="monthly">Mensual ($34.990 + IVA)</option>
+                    <option value="semiannual">Semestral ($194.900 + IVA)</option>
+                    <option value="annual">Anual ($374.900 + IVA)</option>
+                  </select>
+                </div>
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">Cantidad aprox. de alumnos activos</label>
+                  <input type="number" min={0} className="dp-ob-input" value={estimatedStudents} onChange={(e) => setEstimatedStudents(e.target.value)} placeholder="Ej: 65" />
+                </div>
+              </div>
+
+              <div className="dp-ob-grid" style={{ marginBottom: '1rem' }}>
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">Planes y valores de mensualidad</label>
+                  <textarea rows={3} className="dp-ob-textarea" value={plansSummary} onChange={(e) => setPlansSummary(e.target.value)} placeholder="Ej: 2x $30.000, 3x $38.000, Ilimitado $45.000, Kids..." />
+                </div>
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">Horario semanal base de clases</label>
+                  <textarea rows={3} className="dp-ob-textarea" value={scheduleSummary} onChange={(e) => setScheduleSummary(e.target.value)} placeholder="Días, horas, profesor y cupos aproximados" />
+                </div>
+              </div>
+
+              <div className="dp-ob-field" style={{ marginBottom: '1rem' }}>
+                <label className="dp-ob-label">Secciones para la página web pública</label>
+                <div className="dp-ob-chips">
+                  {WEB_SECTION_OPTIONS.map((item) => {
+                    const active = webSections.includes(item);
+                    return (
+                      <button
+                        type="button"
+                        key={item}
+                        onClick={() => toggleSection(item)}
+                        className={`dp-ob-chip${active ? ' is-active' : ''}`}
+                      >
+                        {active ? '✓ ' : ''}{item}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', marginBottom: '1rem', fontSize: '0.88rem', color: '#334155' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={hasStudentSpreadsheet} onChange={(e) => setHasStudentSpreadsheet(e.target.checked)} style={{ accentColor: '#006970' }} />
+                  Tenemos planilla Excel/CSV para carga inicial de alumnos
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={hasOwnTerms} onChange={(e) => setHasOwnTerms(e.target.checked)} style={{ accentColor: '#006970' }} />
+                  Tenemos reglamento / liberación de responsabilidad propio
+                </label>
+              </div>
+
+              <div className="dp-ob-grid" style={{ marginBottom: '1rem' }}>
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">Razón social facturación (opcional)</label>
+                  <input className="dp-ob-input" value={billingName} onChange={(e) => setBillingName(e.target.value)} />
+                </div>
+                <div className="dp-ob-field">
+                  <label className="dp-ob-label">RUT facturación (opcional)</label>
+                  <input className="dp-ob-input" value={billingRut} onChange={(e) => setBillingRut(e.target.value)} />
+                </div>
+              </div>
+
+              <div className="dp-ob-field">
+                <label className="dp-ob-label">Observaciones adicionales</label>
+                <textarea rows={2} className="dp-ob-textarea" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Detalles de diseño, fecha objetivo de lanzamiento, etc." />
+              </div>
+            </section>
+
+            {submitError && (
+              <div className="dp-ob-alert is-error" style={{ marginTop: '1rem' }}>{submitError}</div>
+            )}
+
+            <div style={{ marginTop: '1.25rem' }}>
+              <button type="submit" disabled={sending} className="dp-ob-btn dp-ob-btn-primary" style={{ width: '100%', padding: '0.95rem 1.4rem', fontSize: '1rem' }}>
+                {sending ? 'Guardando ficha en DP Sistemas…' : 'Enviar ficha de ingreso'}
+              </button>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.9rem' }}>
-              <div>
-                <label style={labelStyle}>Dominio deseado o actual</label>
-                <input style={{ ...inputStyle, fontFamily: 'monospace' }} value={customDomain} onChange={(e) => setCustomDomain(e.target.value)} placeholder="ej: academiapepes.cl" />
+          </div>
+
+          <aside className="dp-ob-sticky">
+            <div className="dp-ob-card">
+              <div className="dp-ob-card-head" style={{ marginBottom: '0.9rem' }}>
+                <h3 style={{ margin: 0, fontSize: '0.98rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Sparkles size={16} color="#006970" /> Vista previa en vivo
+                </h3>
+                <div className="dp-ob-tabs">
+                  <button type="button" className={`dp-ob-tab${previewStep === 'web' ? ' is-active' : ''}`} onClick={() => setPreviewStep('web')}>
+                    Web
+                  </button>
+                  <button type="button" className={`dp-ob-tab${previewStep === 'login' ? ' is-active' : ''}`} onClick={() => setPreviewStep('login')}>
+                    /acceso
+                  </button>
+                </div>
               </div>
-              <div>
-                <label style={labelStyle}>Situación del dominio / DNS</label>
-                <select style={inputStyle} value={dnsOwner} onChange={(e) => setDnsOwner(e.target.value)}>
-                  <option value="dp_registra">Aún no lo tenemos / DP Sistemas lo gestiona</option>
-                  <option value="cliente_con_acceso">Ya lo tenemos — entregaremos acceso DNS a DP</option>
-                  <option value="cliente_configura">Ya lo tenemos — nosotros configuramos los registros DNS</option>
-                </select>
+
+              <div className="dp-ob-browser">
+                <div className="dp-ob-browser-bar">
+                  <div className="dp-ob-dots"><span /><span /><span /></div>
+                  <div className="dp-ob-url">
+                    https://{previewDomain}{previewStep === 'login' ? '/acceso' : ''}
+                  </div>
+                </div>
+
+                {previewStep === 'web' ? (
+                  <div style={{ padding: '1.1rem', background: '#ffffff' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingBottom: '0.75rem', borderBottom: '1px solid #f1f5f9' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <div style={{ width: 32, height: 32, borderRadius: 8, background: color, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '0.78rem', flexShrink: 0 }}>
+                          {badgeIni}
+                        </div>
+                        <div style={{ fontWeight: 700, fontSize: '0.86rem', color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {displayName}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewStep('login')}
+                        style={{ background: color, color: '#fff', border: 0, borderRadius: 8, padding: '0.38rem 0.7rem', fontSize: '0.74rem', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                      >
+                        {ctaLabel || 'Ingresar'} →
+                      </button>
+                    </div>
+                    <div style={{ padding: '1rem 0 0.4rem' }}>
+                      <span style={{ display: 'inline-block', padding: '0.2rem 0.55rem', borderRadius: 999, background: `${color}1f`, color, fontSize: '0.7rem', fontWeight: 700 }}>
+                        {discipline || 'Tu disciplina'}
+                      </span>
+                      <div style={{ fontSize: '1.08rem', fontWeight: 800, color: '#0f172a', marginTop: '0.45rem', lineHeight: 1.25 }}>
+                        Sitio oficial de {displayName}
+                      </div>
+                      <p style={{ fontSize: '0.78rem', color: '#64748b', margin: '0.4rem 0 0', lineHeight: 1.45 }}>
+                        Portada a medida + horarios, noticias y galería conectados al sistema de gestión.
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ padding: '1.25rem', background: loginTheme === 'dark' ? '#0b0f14' : '#f8fafc', display: 'flex', justifyContent: 'center' }}>
+                    <div style={{ width: '100%', maxWidth: 270, borderRadius: 18, padding: '1.25rem', background: loginTheme === 'dark' ? '#131920' : '#ffffff', color: loginTheme === 'dark' ? '#f8fafc' : '#0f172a', border: `1px solid ${loginTheme === 'dark' ? '#24303c' : '#e2e8f0'}`, textAlign: 'center' }}>
+                      <div style={{ width: 46, height: 46, borderRadius: 12, background: color, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, margin: '0 auto 0.55rem' }}>
+                        {badgeIni}
+                      </div>
+                      <div style={{ fontSize: '0.68rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.1em', opacity: 0.72 }}>
+                        {displayName}
+                      </div>
+                      <div style={{ fontSize: '1.05rem', fontWeight: 800, margin: '0.2rem 0 0.9rem' }}>Acceso</div>
+                      <div style={{ textAlign: 'left', fontSize: '0.72rem', opacity: 0.7, marginBottom: 4 }}>Correo electrónico</div>
+                      <div style={{ padding: '0.45rem 0.65rem', borderRadius: 8, border: `1px solid ${loginTheme === 'dark' ? '#2b3947' : '#cbd5e1'}`, fontSize: '0.72rem', opacity: 0.7, textAlign: 'left', marginBottom: 8 }}>
+                        alumno@{previewDomain}
+                      </div>
+                      <div style={{ background: color, color: '#fff', padding: '0.52rem', borderRadius: 9, fontSize: '0.76rem', fontWeight: 800, marginTop: 10 }}>
+                        INICIAR SESIÓN
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
-              <div>
-                <label style={labelStyle}>Texto del botón de acceso en la web</label>
-                <input style={inputStyle} value={ctaLabel} onChange={(e) => setCtaLabel(e.target.value)} placeholder="Ej: Acceso Alumnos / Ingresar" />
-              </div>
-              <div>
-                <label style={labelStyle}>Así quedarán tus enlaces</label>
-                <div style={{ ...inputStyle, fontFamily: 'monospace', fontSize: '0.8rem', color: '#9ee0d5' }}>
-                  Web: https://{previewDomain}<br />
-                  Login: https://{previewDomain}/acceso
+
+              <div className="dp-ob-alert is-info" style={{ marginTop: '1rem', marginBottom: 0 }}>
+                <div>
+                  <strong>Todo bajo control DP:</strong> tu dominio, tus alumnos, tus pagos y tu web quedan aislados para <strong>{displayName}</strong> en nuestra plataforma.
                 </div>
               </div>
             </div>
-          </section>
-
-          <section style={cardStyle}>
-            <h2 style={{ margin: '0 0 1rem', fontSize: '1.05rem' }}>3. Administrador inicial y sede</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.9rem' }}>
-              <div>
-                <label style={labelStyle}>Nombre del administrador principal</label>
-                <input style={inputStyle} value={adminName} onChange={(e) => setAdminName(e.target.value)} placeholder="Nombre completo" />
-              </div>
-              <div>
-                <label style={labelStyle}>Correo de acceso al panel (superadmin) *</label>
-                <input required type="email" style={inputStyle} value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} placeholder="admin@tuacademia.cl" />
-              </div>
-              <div>
-                <label style={labelStyle}>Teléfono / WhatsApp de la academia</label>
-                <input style={inputStyle} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+56 9 ..." />
-              </div>
-              <div>
-                <label style={labelStyle}>Nombre de la sede principal</label>
-                <input style={inputStyle} value={sedeName} onChange={(e) => setSedeName(e.target.value)} />
-              </div>
-              <div style={{ gridColumn: '1 / -1' }}>
-                <label style={labelStyle}>Dirección de la sede (o sedes adicionales)</label>
-                <input style={inputStyle} value={sedeAddress} onChange={(e) => setSedeAddress(e.target.value)} placeholder="Calle, número, comuna" />
-              </div>
-            </div>
-          </section>
-
-          <section style={cardStyle}>
-            <h2 style={{ margin: '0 0 1rem', fontSize: '1.05rem' }}>4. Planes, horarios, web y facturación</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.9rem', marginBottom: '0.9rem' }}>
-              <div>
-                <label style={labelStyle}>Medios de cobro a alumnos</label>
-                <select style={inputStyle} value={paymentsMode} onChange={(e) => setPaymentsMode(e.target.value)}>
-                  <option value="solo_manual">Solo Transferencia / Efectivo (registro manual)</option>
-                  <option value="manual_y_mp_academia">Transferencia + Mercado Pago (asume academia)</option>
-                  <option value="manual_y_mp_recargo">Transferencia + Mercado Pago (con recargo al alumno)</option>
-                </select>
-              </div>
-              <div>
-                <label style={labelStyle}>Modalidad Plan Academia (DP Sistemas)</label>
-                <select style={inputStyle} value={dpPlan} onChange={(e) => setDpPlan(e.target.value)}>
-                  <option value="monthly">Mensual ($34.990 + IVA)</option>
-                  <option value="semiannual">Semestral ($194.900 + IVA)</option>
-                  <option value="annual">Anual ($374.900 + IVA)</option>
-                </select>
-              </div>
-              <div>
-                <label style={labelStyle}>Cantidad aprox. de alumnos activos</label>
-                <input type="number" min={0} style={inputStyle} value={estimatedStudents} onChange={(e) => setEstimatedStudents(e.target.value)} placeholder="Ej: 60" />
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '0.9rem', marginBottom: '0.9rem' }}>
-              <div>
-                <label style={labelStyle}>Planes y valores de mensualidad</label>
-                <textarea rows={3} style={inputStyle} value={plansSummary} onChange={(e) => setPlansSummary(e.target.value)} placeholder="Ej: 2x $30.000, 3x $38.000, Ilimitado $45.000, Kids..." />
-              </div>
-              <div>
-                <label style={labelStyle}>Horario semanal base de clases</label>
-                <textarea rows={3} style={inputStyle} value={scheduleSummary} onChange={(e) => setScheduleSummary(e.target.value)} placeholder="Días, horas, profesor y cupos aproximados" />
-              </div>
-            </div>
-
-            <div style={{ marginBottom: '0.9rem' }}>
-              <label style={labelStyle}>Secciones para la página web pública</label>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-                {WEB_SECTION_OPTIONS.map((item) => {
-                  const active = webSections.includes(item);
-                  return (
-                    <button
-                      type="button"
-                      key={item}
-                      onClick={() => toggleSection(item)}
-                      style={{
-                        padding: '0.45rem 0.8rem',
-                        borderRadius: 999,
-                        border: `1px solid ${active ? color : '#2a3944'}`,
-                        background: active ? `${color}28` : '#0d1318',
-                        color: active ? '#fff' : '#9db0be',
-                        fontSize: '0.8rem',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {active ? '✓ ' : ''}{item}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.2rem', marginBottom: '0.9rem', fontSize: '0.88rem' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                <input type="checkbox" checked={hasStudentSpreadsheet} onChange={(e) => setHasStudentSpreadsheet(e.target.checked)} />
-                Tenemos planilla Excel/CSV para carga inicial de alumnos
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                <input type="checkbox" checked={hasOwnTerms} onChange={(e) => setHasOwnTerms(e.target.checked)} />
-                Tenemos reglamento / liberación de responsabilidad propio
-              </label>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.9rem', marginBottom: '0.9rem' }}>
-              <div>
-                <label style={labelStyle}>Razón social / nombre facturación (opcional)</label>
-                <input style={inputStyle} value={billingName} onChange={(e) => setBillingName(e.target.value)} />
-              </div>
-              <div>
-                <label style={labelStyle}>RUT facturación (opcional)</label>
-                <input style={inputStyle} value={billingRut} onChange={(e) => setBillingRut(e.target.value)} />
-              </div>
-            </div>
-
-            <div>
-              <label style={labelStyle}>Observaciones adicionales</label>
-              <textarea rows={2} style={inputStyle} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Detalles especiales de diseño, fecha objetivo de lanzamiento, etc." />
-            </div>
-          </section>
-
-          {submitError && (
-            <div style={{ color: '#f3a6a6', fontSize: '0.9rem', fontWeight: 600 }}>{submitError}</div>
-          )}
-
-          <button
-            type="submit"
-            disabled={sending}
-            style={{
-              background: color,
-              color: '#fff',
-              border: 0,
-              borderRadius: '14px',
-              padding: '1rem 1.4rem',
-              fontWeight: 800,
-              fontSize: '1rem',
-              cursor: sending ? 'wait' : 'pointer',
-              opacity: sending ? 0.7 : 1,
-            }}
-          >
-            {sending ? 'Guardando ficha en DP Sistemas…' : 'Enviar ficha de ingreso'}
-          </button>
+          </aside>
         </form>
-      </div>
+      </main>
     </div>
   );
 }

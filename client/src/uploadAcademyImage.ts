@@ -33,10 +33,12 @@ export async function uploadAcademyImage(apiUrl: string, blob: Blob, filename = 
 
 export async function uploadAcademyDataUrl(apiUrl: string, dataUrl: string) {
   const blob = await dataUrlToBlob(dataUrl);
-  return uploadAcademyImage(apiUrl, blob);
+  const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+  return uploadAcademyImage(apiUrl, blob, `foto.${ext}`);
 }
 
-export async function uploadAcademyFile(apiUrl: string, file: File) {
-  const blob = await compressFileToBlob(file, 720, 0.72);
-  return uploadAcademyImage(apiUrl, blob, file.name.replace(/\.[^.]+$/, '') + '.jpg');
+export async function uploadAcademyFile(apiUrl: string, file: File, maxSize = 1920) {
+  const blob = await compressFileToBlob(file, maxSize, 0.86);
+  const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+  return uploadAcademyImage(apiUrl, blob, file.name.replace(/\.[^.]+$/, '') + `.${ext}`);
 }

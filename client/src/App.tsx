@@ -1184,7 +1184,7 @@ const App: React.FC = () => {
       const sWidth = C / scale;
       const sHeight = C / scale;
 
-      const TARGET_SIZE = 256;
+      const TARGET_SIZE = 512;
       const canvas = document.createElement('canvas');
       canvas.width = TARGET_SIZE;
       canvas.height = TARGET_SIZE;
@@ -1196,7 +1196,8 @@ const App: React.FC = () => {
 
       ctx.drawImage(cropImageObj, sx, sy, sWidth, sHeight, 0, 0, TARGET_SIZE, TARGET_SIZE);
 
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      const webpUrl = canvas.toDataURL('image/webp', 0.85);
+      const dataUrl = webpUrl.startsWith('data:image/webp') ? webpUrl : canvas.toDataURL('image/jpeg', 0.85);
       const avatarUrl = await uploadAcademyDataUrl(API_URL, dataUrl);
 
       const updatedStudent = { ...targetStudent, avatar: avatarUrl } as Student;

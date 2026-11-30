@@ -2872,6 +2872,7 @@ async function provisionAcademy({
         max_news: 40,
         max_gallery: 30,
         max_images: 80,
+        max_storage_bytes: 67108864,
     }).select('*').single();
     if (aErr) throw aErr;
     const { data: sedeRow, error: sErr } = await supabase.from('sedes').insert({

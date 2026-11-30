@@ -4,7 +4,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 /** Tope duro bajo los 10 GB gratis de R2. Cloudflare NO corta el cobro; lo cortamos nosotros. */
 export const DEFAULT_GLOBAL_MAX_BYTES = 8_000_000_000;
-export const DEFAULT_MAX_FILE_BYTES = 400 * 1024;
+export const DEFAULT_MAX_FILE_BYTES = 1024 * 1024;
 
 export function r2Configured() {
   return Boolean(
@@ -63,8 +63,9 @@ export async function createPresignedPut({ academiaId, bytes, contentType }) {
     throw err;
   }
   const id = randomUUID();
-  const key = `academias/${academiaId}/${id}.jpg`;
   const type = contentType || 'image/jpeg';
+  const ext = type === 'image/webp' ? 'webp' : (type === 'image/png' ? 'png' : 'jpg');
+  const key = `academias/${academiaId}/${id}.${ext}`;
   const cmd = new PutObjectCommand({
     Bucket: process.env.R2_BUCKET,
     Key: key,

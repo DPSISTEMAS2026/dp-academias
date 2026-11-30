@@ -194,16 +194,35 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
   const isSinglePlan = planPrices.length > 0 && new Set(planPrices).size === 1;
   const singleMonthlyPrice = isSinglePlan ? planPrices[0] : (feeGroup?.['Ilimitado'] || feeGroup?.['2'] || 40000);
 
+  const [selectedDisciplines, setSelectedDisciplines] = useState<('BJJ' | 'MMA')[]>([]);
+
+  const strictDisciplineValue = selectedDisciplines.length === 2
+    ? 'BJJ + MMA'
+    : (selectedDisciplines[0] || '');
+  const strictMonthlyTotal = selectedDisciplines.length === 2
+    ? singleMonthlyPrice * 2
+    : (selectedDisciplines.length === 1 ? singleMonthlyPrice : 0);
+
+  const toggleStrictDiscipline = (id: 'BJJ' | 'MMA') => {
+    setSelectedDisciplines((prev) => {
+      const next = prev.includes(id) ? prev.filter((d) => d !== id) : [...prev, id];
+      const ordered: ('BJJ' | 'MMA')[] = [];
+      if (next.includes('BJJ')) ordered.push('BJJ');
+      if (next.includes('MMA')) ordered.push('MMA');
+      return ordered;
+    });
+  };
+
   useEffect(() => {
-    if (isStrictNorthside && discipline !== 'BJJ' && discipline !== 'MMA') {
-      setDiscipline('');
+    if (isStrictNorthside) {
+      setDiscipline(strictDisciplineValue);
     }
-  }, [isStrictNorthside]);
+  }, [isStrictNorthside, strictDisciplineValue]);
 
   const toggleFamilyDrawer = () => {
     if (!familyOpen) {
       if (familyMembers.length === 0) {
-        setFamilyMembers([createEmptyFamily(isStrictNorthside ? (discipline === 'MMA' ? 'MMA' : 'BJJ') : discipline)]);
+        setFamilyMembers([createEmptyFamily(isStrictNorthside ? (strictDisciplineValue || 'BJJ') : discipline)]);
       }
       setFamilyOpen(true);
     } else {
@@ -226,17 +245,17 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setSubmitError('');
-    if (isStrictNorthside && discipline !== 'BJJ' && discipline !== 'MMA') {
-      setSubmitError('Debes seleccionar una disciplina (BJJ o MMA) antes de enviar tu registro.');
+    if (isStrictNorthside && !strictDisciplineValue) {
+      setSubmitError('Debes seleccionar al menos una disciplina (BJJ, MMA o ambas) antes de enviar tu registro.');
       return;
     }
     const activeFamily = familyOpen
       ? familyMembers.filter((fm) => fm.name.trim() || fm.birthDate.trim())
       : [];
     if (isStrictNorthside) {
-      const missingDisc = activeFamily.find((fm) => fm.discipline !== 'BJJ' && fm.discipline !== 'MMA');
+      const missingDisc = activeFamily.find((fm) => !['BJJ', 'MMA', 'BJJ + MMA'].includes(fm.discipline));
       if (missingDisc) {
-        setSubmitError(`Debes elegir la disciplina (BJJ o MMA) para ${missingDisc.name || 'el familiar agregado'}.`);
+        setSubmitError(`Debes elegir la disciplina (BJJ, MMA o ambas) para ${missingDisc.name || 'el familiar agregado'}.`);
         return;
       }
     }
@@ -521,16 +540,16 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
             {isStrictNorthside ? (
               <>
                 <p style={{ margin: '0 0 1rem', fontSize: '0.86rem', color: '#475569', lineHeight: 1.5 }}>
-                  Elige la disciplina en la que te inscribes (<strong>BJJ</strong> o <strong>MMA</strong>). Cada disciplina tiene su propio horario y una mensualidad de <strong>${clp.format(singleMonthlyPrice)} / mes</strong>.
+                  Selecciona <strong>BJJ</strong>, <strong>MMA</strong> o <strong>ambas</strong>. Cada disciplina tiene una mensualidad de <strong>${clp.format(singleMonthlyPrice)} / mes</strong> (si marcas ambas, la mensualidad es de <strong>${clp.format(singleMonthlyPrice * 2)} / mes</strong>).
                 </p>
                 <div className="ss-disciplines">
                   {NORTHSIDE_DISCIPLINES.map((disc) => {
-                    const selected = discipline === disc.id;
+                    const selected = selectedDisciplines.includes(disc.id);
                     return (
                       <button
                         type="button"
                         key={disc.id}
-                        onClick={() => setDiscipline(disc.id)}
+                        onClick={() => toggleStrictDiscipline(disc.id)}
                         className={`ss-disc-card${selected ? ' is-selected' : ''}`}
                       >
                         <div className="ss-disc-head">
@@ -553,12 +572,25 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                           ))}
                         </div>
                         <div className="ss-disc-check">
-                          {selected ? '✓ Disciplina seleccionada' : 'Tocar para seleccionar esta disciplina'}
+                          {selected ? '✓ Seleccionada (toca para quitar)' : 'Tocar para seleccionar'}
                         </div>
                       </button>
                     );
                   })}
                 </div>
+                {strictMonthlyTotal > 0 && (
+                  <div className="ss-single-fee" style={{ marginTop: '1rem' }}>
+                    <div>
+                      <div className="ss-single-fee-label">Resumen mensual titular</div>
+                      <div className="ss-single-fee-title">
+                        {selectedDisciplines.length === 2 ? 'Ambas disciplinas (BJJ + MMA)' : `Disciplina: ${strictDisciplineValue}`}
+                      </div>
+                    </div>
+                    <div className="ss-single-fee-price">
+                      ${clp.format(strictMonthlyTotal)} <small>/ mes</small>
+                    </div>
+                  </div>
+                )}
               </>
             ) : isSinglePlan && singleMonthlyPrice ? (
               <div className="ss-single-fee">
@@ -708,6 +740,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                               <option value="">Seleccionar disciplina…</option>
                               <option value="BJJ">BJJ — Brazilian Jiu-Jitsu (${clp.format(singleMonthlyPrice)} / mes)</option>
                               <option value="MMA">MMA (${clp.format(singleMonthlyPrice)} / mes)</option>
+                              <option value="BJJ + MMA">Ambas — BJJ + MMA (${clp.format(singleMonthlyPrice * 2)} / mes)</option>
                             </select>
                           </div>
                         )}

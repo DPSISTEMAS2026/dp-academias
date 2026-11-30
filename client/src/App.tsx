@@ -224,8 +224,10 @@ const App: React.FC = () => {
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     if (typeof window !== 'undefined' && isAuthRoute()) return 'auth';
     const savedMode = localStorage.getItem('viewMode') as ViewMode;
-    if (_isAppMode) return savedMode === 'app' ? 'app' : 'auth';
-    return savedMode || 'landing';
+    const hasSession = Boolean(localStorage.getItem('authToken')) && localStorage.getItem('role') !== 'guest';
+    if (_isAppMode) return savedMode === 'app' && hasSession ? 'app' : 'auth';
+    if (savedMode === 'app' && hasSession) return 'app';
+    return 'landing';
   });
   const [noticeData, setNoticeData] = useState({ 
     subject: '', 
@@ -1939,7 +1941,6 @@ const App: React.FC = () => {
                   ) : (
                     <button 
                       onClick={() => setViewMode('landing')}
-                      className="desktop-only"
                       style={{ background: 'none', border: 'none', color: 'var(--logo-green)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 800, fontSize: '0.85rem', marginBottom: '1.5rem', padding: 0 }}
                     >
                       <ChevronLeft size={16} /> Volver al inicio

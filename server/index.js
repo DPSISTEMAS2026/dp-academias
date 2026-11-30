@@ -41,7 +41,7 @@ if (FORBIDDEN_SUPABASE.some((id) => supabaseUrl.includes(id)) || (supabaseUrl &&
 }
 
 const DEMO_LOCK = process.env.DEMO_LOCK === 'true';
-const PHOTO_UPLOADS_ALLOWED = process.env.ALLOW_PHOTO_UPLOADS === 'true';
+const PHOTO_UPLOADS_ALLOWED = process.env.ALLOW_PHOTO_UPLOADS !== 'false';
 const DEMO_MSG = {
     students: 'En la demostración no se pueden borrar alumnos.',
     classes: 'En la demostración no se pueden borrar clases del horario. Sí se pueden editar o añadir.',
@@ -401,7 +401,7 @@ async function getMPClientForSede(sedeId, academiaId) {
     return null;
 }
 
-app.use(cors({ origin: true, allowedHeaders: ['Content-Type', 'Authorization', 'X-Telemetry-Key', 'X-Internal-Key', 'X-Academy-Host'], exposedHeaders: ['X-Academy-Student-Count'] }));
+app.use(cors({ origin: true, allowedHeaders: ['Content-Type', 'Authorization', 'X-Telemetry-Key', 'X-Internal-Key', 'X-Academy-Host', 'X-Academy-Slug'], exposedHeaders: ['X-Academy-Student-Count'] }));
 app.use(express.json({ limit: '400kb' }));
 app.use(express.urlencoded({ limit: '400kb', extended: true }));
 app.use(attachAuth);
@@ -3146,6 +3146,53 @@ app.post('/api/onboarding/:token', async (req, res) => {
         if (insErr) throw insErr;
         await supabase.from('academy_onboarding_links').update({ status: 'submitted' }).eq('id', link.id);
         res.status(201).json({ success: true, submission: saved });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// Descubre la(s) academia(s) asociadas a un correo para la app móvil DP Academias
+app.post('/api/auth/discover', async (req, res) => {
+    try {
+        const lowerEmail = String(req.body?.email || '').trim().toLowerCase();
+        if (!lowerEmail || !lowerEmail.includes('@')) {
+            return res.status(400).json({ error: 'Ingresa un correo electrónico válido.' });
+        }
+
+        const [adminsRes, studentsRes] = await Promise.all([
+            supabase.from('admins').select('academia_id').ilike('email', lowerEmail),
+            supabase.from('students').select('academia_id').ilike('email', lowerEmail),
+        ]);
+        if (adminsRes.error) throw adminsRes.error;
+        if (studentsRes.error) throw studentsRes.error;
+
+        const ids = Array.from(new Set([
+            ...(adminsRes.data || []).map((r) => Number(r.academia_id)),
+            ...(studentsRes.data || []).map((r) => Number(r.academia_id)),
+        ].filter((n) => Number.isFinite(n) && n > 0)));
+
+        if (!ids.length) {
+            return res.json({ academies: [] });
+        }
+
+        const { data: rows, error: aErr } = await supabase
+            .from('academias')
+            .select('id, slug, name, logo_url, color, custom_domain, status')
+            .in('id', ids)
+            .eq('status', 'active')
+            .order('id', { ascending: true });
+        if (aErr) throw aErr;
+
+        res.json({
+            academies: (rows || []).map((a) => ({
+                id: a.id,
+                slug: a.slug,
+                name: a.name,
+                logoUrl: a.logo_url || '',
+                color: a.color || '#006970',
+                customDomain: a.custom_domain || '',
+            })),
+        });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }

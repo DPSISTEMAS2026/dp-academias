@@ -1,10 +1,10 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace = "cl.ranasjiujitsu.ranapp"
+    namespace = "cl.dpsistemas.academias"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "cl.ranasjiujitsu.ranapp"
+        applicationId "cl.dpsistemas.academias"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 9

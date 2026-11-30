@@ -3,7 +3,12 @@ const TTL_MS = 10 * 60 * 1000;
 
 function cacheKey(name: string) {
   const host = typeof window !== 'undefined' ? window.location.host : '';
-  return `${PREFIX}${host}:${name}`;
+  let slug = '';
+  try {
+    const raw = typeof window !== 'undefined' ? localStorage.getItem('dp_mobile_academy') : '';
+    slug = raw ? (JSON.parse(raw)?.slug || '') : '';
+  } catch { /* ignore */ }
+  return `${PREFIX}${host}:${slug}:${name}`;
 }
 
 export function readPublicCache<T>(name: string): T | null {

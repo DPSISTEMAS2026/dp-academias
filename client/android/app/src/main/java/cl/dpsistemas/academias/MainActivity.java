@@ -1,4 +1,4 @@
-package cl.ranasjiujitsu.ranapp;
+package cl.dpsistemas.academias;
 
 import com.getcapacitor.BridgeActivity;
 

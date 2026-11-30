@@ -1,7 +1,7 @@
 import { dataUrlToBlob, compressFileToBlob } from './compressImage';
 
-export const PHOTO_UPLOADS_ALLOWED = import.meta.env.VITE_ALLOW_PHOTO_UPLOADS === 'true';
-export const PHOTO_LOCK_MESSAGE = 'La carga de fotos está bloqueada para evitar sobreconsumo en almacenamiento.';
+export const PHOTO_UPLOADS_ALLOWED = import.meta.env.VITE_ALLOW_PHOTO_UPLOADS !== 'false';
+export const PHOTO_LOCK_MESSAGE = 'La carga de fotos está temporalmente deshabilitada.';
 
 export async function uploadAcademyImage(apiUrl: string, blob: Blob, filename = 'foto.jpg') {
   if (!PHOTO_UPLOADS_ALLOWED) {

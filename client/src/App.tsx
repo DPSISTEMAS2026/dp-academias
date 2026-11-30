@@ -39,7 +39,7 @@ import type {
   ClassSlot
 } from './types';
 import { BRAND, avatarSrc, academyLogoSrc, appPath } from './brand';
-import { fetchPublicAcademy, isTenantAcademy, type PublicAcademy } from './tenant';
+import { fetchPublicAcademy, isTenantAcademy, readSavedMobileAcademy, saveMobileAcademy, type PublicAcademy } from './tenant';
 import AcademyLanding from './AcademyLanding';
 import { getCustomAcademySite } from './academies';
 import { saveAuthToken } from './authFetch';
@@ -61,6 +61,11 @@ function onboardingTokenFromPath() {
 function isAuthRoute() {
   const p = window.location.pathname.replace(/\/+$/, '') || '/';
   return p === appPath('/acceso') || p === appPath('/login');
+}
+
+function isAppRoute() {
+  const p = window.location.pathname.replace(/\/+$/, '') || '/';
+  return p === appPath('/app');
 }
 
 function isEventRoute() {
@@ -86,7 +91,7 @@ function consumeEventLoginNext() {
 }
 
 function goAuthUrl() {
-  if (isEventRoute() || isInternalRoute() || onboardingTokenFromPath()) return;
+  if (isEventRoute() || isInternalRoute() || onboardingTokenFromPath() || isAppRoute()) return;
   const next = appPath('/acceso');
   if ((window.location.pathname.replace(/\/+$/, '') || '/') !== next) {
     window.history.pushState({}, '', next);
@@ -94,7 +99,7 @@ function goAuthUrl() {
 }
 
 function goHomeUrl() {
-  if (isEventRoute() || isInternalRoute() || onboardingTokenFromPath()) return;
+  if (isEventRoute() || isInternalRoute() || onboardingTokenFromPath() || isAppRoute()) return;
   const next = appPath('/') || '/';
   if (window.location.pathname !== next) {
     window.history.pushState({}, '', next);
@@ -143,9 +148,13 @@ const _isCapacitor = typeof window !== 'undefined' && (
   window.location.href.includes('capacitor://') || 
   (window.location.hostname === 'localhost' && window.location.port === '')
 );
+const _isAppMode = _isCapacitor || (typeof window !== 'undefined' && (
+  isAppRoute() || new URLSearchParams(window.location.search).get('app') === '1'
+));
+const DEFAULT_PROD_API = 'https://dp-academias.onrender.com';
 let API_URL: string = import.meta.env.VITE_API_URL
   ? import.meta.env.VITE_API_URL
-  : 'http://localhost:3002';
+  : (_isCapacitor ? DEFAULT_PROD_API : 'http://localhost:3002');
 
 const studentPhoto = (student?: { avatar?: string | null } | null) => avatarSrc(student?.avatar, API_URL);
 
@@ -214,7 +223,9 @@ const VIDEO_CATEGORIES = [
 const App: React.FC = () => {
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     if (typeof window !== 'undefined' && isAuthRoute()) return 'auth';
-    return (localStorage.getItem('viewMode') as ViewMode) || 'landing';
+    const savedMode = localStorage.getItem('viewMode') as ViewMode;
+    if (_isAppMode) return savedMode === 'app' ? 'app' : 'auth';
+    return savedMode || 'landing';
   });
   const [noticeData, setNoticeData] = useState({ 
     subject: '', 
@@ -242,9 +253,19 @@ const App: React.FC = () => {
   });
   const [multiStudentAuthOptions, setMultiStudentAuthOptions] = useState<Student[]>([]);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
-  const [publicAcademy, setPublicAcademy] = useState<PublicAcademy | null>(null);
+  const [publicAcademy, setPublicAcademy] = useState<PublicAcademy | null>(() => (_isAppMode ? readSavedMobileAcademy() : null));
+  const [appAuthStep, setAppAuthStep] = useState<'email' | 'pick' | 'password'>(() => (
+    _isAppMode && !readSavedMobileAcademy() ? 'email' : 'password'
+  ));
+  const [discoveredAcademies, setDiscoveredAcademies] = useState<PublicAcademy[]>([]);
+  const [isDiscovering, setIsDiscovering] = useState(false);
+  const [discoverError, setDiscoverError] = useState('');
 
   useEffect(() => {
+    if (_isAppMode && !readSavedMobileAcademy()) {
+      setPublicAcademy({ marketing: true });
+      return;
+    }
     fetchPublicAcademy(API_URL).then(setPublicAcademy).catch(() => setPublicAcademy({ marketing: true }));
   }, []);
 
@@ -357,10 +378,18 @@ const App: React.FC = () => {
   };
 
   const handleLogout = () => {
+    const savedMobile = _isAppMode ? readSavedMobileAcademy() : null;
     localStorage.clear();
     localStorage.setItem('__dp_storage_version', DP_STORAGE_VERSION);
-    setViewMode('landing');
-    goHomeUrl();
+    clearPublicCache();
+    if (_isAppMode) {
+      if (savedMobile) saveMobileAcademy(savedMobile);
+      setViewMode('auth');
+      setAppAuthStep(savedMobile ? 'password' : 'email');
+    } else {
+      setViewMode('landing');
+      goHomeUrl();
+    }
     setRole('guest');
     setCurrentUser(null);
     setNoticeData({ subject: '', message: '' });
@@ -1330,6 +1359,56 @@ const App: React.FC = () => {
     }
   };
 
+  const selectAppAcademy = (academy: PublicAcademy) => {
+    saveMobileAcademy(academy);
+    clearPublicCache();
+    setPublicAcademy(academy);
+    setDiscoverError('');
+    setAppAuthStep('password');
+  };
+
+  const resetAppAcademy = () => {
+    saveMobileAcademy(null);
+    clearPublicCache();
+    setPublicAcademy({ marketing: true });
+    setDiscoveredAcademies([]);
+    setAuthPassword('');
+    setDiscoverError('');
+    setAppAuthStep('email');
+  };
+
+  const handleDiscoverAcademy = async () => {
+    const cleanEmail = authEmail.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setDiscoverError('Ingresa un correo electrónico válido.');
+      return;
+    }
+    setIsDiscovering(true);
+    setDiscoverError('');
+    try {
+      const res = await fetch(`${API_URL}/api/auth/discover`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'No se pudo consultar tu academia.');
+      const list = Array.isArray(data.academies) ? (data.academies as PublicAcademy[]) : [];
+      if (list.length === 1) {
+        selectAppAcademy(list[0]);
+      } else if (list.length > 1) {
+        setDiscoveredAcademies(list);
+        setAppAuthStep('pick');
+      } else {
+        setDiscoverError('No encontramos una academia activa asociada a ese correo. Verifica con tu academia.');
+      }
+    } catch (e: any) {
+      setDiscoverError(e?.message || 'Error de conexión al buscar tu academia.');
+    } finally {
+      setIsDiscovering(false);
+    }
+  };
+
   const handleRecoverPassword = async () => {
     if (!recoveryEmail.trim()) return;
     setRecoveryStatus('loading');
@@ -1338,7 +1417,10 @@ const App: React.FC = () => {
       const res = await fetch(`${API_URL}/api/recover-password`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: recoveryEmail.trim() })
+        body: JSON.stringify({
+          email: recoveryEmail.trim(),
+          slug: publicAcademy?.slug || undefined,
+        })
       });
       const data = await res.json();
       if (res.ok && data.success) {
@@ -1621,6 +1703,12 @@ const App: React.FC = () => {
 
   // --- RENDERING AUTH PAGE ---
   if (viewMode === 'auth') {
+    const isAppDiscover = _isAppMode && appAuthStep !== 'password';
+    const appBrandLogo = isAppDiscover ? BRAND.logoMark : academyLogoSrc(publicAcademy, API_URL);
+    const appBrandName = isAppDiscover
+      ? 'DP Academias'
+      : (isTenantAcademy(publicAcademy) ? publicAcademy.name : 'DP Sistemas y Automatizaciones');
+
     return (
       <motion.div
         key="auth"
@@ -1631,165 +1719,337 @@ const App: React.FC = () => {
         style={{ width: '100%', minHeight: '100vh', display: 'flex', flexDirection: window.innerWidth < 1024 ? 'column' : 'row', position: 'relative', overflowX: 'hidden', background: '#fff' }}>
         {/* Decorative Background for Mobile */}
         <div style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none', opacity: 0.18 }}>
-          <div style={{ position: 'absolute', top: '20%', left: '10%', width: '300px', height: '300px', background: 'var(--logo-green)', filter: 'blur(100px)', borderRadius: '50%' }} />
-          <div style={{ position: 'absolute', bottom: '20%', right: '10%', width: '300px', height: '300px', background: 'var(--logo-green)', filter: 'blur(100px)', borderRadius: '50%', opacity: 0.5 }} />
+          <div style={{ position: 'absolute', top: '20%', left: '10%', width: '300px', height: '300px', background: 'var(--logo-green)', filter: 'blur(100px)', borderRadius: '50%', transition: 'background 0.45s ease' }} />
+          <div style={{ position: 'absolute', bottom: '20%', right: '10%', width: '300px', height: '300px', background: 'var(--logo-green)', filter: 'blur(100px)', borderRadius: '50%', opacity: 0.5, transition: 'background 0.45s ease' }} />
         </div>
 
-        {/* Left Side: Branding (Hidden on small mobile if needed, but here we stack) */}
-        <motion.div 
-          initial={{ opacity: 0, x: -50 }} 
-          animate={{ opacity: 1, x: 0 }}
-          style={{ 
-            width: window.innerWidth < 1024 ? '100%' : '45%', 
-            padding: window.innerWidth < 1024 ? '3rem 2rem 1rem' : '6rem 8rem', 
-            display: 'flex', 
-            flexDirection: 'column', 
-            justifyContent: window.innerWidth < 1024 ? 'center' : 'center',
-            alignItems: window.innerWidth < 1024 ? 'center' : 'flex-start',
-            position: 'relative',
-            zIndex: 1,
-            color: '#111',
-            background: '#fff'
-          }}
-        >
-          <div style={{ position: 'relative', display: 'inline-flex', marginBottom: window.innerWidth < 1024 ? '0' : '2.5rem' }}>
-            <img src={academyLogoSrc(publicAcademy, API_URL)} alt="" style={{ width: window.innerWidth < 1024 ? '132px' : '112px', height: window.innerWidth < 1024 ? '124px' : '106px', objectFit: 'contain', display: 'block' }} />
-          </div>
-          <div className="desktop-only" style={{ width: '100%', textAlign: 'inherit', display: 'flex', flexDirection: 'column' }}>
-            <span style={{ color: 'var(--logo-green)', fontWeight: 900, letterSpacing: '0.4em', fontSize: '0.8rem', textTransform: 'uppercase', marginBottom: '1.5rem', display: 'block', marginTop: '2.5rem' }}>{isTenantAcademy(publicAcademy) ? publicAcademy.name : 'DP Sistemas y Automatizaciones'}</span>
-            <h1 style={{ fontSize: 'clamp(2.5rem, 5vw, 4.5rem)', color: '#111', marginBottom: '2rem', lineHeight: 1, letterSpacing: '-2px' }}>
-              {isTenantAcademy(publicAcademy) ? <>Entra a tu<br /><span style={{ color: 'var(--logo-green)' }}>academia.</span></> : <>Entra a la<br /><span style={{ color: 'var(--logo-green)' }}>demo.</span></>}
-            </h1>
-            <p style={{ fontSize: '1.1rem', color: 'rgba(17,17,17,0.55)', maxWidth: '400px', lineHeight: 1.6, fontWeight: 500 }}>
-              {isTenantAcademy(publicAcademy) ? 'Admin y alumnos de esta academia. El contenido público sale en la landing con widgets.' : 'Acceso habilitado por 24 horas a un correo específico, después de la reunión.'}
-            </p>
-          </div>
-        </motion.div>
-
-        {/* Right Side: Traditional Login Form */}
-        <div style={{ width: window.innerWidth < 1024 ? '100%' : '55%', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: window.innerWidth < 1024 ? '1rem' : '2rem', position: 'relative', zIndex: 1 }}>
-          <motion.div 
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="glass"
+        {/* Left Side: Branding */}
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={isAppDiscover ? 'brand-dp' : `brand-${publicAcademy?.slug || 'demo'}`}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
             style={{ 
-              width: '100%', 
-              maxWidth: '450px', 
-              padding: window.innerWidth < 768 ? '2.5rem' : '4rem', 
-              borderRadius: '3rem', 
-              background: '#fff', 
-              border: '1px solid rgba(17,17,17,0.08)',
-              backdropFilter: 'blur(40px)',
-              boxShadow: '0 24px 60px rgba(17,17,17,0.08)'
+              width: window.innerWidth < 1024 ? '100%' : '45%', 
+              padding: window.innerWidth < 1024 ? '3rem 2rem 1rem' : '6rem 8rem', 
+              display: 'flex', 
+              flexDirection: 'column', 
+              justifyContent: 'center',
+              alignItems: window.innerWidth < 1024 ? 'center' : 'flex-start',
+              position: 'relative',
+              zIndex: 1,
+              color: '#111',
+              background: '#fff'
             }}
           >
-            <div style={{ marginBottom: window.innerWidth < 1024 ? '1.5rem' : '3rem' }}>
-              <button 
-                onClick={() => setViewMode('landing')}
-                className="desktop-only"
-                style={{ background: 'none', border: 'none', color: 'var(--logo-green)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 800, fontSize: '0.85rem', marginBottom: '1.5rem', padding: 0 }}
-              >
-                <ChevronLeft size={16} /> Volver al inicio
-              </button>
-              <h2 style={{ fontSize: window.innerWidth < 1024 ? '1.8rem' : '2.5rem', color: '#111', letterSpacing: '-1px', marginBottom: '0.2rem' }}>Acceso</h2>
-              <p className="desktop-only" style={{ color: 'rgba(17,17,17,0.5)', fontSize: '0.95rem', fontWeight: 500 }}>Ingresa tus credenciales para continuar</p>
+            <div style={{ position: 'relative', display: 'inline-flex', marginBottom: window.innerWidth < 1024 ? '0.6rem' : '2.5rem' }}>
+              <img src={appBrandLogo} alt={appBrandName} style={{ width: window.innerWidth < 1024 ? '118px' : '112px', height: window.innerWidth < 1024 ? '110px' : '106px', objectFit: 'contain', display: 'block' }} />
             </div>
-
-            <form onSubmit={(e) => { e.preventDefault(); handleLogin(); }} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-                <label style={{ color: 'var(--logo-green)', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.1em' }}>Correo Electrónico</label>
-                <div style={{ position: 'relative' }}>
-                  <Mail size={18} style={{ position: 'absolute', left: '1.2rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--logo-green)' }} />
-                  <input 
-                    type="email" 
-                    placeholder="nombre@ejemplo.com" 
-                    value={authEmail}
-                    onChange={e => setAuthEmail(e.target.value)}
-                    required
-                    style={{ 
-                      width: '100%', 
-                      padding: '1.2rem 1.2rem 1.2rem 3.5rem', 
-                      background: '#f8fafc', 
-                      border: '1px solid #e2e8f0', 
-                      borderRadius: '1.2rem', 
-                      color: '#111', 
-                      fontSize: '1rem', 
-                      outline: 'none',
-                      transition: 'border-color 0.3s'
-                    }} 
-                    onFocus={(e) => e.target.style.borderColor = 'var(--logo-green)'}
-                    onBlur={(e) => e.target.style.borderColor = '#e2e8f0'}
-                  />
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <label style={{ color: 'var(--logo-green)', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.1em' }}>Contraseña</label>
-                  <button type="button" onClick={() => { setRecoveryEmail(authEmail); setRecoveryStatus('idle'); setRecoveryMessage(''); setShowRecoveryModal(true); }} style={{ background: 'none', border: 'none', color: 'var(--logo-green)', fontSize: '0.75rem', fontWeight: 800, cursor: 'pointer', padding: 0 }}>¿Olvidaste tu contraseña?</button>
-                </div>
-                <div style={{ position: 'relative' }}>
-                  <Lock size={18} style={{ position: 'absolute', left: '1.2rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--logo-green)' }} />
-                  <input 
-                    type="password" 
-                    placeholder="••••••••" 
-                    value={authPassword}
-                    onChange={e => setAuthPassword(e.target.value)}
-                    required
-                    style={{ 
-                      width: '100%', 
-                      padding: '1.2rem 1.2rem 1.2rem 3.5rem', 
-                      background: '#f8fafc', 
-                      border: '1px solid #e2e8f0', 
-                      borderRadius: '1.2rem', 
-                      color: '#111', 
-                      fontSize: '1rem', 
-                      outline: 'none',
-                      letterSpacing: '0.1em'
-                    }} 
-                    onFocus={(e) => e.target.style.borderColor = 'var(--logo-green)'}
-                    onBlur={(e) => e.target.style.borderColor = '#e2e8f0'}
-                  />
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', marginTop: '0.5rem' }}>
-                <input type="checkbox" id="remember" style={{ accentColor: 'var(--logo-green)' }} />
-                <label htmlFor="remember" style={{ color: 'rgba(17,17,17,0.65)', fontSize: '0.85rem', fontWeight: 500, cursor: 'pointer' }}>Recordarme en este equipo</label>
-              </div>
-
-              <button 
-                type="submit"
-                className="btn-primary"
-                disabled={isLoggingIn}
-                style={{ 
-                  marginTop: '1.5rem', 
-                  padding: '1.5rem', 
-                  justifyContent: 'center', 
-                  background: 'var(--logo-green)', 
-                  width: '100%', 
-                  fontSize: '1rem',
-                  borderRadius: '1.5rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.8rem',
-                  cursor: isLoggingIn ? 'wait' : 'pointer'
-                }}
-              >
-                {isLoggingIn ? (
-                  <><span className="premium-spinner" style={{ width: '18px', height: '18px', borderTopColor: '#fff', borderRightColor: 'rgba(255,255,255,0.6)' }} /> Iniciando...</>
-                ) : (
-                  'Iniciar Sesión'
-                )}
-              </button>
-            </form>
-
-            <div style={{ marginTop: '2.5rem', textAlign: 'center', borderTop: '1px solid rgba(17,17,17,0.08)', paddingTop: '2rem' }}>
-              <p style={{ color: 'rgba(17,17,17,0.45)', fontSize: '0.85rem' }}>
-                ¿Aún no eres parte de la manada? <br />
-                <a href="#contact" onClick={() => setViewMode('landing')} style={{ color: 'var(--logo-green)', fontWeight: 800, textDecoration: 'none' }}>Únete hoy mismo</a>
+            {window.innerWidth < 1024 && _isAppMode && (
+              <span style={{ color: 'var(--logo-green)', fontWeight: 900, letterSpacing: '0.18em', fontSize: '0.74rem', textTransform: 'uppercase', marginBottom: '0.25rem', textAlign: 'center' }}>
+                {appBrandName}
+              </span>
+            )}
+            <div className="desktop-only" style={{ width: '100%', textAlign: 'inherit', display: 'flex', flexDirection: 'column' }}>
+              <span style={{ color: 'var(--logo-green)', fontWeight: 900, letterSpacing: '0.4em', fontSize: '0.8rem', textTransform: 'uppercase', marginBottom: '1.5rem', display: 'block', marginTop: '2.5rem' }}>{appBrandName}</span>
+              <h1 style={{ fontSize: 'clamp(2.5rem, 5vw, 4.5rem)', color: '#111', marginBottom: '2rem', lineHeight: 1, letterSpacing: '-2px' }}>
+                {isAppDiscover
+                  ? <>Tu academia,<br /><span style={{ color: 'var(--logo-green)' }}>en un toque.</span></>
+                  : (isTenantAcademy(publicAcademy) ? <>Entra a tu<br /><span style={{ color: 'var(--logo-green)' }}>academia.</span></> : <>Entra a la<br /><span style={{ color: 'var(--logo-green)' }}>demo.</span></>)}
+              </h1>
+              <p style={{ fontSize: '1.1rem', color: 'rgba(17,17,17,0.55)', maxWidth: '400px', lineHeight: 1.6, fontWeight: 500 }}>
+                {isAppDiscover
+                  ? 'Ingresa tu correo para conectar automáticamente con el portal de tu academia.'
+                  : (isTenantAcademy(publicAcademy) ? 'Admin y alumnos de esta academia. Todo tu portal en un mismo lugar.' : 'Acceso habilitado por 24 horas a un correo específico, después de la reunión.')}
               </p>
             </div>
+          </motion.div>
+        </AnimatePresence>
+
+        {/* Right Side: Login Form / App Discovery */}
+        <div style={{ width: window.innerWidth < 1024 ? '100%' : '55%', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: window.innerWidth < 1024 ? '1rem' : '2rem', position: 'relative', zIndex: 1 }}>
+          <AnimatePresence mode="wait">
+            {_isAppMode && appAuthStep === 'email' && (
+              <motion.div
+                key="app-step-email"
+                initial={{ opacity: 0, y: 16, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -16, scale: 0.98 }}
+                transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                className="glass"
+                style={{
+                  width: '100%',
+                  maxWidth: '450px',
+                  padding: window.innerWidth < 768 ? '2.2rem' : '3.6rem',
+                  borderRadius: '3rem',
+                  background: '#fff',
+                  border: '1px solid rgba(17,17,17,0.08)',
+                  boxShadow: '0 24px 60px rgba(17,17,17,0.08)'
+                }}
+              >
+                <div style={{ marginBottom: '2rem' }}>
+                  <h2 style={{ fontSize: window.innerWidth < 1024 ? '1.7rem' : '2.2rem', color: '#111', letterSpacing: '-1px', marginBottom: '0.35rem' }}>DP Academias</h2>
+                  <p style={{ color: 'rgba(17,17,17,0.55)', fontSize: '0.92rem', fontWeight: 500, margin: 0 }}>
+                    Ingresa tu correo y te llevaremos al acceso de tu academia.
+                  </p>
+                </div>
+                <form onSubmit={(e) => { e.preventDefault(); handleDiscoverAcademy(); }} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                    <label style={{ color: 'var(--logo-green)', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.1em' }}>Correo Electrónico</label>
+                    <div style={{ position: 'relative' }}>
+                      <Mail size={18} style={{ position: 'absolute', left: '1.2rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--logo-green)' }} />
+                      <input
+                        type="email"
+                        placeholder="nombre@ejemplo.com"
+                        value={authEmail}
+                        onChange={(e) => { setAuthEmail(e.target.value); setDiscoverError(''); }}
+                        required
+                        style={{
+                          width: '100%',
+                          padding: '1.2rem 1.2rem 1.2rem 3.5rem',
+                          background: '#f8fafc',
+                          border: '1px solid #e2e8f0',
+                          borderRadius: '1.2rem',
+                          color: '#111',
+                          fontSize: '1rem',
+                          outline: 'none'
+                        }}
+                      />
+                    </div>
+                  </div>
+                  {discoverError && (
+                    <div style={{ color: '#b91c1c', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '0.9rem', padding: '0.75rem 1rem', fontSize: '0.85rem', fontWeight: 600 }}>
+                      {discoverError}
+                    </div>
+                  )}
+                  <button
+                    type="submit"
+                    className="btn-primary"
+                    disabled={isDiscovering}
+                    style={{
+                      padding: '1.35rem',
+                      justifyContent: 'center',
+                      background: 'var(--logo-green)',
+                      width: '100%',
+                      fontSize: '1rem',
+                      borderRadius: '1.4rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.8rem',
+                      cursor: isDiscovering ? 'wait' : 'pointer'
+                    }}
+                  >
+                    {isDiscovering ? 'Buscando academia…' : 'Continuar'}
+                  </button>
+                </form>
+              </motion.div>
+            )}
+
+            {_isAppMode && appAuthStep === 'pick' && (
+              <motion.div
+                key="app-step-pick"
+                initial={{ opacity: 0, y: 16, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -16, scale: 0.98 }}
+                transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                className="glass"
+                style={{
+                  width: '100%',
+                  maxWidth: '450px',
+                  padding: window.innerWidth < 768 ? '2.2rem' : '3.4rem',
+                  borderRadius: '3rem',
+                  background: '#fff',
+                  border: '1px solid rgba(17,17,17,0.08)',
+                  boxShadow: '0 24px 60px rgba(17,17,17,0.08)'
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={resetAppAcademy}
+                  style={{ background: 'none', border: 'none', color: 'var(--logo-green)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 800, fontSize: '0.85rem', marginBottom: '1.2rem', padding: 0 }}
+                >
+                  <ChevronLeft size={16} /> Cambiar correo
+                </button>
+                <h2 style={{ fontSize: '1.65rem', color: '#111', letterSpacing: '-0.5px', marginBottom: '0.4rem' }}>Elige tu academia</h2>
+                <p style={{ color: 'rgba(17,17,17,0.55)', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
+                  Tu correo ({authEmail}) está registrado en más de una academia:
+                </p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                  {discoveredAcademies.map((ac) => (
+                    <button
+                      key={ac.slug}
+                      type="button"
+                      onClick={() => selectAppAcademy(ac)}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.9rem',
+                        padding: '1rem 1.15rem',
+                        borderRadius: '1.2rem',
+                        border: `1.5px solid ${ac.color || '#006970'}`,
+                        background: '#f8fafc',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        width: '100%',
+                        color: '#111'
+                      }}
+                    >
+                      <img src={academyLogoSrc(ac, API_URL)} alt="" style={{ width: 40, height: 40, objectFit: 'contain', borderRadius: 10 }} />
+                      <div>
+                        <div style={{ fontWeight: 800, fontSize: '1rem' }}>{ac.name}</div>
+                        <div style={{ fontSize: '0.78rem', color: '#64748b' }}>{ac.customDomain || ac.slug}</div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+
+            {(!_isAppMode || appAuthStep === 'password') && (
+              <motion.div
+                key={`login-${publicAcademy?.slug || 'default'}`}
+                initial={{ opacity: 0, scale: 0.95, y: 12 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: -12 }}
+                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                className="glass"
+                style={{ 
+                  width: '100%', 
+                  maxWidth: '450px', 
+                  padding: window.innerWidth < 768 ? '2.5rem' : '4rem', 
+                  borderRadius: '3rem', 
+                  background: '#fff', 
+                  border: '1px solid rgba(17,17,17,0.08)',
+                  backdropFilter: 'blur(40px)',
+                  boxShadow: '0 24px 60px rgba(17,17,17,0.08)'
+                }}
+              >
+                <div style={{ marginBottom: window.innerWidth < 1024 ? '1.5rem' : '3rem' }}>
+                  {_isAppMode ? (
+                    <button
+                      type="button"
+                      onClick={resetAppAcademy}
+                      style={{ background: 'none', border: 'none', color: 'var(--logo-green)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 800, fontSize: '0.85rem', marginBottom: '1.2rem', padding: 0 }}
+                    >
+                      <ChevronLeft size={16} /> Cambiar correo / academia
+                    </button>
+                  ) : (
+                    <button 
+                      onClick={() => setViewMode('landing')}
+                      className="desktop-only"
+                      style={{ background: 'none', border: 'none', color: 'var(--logo-green)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 800, fontSize: '0.85rem', marginBottom: '1.5rem', padding: 0 }}
+                    >
+                      <ChevronLeft size={16} /> Volver al inicio
+                    </button>
+                  )}
+                  <h2 style={{ fontSize: window.innerWidth < 1024 ? '1.8rem' : '2.5rem', color: '#111', letterSpacing: '-1px', marginBottom: '0.2rem' }}>Acceso</h2>
+                  <p className="desktop-only" style={{ color: 'rgba(17,17,17,0.5)', fontSize: '0.95rem', fontWeight: 500 }}>
+                    {isTenantAcademy(publicAcademy) ? `Portal de ${publicAcademy.name}` : 'Ingresa tus credenciales para continuar'}
+                  </p>
+                </div>
+
+                <form onSubmit={(e) => { e.preventDefault(); handleLogin(); }} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                    <label style={{ color: 'var(--logo-green)', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.1em' }}>Correo Electrónico</label>
+                    <div style={{ position: 'relative' }}>
+                      <Mail size={18} style={{ position: 'absolute', left: '1.2rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--logo-green)' }} />
+                      <input 
+                        type="email" 
+                        placeholder="nombre@ejemplo.com" 
+                        value={authEmail}
+                        onChange={e => setAuthEmail(e.target.value)}
+                        required
+                        style={{ 
+                          width: '100%', 
+                          padding: '1.2rem 1.2rem 1.2rem 3.5rem', 
+                          background: '#f8fafc', 
+                          border: '1px solid #e2e8f0', 
+                          borderRadius: '1.2rem', 
+                          color: '#111', 
+                          fontSize: '1rem', 
+                          outline: 'none',
+                          transition: 'border-color 0.3s'
+                        }} 
+                        onFocus={(e) => e.target.style.borderColor = 'var(--logo-green)'}
+                        onBlur={(e) => e.target.style.borderColor = '#e2e8f0'}
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <label style={{ color: 'var(--logo-green)', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.1em' }}>Contraseña</label>
+                      <button type="button" onClick={() => { setRecoveryEmail(authEmail); setRecoveryStatus('idle'); setRecoveryMessage(''); setShowRecoveryModal(true); }} style={{ background: 'none', border: 'none', color: 'var(--logo-green)', fontSize: '0.75rem', fontWeight: 800, cursor: 'pointer', padding: 0 }}>¿Olvidaste tu contraseña?</button>
+                    </div>
+                    <div style={{ position: 'relative' }}>
+                      <Lock size={18} style={{ position: 'absolute', left: '1.2rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--logo-green)' }} />
+                      <input 
+                        type="password" 
+                        placeholder="••••••••" 
+                        value={authPassword}
+                        onChange={e => setAuthPassword(e.target.value)}
+                        required
+                        style={{ 
+                          width: '100%', 
+                          padding: '1.2rem 1.2rem 1.2rem 3.5rem', 
+                          background: '#f8fafc', 
+                          border: '1px solid #e2e8f0', 
+                          borderRadius: '1.2rem', 
+                          color: '#111', 
+                          fontSize: '1rem', 
+                          outline: 'none',
+                          letterSpacing: '0.1em'
+                        }} 
+                        onFocus={(e) => e.target.style.borderColor = 'var(--logo-green)'}
+                        onBlur={(e) => e.target.style.borderColor = '#e2e8f0'}
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', marginTop: '0.5rem' }}>
+                    <input type="checkbox" id="remember" style={{ accentColor: 'var(--logo-green)' }} />
+                    <label htmlFor="remember" style={{ color: 'rgba(17,17,17,0.65)', fontSize: '0.85rem', fontWeight: 500, cursor: 'pointer' }}>Recordarme en este equipo</label>
+                  </div>
+
+                  <button 
+                    type="submit"
+                    className="btn-primary"
+                    disabled={isLoggingIn}
+                    style={{ 
+                      marginTop: '1.5rem', 
+                      padding: '1.5rem', 
+                      justifyContent: 'center', 
+                      background: 'var(--logo-green)', 
+                      width: '100%', 
+                      fontSize: '1rem',
+                      borderRadius: '1.5rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.8rem',
+                      cursor: isLoggingIn ? 'wait' : 'pointer'
+                    }}
+                  >
+                    {isLoggingIn ? (
+                      <><span className="premium-spinner" style={{ width: '18px', height: '18px', borderTopColor: '#fff', borderRightColor: 'rgba(255,255,255,0.6)' }} /> Iniciando...</>
+                    ) : (
+                      'Iniciar Sesión'
+                    )}
+                  </button>
+                </form>
+
+                {!_isAppMode && (
+                  <div style={{ marginTop: '2.5rem', textAlign: 'center', borderTop: '1px solid rgba(17,17,17,0.08)', paddingTop: '2rem' }}>
+                    <p style={{ color: 'rgba(17,17,17,0.45)', fontSize: '0.85rem' }}>
+                      {isTenantAcademy(publicAcademy) ? '¿Necesitas tu acceso?' : '¿Quieres conocer la plataforma?'} <br />
+                      <a href="#inicio" onClick={(e) => { e.preventDefault(); setViewMode('landing'); }} style={{ color: 'var(--logo-green)', fontWeight: 800, textDecoration: 'none' }}>Volver al sitio</a>
+                    </p>
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
             
             {/* Multi-Student Selection Modal */}
             <AnimatePresence>
@@ -1906,7 +2166,6 @@ const App: React.FC = () => {
                 </motion.div>
               )}
             </AnimatePresence>
-          </motion.div>
         </div>
       </motion.div>
     );

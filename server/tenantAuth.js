@@ -116,9 +116,14 @@ async function fetchAcademyBySlug(supabase, slug) {
   return { data: data || null, error };
 }
 
+export function requestSlug(req) {
+  const raw = (req.get('x-academy-slug') || '').split(',')[0].trim().toLowerCase();
+  return raw.replace(/[^a-z0-9-]/g, '');
+}
+
 export async function academyByHostOrSlug(supabase, req, slugFromBody) {
   const host = requestHost(req);
-  const slug = slugFromBody || slugFromLocalHost(host);
+  const slug = slugFromBody || requestSlug(req) || slugFromLocalHost(host);
   if (slug) {
     const { data } = await fetchAcademyBySlug(supabase, slug);
     if (data) return data;

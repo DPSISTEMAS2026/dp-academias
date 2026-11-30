@@ -76,16 +76,9 @@ export default function AcademyComingSoon({ academy, apiUrl }: Props) {
       </main>
 
       <footer className="acs-footer">
-        {academy.contactEmail ? (
-          <>
-            <span>
-              Contacto: <a href={`mailto:${academy.contactEmail}`}>{academy.contactEmail}</a>
-            </span>
-            <span>·</span>
-          </>
-        ) : null}
         <span>
-          Impulsado por <a href={BRAND.site} target="_blank" rel="noopener noreferrer">{BRAND.companyShort}</a>
+          Plataforma de gestión desarrollada por{' '}
+          <a href={BRAND.site} target="_blank" rel="noopener noreferrer">{BRAND.company}</a>
         </span>
       </footer>
     </div>

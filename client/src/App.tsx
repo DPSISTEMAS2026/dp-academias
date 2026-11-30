@@ -1757,19 +1757,47 @@ const App: React.FC = () => {
     const appBrandName = isAppDiscover
       ? 'DP Academias'
       : (isTenantAcademy(publicAcademy) ? publicAcademy.name : 'DP Sistemas y Automatizaciones');
+    const rawTenantColor = (isTenantAcademy(publicAcademy) ? publicAcademy.color : '') || '';
+    const isDarkAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && (
+      ['#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#09090b', '#000000', '#111111'].includes(rawTenantColor.toLowerCase())
+      || publicAcademy.slug.toLowerCase().includes('northside')
+    );
+    const authAccent = isDarkAuth && ['#dc2626', '#d91e18'].includes(rawTenantColor.toLowerCase())
+      ? '#B82626'
+      : 'var(--logo-green)';
+    const authTransition = 'background 0.65s cubic-bezier(0.22, 1, 0.36, 1), color 0.5s ease, border-color 0.5s ease, box-shadow 0.5s ease';
+    const authPageBg = isDarkAuth ? '#040406' : '#ffffff';
+    const authLeftBg = isDarkAuth ? '#08090c' : '#ffffff';
+    const authCardBg = isDarkAuth ? 'rgba(13, 14, 18, 0.94)' : '#ffffff';
+    const authCardBorder = isDarkAuth ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(17,17,17,0.08)';
+    const authCardShadow = isDarkAuth ? '0 32px 80px rgba(0,0,0,0.65)' : '0 24px 60px rgba(17,17,17,0.08)';
+    const authInputBg = isDarkAuth ? 'rgba(255,255,255,0.05)' : '#f8fafc';
+    const authInputBorder = isDarkAuth ? 'rgba(255,255,255,0.12)' : '#e2e8f0';
+    const authText = isDarkAuth ? '#ffffff' : '#111111';
+    const authMuted = isDarkAuth ? 'rgba(255,255,255,0.58)' : 'rgba(17,17,17,0.55)';
+    const authSubtle = isDarkAuth ? 'rgba(255,255,255,0.42)' : 'rgba(17,17,17,0.48)';
 
     return (
       <motion.div
         key="auth"
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: -20 }}
-        transition={{ duration: 0.4, ease: [0.4, 0, 0.2, 1] }}
-        style={{ width: '100%', minHeight: '100vh', display: 'flex', flexDirection: window.innerWidth < 1024 ? 'column' : 'row', position: 'relative', overflowX: 'hidden', background: '#fff' }}>
-        {/* Decorative Background for Mobile */}
-        <div style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none', opacity: 0.18 }}>
-          <div style={{ position: 'absolute', top: '20%', left: '10%', width: '300px', height: '300px', background: 'var(--logo-green)', filter: 'blur(100px)', borderRadius: '50%', transition: 'background 0.45s ease' }} />
-          <div style={{ position: 'absolute', bottom: '20%', right: '10%', width: '300px', height: '300px', background: 'var(--logo-green)', filter: 'blur(100px)', borderRadius: '50%', opacity: 0.5, transition: 'background 0.45s ease' }} />
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+        style={{
+          width: '100%',
+          minHeight: '100vh',
+          display: 'flex',
+          flexDirection: window.innerWidth < 1024 ? 'column' : 'row',
+          position: 'relative',
+          overflowX: 'hidden',
+          background: authPageBg,
+          transition: authTransition,
+        }}>
+        {/* Decorative Ambient Glow */}
+        <div style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none', opacity: isDarkAuth ? 0.24 : 0.16, transition: 'opacity 0.6s ease' }}>
+          <div style={{ position: 'absolute', top: '18%', left: '8%', width: '320px', height: '320px', background: authAccent, filter: 'blur(120px)', borderRadius: '50%', transition: 'background 0.6s ease' }} />
+          <div style={{ position: 'absolute', bottom: '12%', right: '10%', width: '360px', height: '360px', background: authAccent, filter: 'blur(130px)', borderRadius: '50%', opacity: 0.65, transition: 'background 0.6s ease' }} />
         </div>
 
         {/* Left Side: Branding */}
@@ -1779,7 +1807,7 @@ const App: React.FC = () => {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -12 }}
-            transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
             style={{ 
               width: window.innerWidth < 1024 ? '100%' : '45%', 
               padding: window.innerWidth < 1024 ? '3rem 2rem 1rem' : '6rem 8rem', 
@@ -1789,26 +1817,28 @@ const App: React.FC = () => {
               alignItems: window.innerWidth < 1024 ? 'center' : 'flex-start',
               position: 'relative',
               zIndex: 1,
-              color: '#111',
-              background: '#fff'
+              color: authText,
+              background: authLeftBg,
+              borderRight: window.innerWidth >= 1024 && isDarkAuth ? '1px solid rgba(255,255,255,0.06)' : 'none',
+              transition: authTransition,
             }}
           >
-            <div style={{ position: 'relative', display: 'inline-flex', marginBottom: window.innerWidth < 1024 ? '0.6rem' : '2.5rem' }}>
-              <img src={appBrandLogo} alt={appBrandName} style={{ width: window.innerWidth < 1024 ? '118px' : '112px', height: window.innerWidth < 1024 ? '110px' : '106px', objectFit: 'contain', display: 'block' }} />
+            <div style={{ position: 'relative', display: 'inline-flex', marginBottom: window.innerWidth < 1024 ? '0.6rem' : '2.2rem' }}>
+              <img src={appBrandLogo} alt={appBrandName} style={{ width: window.innerWidth < 1024 ? '128px' : '124px', height: window.innerWidth < 1024 ? '120px' : '116px', objectFit: 'contain', display: 'block' }} />
             </div>
             {window.innerWidth < 1024 && _isAppMode && (
-              <span style={{ color: 'var(--logo-green)', fontWeight: 900, letterSpacing: '0.18em', fontSize: '0.74rem', textTransform: 'uppercase', marginBottom: '0.25rem', textAlign: 'center' }}>
+              <span style={{ color: authAccent, fontWeight: 900, letterSpacing: '0.18em', fontSize: '0.74rem', textTransform: 'uppercase', marginBottom: '0.25rem', textAlign: 'center' }}>
                 {appBrandName}
               </span>
             )}
             <div className="desktop-only" style={{ width: '100%', textAlign: 'inherit', display: 'flex', flexDirection: 'column' }}>
-              <span style={{ color: 'var(--logo-green)', fontWeight: 900, letterSpacing: '0.4em', fontSize: '0.8rem', textTransform: 'uppercase', marginBottom: '1.5rem', display: 'block', marginTop: '2.5rem' }}>{appBrandName}</span>
-              <h1 style={{ fontSize: 'clamp(2.5rem, 5vw, 4.5rem)', color: '#111', marginBottom: '2rem', lineHeight: 1, letterSpacing: '-2px' }}>
+              <span style={{ color: authAccent, fontWeight: 900, letterSpacing: '0.4em', fontSize: '0.8rem', textTransform: 'uppercase', marginBottom: '1.5rem', display: 'block', marginTop: '2rem', transition: 'color 0.5s ease' }}>{appBrandName}</span>
+              <h1 style={{ fontSize: 'clamp(2.5rem, 5vw, 4.5rem)', color: authText, marginBottom: '2rem', lineHeight: 1, letterSpacing: '-2px', transition: 'color 0.5s ease' }}>
                 {isAppDiscover
-                  ? <>Tu academia,<br /><span style={{ color: 'var(--logo-green)' }}>en un toque.</span></>
-                  : (isTenantAcademy(publicAcademy) ? <>Entra a tu<br /><span style={{ color: 'var(--logo-green)' }}>academia.</span></> : <>Entra a la<br /><span style={{ color: 'var(--logo-green)' }}>demo.</span></>)}
+                  ? <>Tu academia,<br /><span style={{ color: authAccent }}>en un toque.</span></>
+                  : (isTenantAcademy(publicAcademy) ? <>Entra a tu<br /><span style={{ color: authAccent }}>academia.</span></> : <>Entra a la<br /><span style={{ color: authAccent }}>demo.</span></>)}
               </h1>
-              <p style={{ fontSize: '1.1rem', color: 'rgba(17,17,17,0.55)', maxWidth: '400px', lineHeight: 1.6, fontWeight: 500 }}>
+              <p style={{ fontSize: '1.1rem', color: authMuted, maxWidth: '400px', lineHeight: 1.6, fontWeight: 500, transition: 'color 0.5s ease' }}>
                 {isAppDiscover
                   ? 'Ingresa tu correo para conectar automáticamente con el portal de tu academia.'
                   : (isTenantAcademy(publicAcademy) ? 'Admin y alumnos de esta academia. Todo tu portal en un mismo lugar.' : 'Acceso habilitado por 24 horas a un correo específico, después de la reunión.')}
@@ -1818,7 +1848,7 @@ const App: React.FC = () => {
         </AnimatePresence>
 
         {/* Right Side: Login Form / App Discovery */}
-        <div style={{ width: window.innerWidth < 1024 ? '100%' : '55%', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: window.innerWidth < 1024 ? '1rem' : '2rem', position: 'relative', zIndex: 1 }}>
+        <div style={{ width: window.innerWidth < 1024 ? '100%' : '55%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: window.innerWidth < 1024 ? '1rem 1rem 2rem' : '2rem', position: 'relative', zIndex: 1 }}>
           <AnimatePresence mode="wait">
             {_isAppMode && appAuthStep === 'email' && (
               <motion.div
@@ -1959,20 +1989,21 @@ const App: React.FC = () => {
             {(!_isAppMode || appAuthStep === 'password') && (
               <motion.div
                 key={`login-${publicAcademy?.slug || 'default'}`}
-                initial={{ opacity: 0, scale: 0.95, y: 12 }}
+                initial={{ opacity: 0, scale: 0.96, y: 12 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95, y: -12 }}
-                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                exit={{ opacity: 0, scale: 0.96, y: -12 }}
+                transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
                 className="glass"
                 style={{ 
                   width: '100%', 
                   maxWidth: '450px', 
                   padding: window.innerWidth < 768 ? '2.5rem' : '4rem', 
                   borderRadius: '3rem', 
-                  background: '#fff', 
-                  border: '1px solid rgba(17,17,17,0.08)',
+                  background: authCardBg, 
+                  border: authCardBorder,
                   backdropFilter: 'blur(40px)',
-                  boxShadow: '0 24px 60px rgba(17,17,17,0.08)'
+                  boxShadow: authCardShadow,
+                  transition: authTransition,
                 }}
               >
                 <div style={{ marginBottom: window.innerWidth < 1024 ? '1.5rem' : '3rem' }}>
@@ -1980,29 +2011,29 @@ const App: React.FC = () => {
                     <button
                       type="button"
                       onClick={resetAppAcademy}
-                      style={{ background: 'none', border: 'none', color: 'var(--logo-green)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 800, fontSize: '0.85rem', marginBottom: '1.2rem', padding: 0 }}
+                      style={{ background: 'none', border: 'none', color: authAccent, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 800, fontSize: '0.85rem', marginBottom: '1.2rem', padding: 0 }}
                     >
                       <ChevronLeft size={16} /> Cambiar correo / academia
                     </button>
                   ) : (
                     <button 
                       onClick={() => setViewMode('landing')}
-                      style={{ background: 'none', border: 'none', color: 'var(--logo-green)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 800, fontSize: '0.85rem', marginBottom: '1.5rem', padding: 0 }}
+                      style={{ background: 'none', border: 'none', color: authAccent, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 800, fontSize: '0.85rem', marginBottom: '1.5rem', padding: 0 }}
                     >
                       <ChevronLeft size={16} /> Volver al inicio
                     </button>
                   )}
-                  <h2 style={{ fontSize: window.innerWidth < 1024 ? '1.8rem' : '2.5rem', color: '#111', letterSpacing: '-1px', marginBottom: '0.2rem' }}>Acceso</h2>
-                  <p className="desktop-only" style={{ color: 'rgba(17,17,17,0.5)', fontSize: '0.95rem', fontWeight: 500 }}>
+                  <h2 style={{ fontSize: window.innerWidth < 1024 ? '1.8rem' : '2.5rem', color: authText, letterSpacing: '-1px', marginBottom: '0.2rem' }}>Acceso</h2>
+                  <p className="desktop-only" style={{ color: authMuted, fontSize: '0.95rem', fontWeight: 500 }}>
                     {isTenantAcademy(publicAcademy) ? `Portal de ${publicAcademy.name}` : 'Ingresa tus credenciales para continuar'}
                   </p>
                 </div>
 
                 <form onSubmit={(e) => { e.preventDefault(); handleLogin(); }} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-                    <label style={{ color: 'var(--logo-green)', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.1em' }}>Correo Electrónico</label>
+                    <label style={{ color: isDarkAuth ? 'rgba(255,255,255,0.72)' : authAccent, fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.1em' }}>Correo Electrónico</label>
                     <div style={{ position: 'relative' }}>
-                      <Mail size={18} style={{ position: 'absolute', left: '1.2rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--logo-green)' }} />
+                      <Mail size={18} style={{ position: 'absolute', left: '1.2rem', top: '50%', transform: 'translateY(-50%)', color: authAccent }} />
                       <input 
                         type="email" 
                         placeholder="nombre@ejemplo.com" 
@@ -2012,27 +2043,27 @@ const App: React.FC = () => {
                         style={{ 
                           width: '100%', 
                           padding: '1.2rem 1.2rem 1.2rem 3.5rem', 
-                          background: '#f8fafc', 
-                          border: '1px solid #e2e8f0', 
+                          background: authInputBg, 
+                          border: `1px solid ${authInputBorder}`, 
                           borderRadius: '1.2rem', 
-                          color: '#111', 
+                          color: authText, 
                           fontSize: '1rem', 
                           outline: 'none',
-                          transition: 'border-color 0.3s'
+                          transition: 'border-color 0.3s, background 0.3s'
                         }} 
-                        onFocus={(e) => e.target.style.borderColor = 'var(--logo-green)'}
-                        onBlur={(e) => e.target.style.borderColor = '#e2e8f0'}
+                        onFocus={(e) => e.target.style.borderColor = authAccent}
+                        onBlur={(e) => e.target.style.borderColor = authInputBorder}
                       />
                     </div>
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <label style={{ color: 'var(--logo-green)', fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.1em' }}>Contraseña</label>
-                      <button type="button" onClick={() => { setRecoveryEmail(authEmail); setRecoveryStatus('idle'); setRecoveryMessage(''); setShowRecoveryModal(true); }} style={{ background: 'none', border: 'none', color: 'var(--logo-green)', fontSize: '0.75rem', fontWeight: 800, cursor: 'pointer', padding: 0 }}>¿Olvidaste tu contraseña?</button>
+                      <label style={{ color: isDarkAuth ? 'rgba(255,255,255,0.72)' : authAccent, fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.1em' }}>Contraseña</label>
+                      <button type="button" onClick={() => { setRecoveryEmail(authEmail); setRecoveryStatus('idle'); setRecoveryMessage(''); setShowRecoveryModal(true); }} style={{ background: 'none', border: 'none', color: authAccent, fontSize: '0.75rem', fontWeight: 800, cursor: 'pointer', padding: 0 }}>¿Olvidaste tu contraseña?</button>
                     </div>
                     <div style={{ position: 'relative' }}>
-                      <Lock size={18} style={{ position: 'absolute', left: '1.2rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--logo-green)' }} />
+                      <Lock size={18} style={{ position: 'absolute', left: '1.2rem', top: '50%', transform: 'translateY(-50%)', color: authAccent }} />
                       <input 
                         type="password" 
                         placeholder="••••••••" 
@@ -2042,23 +2073,24 @@ const App: React.FC = () => {
                         style={{ 
                           width: '100%', 
                           padding: '1.2rem 1.2rem 1.2rem 3.5rem', 
-                          background: '#f8fafc', 
-                          border: '1px solid #e2e8f0', 
+                          background: authInputBg, 
+                          border: `1px solid ${authInputBorder}`, 
                           borderRadius: '1.2rem', 
-                          color: '#111', 
+                          color: authText, 
                           fontSize: '1rem', 
                           outline: 'none',
-                          letterSpacing: '0.1em'
+                          letterSpacing: '0.1em',
+                          transition: 'border-color 0.3s, background 0.3s'
                         }} 
-                        onFocus={(e) => e.target.style.borderColor = 'var(--logo-green)'}
-                        onBlur={(e) => e.target.style.borderColor = '#e2e8f0'}
+                        onFocus={(e) => e.target.style.borderColor = authAccent}
+                        onBlur={(e) => e.target.style.borderColor = authInputBorder}
                       />
                     </div>
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', marginTop: '0.5rem' }}>
-                    <input type="checkbox" id="remember" style={{ accentColor: 'var(--logo-green)' }} />
-                    <label htmlFor="remember" style={{ color: 'rgba(17,17,17,0.65)', fontSize: '0.85rem', fontWeight: 500, cursor: 'pointer' }}>Recordarme en este equipo</label>
+                    <input type="checkbox" id="remember" style={{ accentColor: authAccent }} />
+                    <label htmlFor="remember" style={{ color: authMuted, fontSize: '0.85rem', fontWeight: 500, cursor: 'pointer' }}>Recordarme en este equipo</label>
                   </div>
 
                   <button 
@@ -2069,14 +2101,16 @@ const App: React.FC = () => {
                       marginTop: '1.5rem', 
                       padding: '1.5rem', 
                       justifyContent: 'center', 
-                      background: 'var(--logo-green)', 
+                      background: authAccent, 
+                      color: '#fff',
                       width: '100%', 
                       fontSize: '1rem',
                       borderRadius: '1.5rem',
                       display: 'flex',
                       alignItems: 'center',
                       gap: '0.8rem',
-                      cursor: isLoggingIn ? 'wait' : 'pointer'
+                      cursor: isLoggingIn ? 'wait' : 'pointer',
+                      boxShadow: isDarkAuth ? '0 14px 36px -10px rgba(184, 38, 38, 0.55)' : undefined
                     }}
                   >
                     {isLoggingIn ? (
@@ -2088,18 +2122,18 @@ const App: React.FC = () => {
                 </form>
 
                 {!_isAppMode && (
-                  <div style={{ marginTop: '2.5rem', textAlign: 'center', borderTop: '1px solid rgba(17,17,17,0.08)', paddingTop: '2rem' }}>
+                  <div style={{ marginTop: '2.5rem', textAlign: 'center', borderTop: isDarkAuth ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(17,17,17,0.08)', paddingTop: '2rem' }}>
                     {isTenantAcademy(publicAcademy) ? (
-                      <p style={{ color: 'rgba(17,17,17,0.55)', fontSize: '0.85rem', margin: 0 }}>
+                      <p style={{ color: authMuted, fontSize: '0.85rem', margin: 0 }}>
                         ¿Eres alumno nuevo?{' '}
-                        <a href={appPath('/registro')} style={{ color: 'var(--logo-green)', fontWeight: 800, textDecoration: 'none' }}>Crea tu perfil aquí</a>
+                        <a href={appPath('/registro')} style={{ color: authAccent, fontWeight: 800, textDecoration: 'none' }}>Crea tu perfil aquí</a>
                         <br />
-                        <a href="#inicio" onClick={(e) => { e.preventDefault(); setViewMode('landing'); }} style={{ color: 'rgba(17,17,17,0.5)', fontWeight: 700, textDecoration: 'none', display: 'inline-block', marginTop: '0.5rem' }}>Volver al sitio</a>
+                        <a href="#inicio" onClick={(e) => { e.preventDefault(); setViewMode('landing'); }} style={{ color: authSubtle, fontWeight: 700, textDecoration: 'none', display: 'inline-block', marginTop: '0.5rem' }}>Volver al sitio</a>
                       </p>
                     ) : (
-                      <p style={{ color: 'rgba(17,17,17,0.45)', fontSize: '0.85rem', margin: 0 }}>
+                      <p style={{ color: authSubtle, fontSize: '0.85rem', margin: 0 }}>
                         ¿Quieres conocer la plataforma? <br />
-                        <a href="#inicio" onClick={(e) => { e.preventDefault(); setViewMode('landing'); }} style={{ color: 'var(--logo-green)', fontWeight: 800, textDecoration: 'none' }}>Volver al sitio</a>
+                        <a href="#inicio" onClick={(e) => { e.preventDefault(); setViewMode('landing'); }} style={{ color: authAccent, fontWeight: 800, textDecoration: 'none' }}>Volver al sitio</a>
                       </p>
                     )}
                   </div>
@@ -2107,6 +2141,13 @@ const App: React.FC = () => {
               </motion.div>
             )}
           </AnimatePresence>
+
+          <p style={{ marginTop: '1.5rem', fontSize: '0.78rem', color: authSubtle, textAlign: 'center', lineHeight: 1.5 }}>
+            Plataforma de gestión desarrollada por{' '}
+            <a href={BRAND.site} target="_blank" rel="noopener noreferrer" style={{ color: authMuted, fontWeight: 700, textDecoration: 'none' }}>
+              {BRAND.company}
+            </a>
+          </p>
             
             {/* Multi-Student Selection Modal */}
             <AnimatePresence>

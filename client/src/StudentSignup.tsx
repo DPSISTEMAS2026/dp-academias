@@ -1,9 +1,33 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { CheckCircle2, ChevronLeft, UserPlus } from 'lucide-react';
+import { CheckCircle2, ChevronDown, ChevronLeft, ChevronUp, Plus, Trash2, UserPlus, Users } from 'lucide-react';
 import { academyLogoSrc, appPath } from './brand';
 import type { PublicAcademy } from './tenant';
 import type { Belt, PlanFees, Student } from './types';
 import './StudentSignup.css';
+
+type FamilyDraft = {
+  key: string;
+  name: string;
+  birthDate: string;
+  relation: string;
+  gender: 'MALE' | 'FEMALE' | '';
+  weight: string;
+  belt: Belt;
+  allergies: string;
+};
+
+function createEmptyFamily(): FamilyDraft {
+  return {
+    key: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    name: '',
+    birthDate: '',
+    relation: 'Hijo/a',
+    gender: '',
+    weight: '',
+    belt: 'WHITE',
+    allergies: '',
+  };
+}
 
 type EnrollmentInfo = {
   academy: PublicAcademy;
@@ -78,6 +102,8 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
   const [tutorRelation, setTutorRelation] = useState('');
 
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [familyOpen, setFamilyOpen] = useState(false);
+  const [familyMembers, setFamilyMembers] = useState<FamilyDraft[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [familyToken, setFamilyToken] = useState('');
@@ -113,16 +139,50 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
   const isMinor = age !== null && age < 18;
   const isComingSoon = info?.academy?.siteMode === 'coming_soon';
   const accent = info?.academy?.color || '#006970';
+  const isDarkBrand = ['#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#09090b', '#000000', '#111111'].includes(accent.toLowerCase())
+    || String(info?.academy?.slug || '').toLowerCase().includes('northside');
   const academyName = info?.academy?.name || 'la academia';
   const logoSrc = academyLogoSrc(info?.academy, apiUrl);
 
   const feeGroup = isMinor ? info?.fees?.kids : info?.fees?.adults;
+  const planPrices = useMemo(
+    () => PLAN_OPTIONS.map((o) => feeGroup?.[o.id]).filter((p): p is number => typeof p === 'number' && p > 0),
+    [feeGroup]
+  );
+  const isSinglePlan = planPrices.length > 0 && new Set(planPrices).size === 1;
+  const singleMonthlyPrice = isSinglePlan ? planPrices[0] : null;
+
+  const toggleFamilyDrawer = () => {
+    if (!familyOpen) {
+      if (familyMembers.length === 0) {
+        setFamilyMembers([createEmptyFamily()]);
+      }
+      setFamilyOpen(true);
+    } else {
+      setFamilyOpen(false);
+    }
+  };
+
+  const updateFamilyMember = (key: string, patch: Partial<FamilyDraft>) => {
+    setFamilyMembers((prev) => prev.map((fm) => (fm.key === key ? { ...fm, ...patch } : fm)));
+  };
+
+  const removeFamilyMember = (key: string) => {
+    setFamilyMembers((prev) => {
+      const next = prev.filter((fm) => fm.key !== key);
+      if (next.length === 0) setFamilyOpen(false);
+      return next;
+    });
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setSubmitError('');
     setSubmitting(true);
     try {
+      const activeFamily = familyOpen
+        ? familyMembers.filter((fm) => fm.name.trim() || fm.birthDate.trim())
+        : [];
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (familyToken) headers.Authorization = `Bearer ${familyToken}`;
       const res = await fetch(`${apiUrl}/api/public/students/register`, {
@@ -140,7 +200,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
           discipline,
           belt,
           sedeId: sedeId ? Number(sedeId) : undefined,
-          plan,
+          plan: isSinglePlan ? 'Mensualidad' : plan,
           emergencyName,
           emergencyPhone,
           emergencyRelation,
@@ -150,12 +210,27 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
           tutorEmail,
           tutorRelation,
           termsAccepted,
+          familyMembers: activeFamily.map((fm) => ({
+            name: fm.name.trim(),
+            birthDate: fm.birthDate,
+            relation: fm.relation,
+            gender: fm.gender || undefined,
+            weight: fm.weight ? Number(fm.weight) : undefined,
+            belt: fm.belt,
+            allergies: fm.allergies,
+            discipline,
+          })),
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'No se pudo completar el registro.');
+      const createdList: Student[] = Array.isArray(data.students) && data.students.length > 0
+        ? data.students
+        : [data.student];
       setFamilyToken(data.token || familyToken);
-      setRegisteredStudents((prev) => [...prev, data.student]);
+      setRegisteredStudents((prev) => [...prev, ...createdList]);
+      setFamilyMembers([]);
+      setFamilyOpen(false);
       setDoneData({ token: data.token, student: data.student, emailSent: !!data.emailSent, linkedFamily: !!data.linkedFamily });
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Error de conexión al registrar perfil.');
@@ -165,7 +240,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
   };
 
   const Nav = (
-    <header className="ss-nav">
+    <header className={`ss-nav${isDarkBrand ? ' is-dark' : ''}`}>
       <div className="ss-nav-inner">
         <div className="ss-brand">
           <img src={logoSrc} alt={academyName} />
@@ -345,7 +420,9 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
           </section>
 
           <section className="ss-card">
-            <h2 className="ss-card-title"><span className="ss-step">2</span> Sede y plan mensual</h2>
+            <h2 className="ss-card-title">
+              <span className="ss-step">2</span> {isSinglePlan ? 'Valor de mensualidad' : 'Sede y plan mensual'}
+            </h2>
             {(info?.sedes?.length || 0) > 1 && (
               <div className="ss-field" style={{ marginBottom: '1rem' }}>
                 <label className="ss-label">Sede donde entrenas *</label>
@@ -356,23 +433,177 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                 </select>
               </div>
             )}
-            <div className="ss-plans">
-              {PLAN_OPTIONS.map((opt) => {
-                const price = feeGroup?.[opt.id];
-                const selected = plan === opt.id;
-                return (
+            {isSinglePlan && singleMonthlyPrice ? (
+              <div className="ss-single-fee">
+                <div>
+                  <div className="ss-single-fee-label">Mensualidad {academyName}</div>
+                  <div className="ss-single-fee-title">Plan único mensual</div>
+                  <div className="ss-single-fee-note">
+                    Valor referencial de la mantención mensual por alumno. No se realiza ningún cobro en este formulario.
+                  </div>
+                </div>
+                <div className="ss-single-fee-price">
+                  ${clp.format(singleMonthlyPrice)} <small>/ mes</small>
+                </div>
+              </div>
+            ) : (
+              <div className="ss-plans">
+                {PLAN_OPTIONS.map((opt) => {
+                  const price = feeGroup?.[opt.id];
+                  const selected = plan === opt.id;
+                  return (
+                    <button
+                      type="button"
+                      key={opt.id}
+                      onClick={() => setPlan(opt.id)}
+                      className={`ss-plan-opt${selected ? ' is-selected' : ''}`}
+                    >
+                      <strong>{opt.label}</strong>
+                      <span>{price ? `$${clp.format(price)} / mes` : 'Consultar valor'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <section className="ss-card">
+            <button
+              type="button"
+              className="ss-family-toggle"
+              onClick={toggleFamilyDrawer}
+              aria-expanded={familyOpen}
+            >
+              <div className="ss-family-toggle-left">
+                <span className="ss-step"><Users size={14} /></span>
+                <div>
+                  <div style={{ fontSize: '1.02rem', fontWeight: 800, color: '#0f172a' }}>
+                    ¿Inscribes también a tus hijos o familiares?
+                  </div>
+                  <div style={{ fontSize: '0.82rem', color: '#64748b', marginTop: 2 }}>
+                    Quedarán vinculados a tu mismo correo para gestionar registro y pagos juntos.
+                  </div>
+                </div>
+              </div>
+              <span className="ss-family-badge">
+                <UserPlus size={14} /> Agregar familiar
+                {familyOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+              </span>
+            </button>
+
+            {familyOpen && (
+              <div className="ss-family-drawer">
+                {familyMembers.map((fm, idx) => {
+                  const fmAge = calcAge(fm.birthDate);
+                  return (
+                    <div key={fm.key} className="ss-family-item">
+                      <div className="ss-family-item-head">
+                        <strong>
+                          Familiar #{idx + 1}
+                          {fmAge !== null ? ` · ${fmAge} años` : ''}
+                        </strong>
+                        <button
+                          type="button"
+                          className="ss-family-remove"
+                          onClick={() => removeFamilyMember(fm.key)}
+                        >
+                          <Trash2 size={13} /> Quitar
+                        </button>
+                      </div>
+                      <div className="ss-grid">
+                        <div className="ss-field">
+                          <label className="ss-label">Nombre completo *</label>
+                          <input
+                            required={familyOpen}
+                            className="ss-input"
+                            value={fm.name}
+                            onChange={(e) => updateFamilyMember(fm.key, { name: e.target.value })}
+                            placeholder="Nombre y apellido del familiar"
+                          />
+                        </div>
+                        <div className="ss-field">
+                          <label className="ss-label">Fecha de nacimiento *</label>
+                          <input
+                            required={familyOpen}
+                            type="date"
+                            className="ss-input"
+                            value={fm.birthDate}
+                            onChange={(e) => updateFamilyMember(fm.key, { birthDate: e.target.value })}
+                          />
+                        </div>
+                        <div className="ss-field">
+                          <label className="ss-label">Parentesco</label>
+                          <select
+                            className="ss-select"
+                            value={fm.relation}
+                            onChange={(e) => updateFamilyMember(fm.key, { relation: e.target.value })}
+                          >
+                            <option value="Hijo/a">Hijo / Hija</option>
+                            <option value="Hermano/a">Hermano / Hermana</option>
+                            <option value="Pareja">Pareja</option>
+                            <option value="Otro familiar">Otro familiar</option>
+                          </select>
+                        </div>
+                        <div className="ss-field">
+                          <label className="ss-label">Género</label>
+                          <select
+                            className="ss-select"
+                            value={fm.gender}
+                            onChange={(e) => updateFamilyMember(fm.key, { gender: e.target.value as 'MALE' | 'FEMALE' | '' })}
+                          >
+                            <option value="">Seleccionar…</option>
+                            <option value="MALE">Masculino</option>
+                            <option value="FEMALE">Femenino</option>
+                          </select>
+                        </div>
+                        <div className="ss-field">
+                          <label className="ss-label">Peso aprox. (kg)</label>
+                          <input
+                            type="number"
+                            min={10}
+                            max={250}
+                            step="0.5"
+                            className="ss-input"
+                            value={fm.weight}
+                            onChange={(e) => updateFamilyMember(fm.key, { weight: e.target.value })}
+                            placeholder="Ej: 38"
+                          />
+                        </div>
+                        <div className="ss-field">
+                          <label className="ss-label">Cinturón / Grado actual</label>
+                          <select
+                            className="ss-select"
+                            value={fm.belt}
+                            onChange={(e) => updateFamilyMember(fm.key, { belt: e.target.value as Belt })}
+                          >
+                            {BELT_OPTIONS.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+                          </select>
+                        </div>
+                        <div className="ss-field" style={{ gridColumn: '1 / -1' }}>
+                          <label className="ss-label">Alergias / lesiones o condición médica</label>
+                          <input
+                            className="ss-input"
+                            value={fm.allergies}
+                            onChange={(e) => updateFamilyMember(fm.key, { allergies: e.target.value })}
+                            placeholder="Ninguna / detallar"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {familyMembers.length < 6 && (
                   <button
                     type="button"
-                    key={opt.id}
-                    onClick={() => setPlan(opt.id)}
-                    className={`ss-plan-opt${selected ? ' is-selected' : ''}`}
+                    className="ss-family-add-btn"
+                    onClick={() => setFamilyMembers((prev) => [...prev, createEmptyFamily()])}
                   >
-                    <strong>{opt.label}</strong>
-                    <span>{price ? `$${clp.format(price)} / mes` : 'Consultar valor'}</span>
+                    <Plus size={15} /> Agregar otro familiar
                   </button>
-                );
-              })}
-            </div>
+                )}
+              </div>
+            )}
           </section>
 
           <section className="ss-card">

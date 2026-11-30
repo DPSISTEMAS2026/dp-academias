@@ -2575,14 +2575,24 @@ app.post('/api/public/students/register', async (req, res) => {
         }
 
         const fees = await loadFeesForSede(academiaId, targetSedeId);
-        const planKey = String(b.plan || '2').trim();
+        const planKey = String(b.plan || 'Mensualidad').trim();
         const feeGroup = age !== null && age < 18 ? fees.kids : fees.adults;
-        const monthlyFee = Number(feeGroup?.[planKey] ?? fees.adults?.[planKey] ?? 35000);
+        const defaultSingleFee = Number(feeGroup?.['Ilimitado'] ?? feeGroup?.['2'] ?? fees.adults?.['Ilimitado'] ?? 35000);
+        const monthlyFee = Number(feeGroup?.[planKey] ?? fees.adults?.[planKey] ?? defaultSingleFee);
 
         const allowedBelts = new Set(['WHITE', 'GRAY', 'BLUE', 'PURPLE', 'BROWN', 'BLACK']);
         const belt = allowedBelts.has(String(b.belt || '').toUpperCase()) ? String(b.belt).toUpperCase() : 'WHITE';
         const gender = b.gender === 'FEMALE' ? 'FEMALE' : (b.gender === 'MALE' ? 'MALE' : null);
         const weightNum = b.weight !== undefined && b.weight !== '' && Number.isFinite(Number(b.weight)) ? Number(b.weight) : null;
+
+        const rawFamily = Array.isArray(b.familyMembers) ? b.familyMembers.slice(0, 6) : [];
+        for (const fm of rawFamily) {
+            const fmName = String(fm?.name || '').trim();
+            const fmBirth = String(fm?.birthDate || '').trim();
+            if (!fmName || !fmBirth) {
+                return res.status(400).json({ error: 'Cada familiar agregado debe tener nombre completo y fecha de nacimiento.' });
+            }
+        }
 
         const newId = await nextStudentIdForAcademy(academiaId);
         const ficha = normalizeFicha({
@@ -2629,6 +2639,65 @@ app.post('/api/public/students/register', async (req, res) => {
             .single();
         if (insErr) throw insErr;
 
+        const createdStudents = [formatStudent(inserted || newStudent)];
+
+        for (const fm of rawFamily) {
+            const fmName = String(fm.name || '').trim().slice(0, 120);
+            const fmBirth = String(fm.birthDate || '').trim().slice(0, 20);
+            const fmAge = ageFromBirth(fmBirth);
+            const fmFeeGroup = fmAge !== null && fmAge < 18 ? fees.kids : fees.adults;
+            const fmPlanKey = String(fm.plan || planKey || 'Mensualidad').trim();
+            const fmDefaultFee = Number(fmFeeGroup?.['Ilimitado'] ?? fmFeeGroup?.['2'] ?? fees.adults?.['Ilimitado'] ?? monthlyFee);
+            const fmMonthlyFee = Number(fmFeeGroup?.[fmPlanKey] ?? fmFeeGroup?.[planKey] ?? fmDefaultFee);
+            const fmBelt = allowedBelts.has(String(fm.belt || '').toUpperCase()) ? String(fm.belt).toUpperCase() : 'WHITE';
+            const fmGender = fm.gender === 'FEMALE' ? 'FEMALE' : (fm.gender === 'MALE' ? 'MALE' : null);
+            const fmWeight = fm.weight !== undefined && fm.weight !== '' && Number.isFinite(Number(fm.weight)) ? Number(fm.weight) : null;
+            const fmId = await nextStudentIdForAcademy(academiaId);
+
+            const fmRow = {
+                id: fmId,
+                academia_id: academiaId,
+                name: fmName,
+                email,
+                password: effectivePassword,
+                phone,
+                belt: fmBelt,
+                classesattended: 0,
+                classestonextbelt: 40,
+                ispaid: false,
+                plan: fmPlanKey,
+                monthlyfee: fmMonthlyFee,
+                avatar: '/mascota-dp.png',
+                birthdate: fmBirth,
+                history: [],
+                scheduledclasses: [],
+                joindate: new Date().toISOString().slice(0, 10),
+                sede_id: targetSedeId,
+                terms_accepted: true,
+                weight: fmWeight,
+                gender: fmGender,
+                ficha: normalizeFicha({
+                    tutorName: fm.tutorName || (fmAge !== null && fmAge < 18 ? name : b.tutorName),
+                    tutorEmail: fm.tutorEmail || email,
+                    tutorPhone: fm.tutorPhone || phone,
+                    tutorRelation: fm.relation || (fmAge !== null && fmAge < 18 ? 'Padre / Madre / Apoderado' : ''),
+                    emergencyName: b.emergencyName || name,
+                    emergencyPhone: b.emergencyPhone || phone,
+                    emergencyRelation: b.emergencyRelation || 'Familiar titular',
+                    allergies: fm.allergies || '',
+                    discipline: fm.discipline || b.discipline || '',
+                }),
+            };
+
+            const { data: fmIns, error: fmErr } = await supabase
+                .from('students')
+                .insert(fmRow)
+                .select(STUDENT_LIST_COLS)
+                .single();
+            if (fmErr) throw fmErr;
+            createdStudents.push(formatStudent(fmIns || fmRow));
+        }
+
         let emailSent = false;
         if (process.env.SMTP_HOST && process.env.SMTP_PASS) {
             try {
@@ -2650,10 +2719,11 @@ app.post('/api/public/students/register', async (req, res) => {
         res.status(201).json({
             success: true,
             emailSent,
-            linkedFamily,
+            linkedFamily: linkedFamily || createdStudents.length > 1,
             token,
             academiaId,
-            student: formatStudent(inserted || newStudent),
+            student: createdStudents[0],
+            students: createdStudents,
         });
     } catch (e) {
         res.status(500).json({ error: e.message });

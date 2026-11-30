@@ -61,6 +61,7 @@ export function academyLogoSrc(academy?: { logoUrl?: string | null; slug?: strin
   const url = academy?.logoUrl;
   if (!url || url.endsWith('mascota-dp.png')) return BRAND.logoMark;
   if (academy?.slug === 'dpdemo' && url.includes('logo-escorial')) return BRAND.logoMark;
+  if (url === '/academies/northsidefightclub/logo.jpg') return '/academies/northsidefightclub/logo.png';
   if (url.startsWith('http')) return url;
   return avatarSrc(url, apiUrl);
 }

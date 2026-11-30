@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { LogIn, UserPlus } from 'lucide-react';
+import { ArrowRight, Lock } from 'lucide-react';
 import { academyLogoSrc, appPath, BRAND } from './brand';
 import type { PublicAcademy } from './tenant';
 import './AcademyComingSoon.css';
@@ -29,17 +29,25 @@ export default function AcademyComingSoon({ academy, apiUrl, onLogin }: Props) {
     || String(academy.slug || '').toLowerCase().includes('northside');
 
   useEffect(() => {
-    document.title = `${name} · Portal en construcción`;
+    document.title = `${name} · Estamos configurando tu academia`;
   }, [name]);
 
   return (
     <div className={`acs-page${isDark ? ' is-dark' : ''}`} style={{ ['--acs-accent' as string]: accent }}>
-      <div className="acs-spacer" />
+      <div className="acs-bg-grid" aria-hidden="true" />
 
-      <main className="acs-card">
-        <div className={`acs-logo-wrap${hasRealLogo ? ' has-img' : ''}`}>
+      <header className="acs-top-bar">
+        <div className="acs-status-pill">
+          <span className="acs-pulse" aria-hidden="true" />
+          Sitio oficial en preparación
+        </div>
+      </header>
+
+      <main className="acs-stage">
+        <div className="acs-emblem">
+          <div className="acs-emblem-glow" aria-hidden="true" />
           {hasRealLogo ? (
-            <img src={rawLogo} alt={name} />
+            <img src={rawLogo} alt={name} className="acs-logo-img" />
           ) : (
             <div className="acs-monogram" aria-hidden="true">
               {initialsOf(name)}
@@ -47,38 +55,40 @@ export default function AcademyComingSoon({ academy, apiUrl, onLogin }: Props) {
           )}
         </div>
 
-        <div className="acs-badge">
-          <span className="acs-dot" /> Estamos configurando tu academia
-        </div>
-
-        <h1 className="acs-title">{name}</h1>
+        <p className="acs-kicker">{academy.tagline ? `${name} · ${academy.tagline}` : name}</p>
+        <h1 className="acs-title">Estamos configurando tu academia</h1>
+        <div className="acs-divider" aria-hidden="true" />
         <p className="acs-subtitle">
-          {academy.tagline
-            ? `${academy.tagline} · Estamos configurando tu academia y preparando el portal oficial. Mientras tanto, completa tu formulario de registro.`
-            : 'Estamos configurando tu academia y preparando el portal oficial. Mientras tanto, completa el formulario de registro para dejar tu perfil guardado.'}
+          Muy pronto estrenaremos nuestra web oficial y el acceso a perfiles de alumnos.
+          Mientras tanto, completa tu registro inicial para dejar tu ficha guardada.
         </p>
 
         <div className="acs-actions">
-          <a href={appPath('/registro')} className="acs-btn acs-btn-primary">
-            <UserPlus size={18} /> Completar formulario de registro
+          <a href={appPath('/registro')} className="acs-btn-primary">
+            Completar formulario de registro <ArrowRight size={18} />
           </a>
         </div>
 
         <p className="acs-family-note">
-          ¿Apoderado con hijos en la academia? Puedes registrarlos usando el mismo correo para gestionarlos juntos cuando activemos el portal.
+          ¿Tienes hijos entrenando en la academia? Dentro del formulario puedes desplegar la opción <strong>Agregar familiar</strong> para inscribirlos juntos.
         </p>
       </main>
 
       <footer className="acs-footer">
         {academy.contactEmail ? (
-          <span>
-            Contacto: <a href={`mailto:${academy.contactEmail}`}>{academy.contactEmail}</a> ·{' '}
-          </span>
+          <>
+            <span>
+              Contacto: <a href={`mailto:${academy.contactEmail}`}>{academy.contactEmail}</a>
+            </span>
+            <span>·</span>
+          </>
         ) : null}
-        Impulsado por <a href={BRAND.site} target="_blank" rel="noopener noreferrer">{BRAND.companyShort}</a>
-        {' · '}
+        <span>
+          Impulsado por <a href={BRAND.site} target="_blank" rel="noopener noreferrer">{BRAND.companyShort}</a>
+        </span>
+        <span>·</span>
         <button type="button" onClick={onLogin} className="acs-admin-link">
-          <LogIn size={12} /> Acceso administración
+          <Lock size={12} /> Acceso administración
         </button>
       </footer>
     </div>

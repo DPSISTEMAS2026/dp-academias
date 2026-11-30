@@ -109,7 +109,7 @@ export default function FounderPlanSection({ onLogin }: Props) {
                 onClick={() => setCycle(item.id)}
               >
                 <span>{item.label}</span>
-                {item.id === 'annual' ? <em>Mejor precio</em> : null}
+                {item.id === 'annual' ? <em>20% dcto.</em> : null}
               </button>
             );
           })}

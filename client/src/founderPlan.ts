@@ -21,12 +21,12 @@ export const founderPlanPrices = {
     badge: 'Ahorra por semestre',
   },
   annual: {
-    firstYearPrice: 374900,
-    renewalPrice: 254900,
+    firstYearPrice: 335900,
+    renewalPrice: 239900,
     period: 'año',
-    billingDescription: 'Un solo pago anticipado por los primeros 12 meses',
-    savings: 44980,
-    badge: 'Mejor precio',
+    billingDescription: 'Un solo pago anticipado por los primeros 12 meses (20% de descuento)',
+    savings: 83980,
+    badge: '20% de descuento',
     featured: true,
   },
 } as const;
@@ -46,7 +46,7 @@ export function formatClp(value: number) {
 export function cycleBadge(id: BillingCycle) {
   const cycle = founderPlanPrices[id];
   if (id === 'annual' && 'savings' in cycle) {
-    return `Mejor precio — Ahorra ${formatClp(cycle.savings)}`;
+    return `20% de descuento — Ahorra ${formatClp(cycle.savings)}`;
   }
   if (id === 'semiannual' && 'savings' in cycle) {
     return `Ahorra ${formatClp(cycle.savings)} por ${cycle.period}`;

@@ -396,7 +396,7 @@ export default function OnboardingPublic({ token, apiUrl }: Props) {
                   <select className="dp-ob-select" value={dpPlan} onChange={(e) => setDpPlan(e.target.value)}>
                     <option value="monthly">Mensual ($34.990 + IVA)</option>
                     <option value="semiannual">Semestral ($194.900 + IVA)</option>
-                    <option value="annual">Anual ($374.900 + IVA)</option>
+                    <option value="annual">Anual ($335.900 + IVA · 20% dcto.)</option>
                   </select>
                 </div>
                 <div className="dp-ob-field">

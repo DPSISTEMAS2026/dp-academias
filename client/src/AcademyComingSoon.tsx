@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { ArrowRight, Lock } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { academyLogoSrc, appPath, BRAND } from './brand';
 import type { PublicAcademy } from './tenant';
 import './AcademyComingSoon.css';
@@ -7,7 +7,7 @@ import './AcademyComingSoon.css';
 type Props = {
   academy: PublicAcademy;
   apiUrl: string;
-  onLogin: () => void;
+  onLogin?: () => void;
 };
 
 function initialsOf(name: string): string {
@@ -20,13 +20,14 @@ function initialsOf(name: string): string {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
-export default function AcademyComingSoon({ academy, apiUrl, onLogin }: Props) {
+export default function AcademyComingSoon({ academy, apiUrl }: Props) {
   const rawLogo = academy.logoUrl ? academyLogoSrc(academy, apiUrl) : '';
   const hasRealLogo = Boolean(academy.logoUrl && rawLogo && !rawLogo.endsWith('/mascota-dp.png'));
-  const accent = academy.color || '#006970';
+  const rawAccent = academy.color || '#006970';
   const name = academy.name || 'Academia';
-  const isDark = ['#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#09090b', '#000000', '#111111'].includes(accent.toLowerCase())
+  const isDark = ['#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#09090b', '#000000', '#111111'].includes(rawAccent.toLowerCase())
     || String(academy.slug || '').toLowerCase().includes('northside');
+  const accent = isDark && ['#dc2626', '#d91e18'].includes(rawAccent.toLowerCase()) ? '#B82626' : rawAccent;
 
   useEffect(() => {
     document.title = `${name} · Estamos configurando tu academia`;
@@ -86,10 +87,6 @@ export default function AcademyComingSoon({ academy, apiUrl, onLogin }: Props) {
         <span>
           Impulsado por <a href={BRAND.site} target="_blank" rel="noopener noreferrer">{BRAND.companyShort}</a>
         </span>
-        <span>·</span>
-        <button type="button" onClick={onLogin} className="acs-admin-link">
-          <Lock size={12} /> Acceso administración
-        </button>
       </footer>
     </div>
   );

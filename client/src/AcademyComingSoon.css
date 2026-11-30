@@ -18,8 +18,8 @@
 
 .acs-page.is-dark {
   background:
-    radial-gradient(ellipse 65% 44% at 50% 26%, color-mix(in srgb, var(--acs-accent) 28%, transparent), transparent 68%),
-    radial-gradient(circle at 50% 95%, color-mix(in srgb, var(--acs-accent) 12%, transparent), transparent 55%),
+    radial-gradient(ellipse 62% 42% at 50% 24%, color-mix(in srgb, var(--acs-accent) 18%, transparent), transparent 68%),
+    radial-gradient(circle at 50% 95%, color-mix(in srgb, var(--acs-accent) 8%, transparent), transparent 55%),
     #040406;
   color: #f8fafc;
 }
@@ -114,9 +114,9 @@
   width: clamp(220px, 38vw, 340px);
   height: clamp(220px, 38vw, 340px);
   border-radius: 50%;
-  background: radial-gradient(circle, color-mix(in srgb, var(--acs-accent) 36%, transparent) 0%, transparent 68%);
-  filter: blur(34px);
-  opacity: 0.72;
+  background: radial-gradient(circle, color-mix(in srgb, var(--acs-accent) 26%, transparent) 0%, transparent 68%);
+  filter: blur(36px);
+  opacity: 0.52;
   pointer-events: none;
 }
 

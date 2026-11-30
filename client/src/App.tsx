@@ -28,6 +28,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { Browser } from '@capacitor/browser';
 import { App as CapApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import type {
   Belt,
   UserRole,
@@ -142,11 +143,10 @@ if (typeof window !== 'undefined' && localStorage.getItem('__dp_storage_version'
   localStorage.setItem('__dp_storage_version', DP_STORAGE_VERSION);
 }
 
-// Detect environment: Capacitor native apps run on localhost bridge.
+// Detect environment: only native Capacitor (iOS/Android), never desktop/mobile web browsers.
 const _isCapacitor = typeof window !== 'undefined' && (
-  !!(window as any).Capacitor || 
-  window.location.href.includes('capacitor://') || 
-  (window.location.hostname === 'localhost' && window.location.port === '')
+  Capacitor.isNativePlatform() ||
+  window.location.href.includes('capacitor://')
 );
 const _isAppMode = _isCapacitor || (typeof window !== 'undefined' && (
   isAppRoute() || new URLSearchParams(window.location.search).get('app') === '1'

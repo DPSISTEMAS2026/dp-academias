@@ -99,7 +99,12 @@ export function internalKeyOk(req) {
   return Boolean(got && got === expected);
 }
 
-const ACADEMY_COLS = 'id, slug, name, logo_url, color, custom_domain, status';
+const ACADEMY_COLS = 'id, slug, name, logo_url, color, custom_domain, status, site_mode, tagline, contact_email, mp_pass_fee';
+const ACADEMY_BASE_COLS = 'id, slug, name, logo_url, color, custom_domain, status';
+
+function isMissingColumnError(error) {
+  return Boolean(error && /column .* does not exist/i.test(String(error.message || '')));
+}
 
 export function demoAcademySlug() {
   return String(process.env.DEMO_ACADEMY_SLUG || 'dpdemo').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'dpdemo';
@@ -107,11 +112,18 @@ export function demoAcademySlug() {
 
 async function fetchAcademyBySlug(supabase, slug) {
   if (!slug) return { data: null, error: null };
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from('academias')
     .select(ACADEMY_COLS)
     .eq('slug', String(slug).toLowerCase())
     .maybeSingle();
+  if (isMissingColumnError(error)) {
+    ({ data, error } = await supabase
+      .from('academias')
+      .select(ACADEMY_BASE_COLS)
+      .eq('slug', String(slug).toLowerCase())
+      .maybeSingle());
+  }
   if (error) console.error('[ACADEMY] slug', slug, error.message);
   return { data: data || null, error };
 }
@@ -129,11 +141,18 @@ export async function academyByHostOrSlug(supabase, req, slugFromBody) {
     if (data) return data;
   }
   if (!host || isDpMarketingHost(host)) return null;
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from('academias')
     .select(ACADEMY_COLS)
     .or(`custom_domain.eq.${host},slug.eq.${host}`)
     .maybeSingle();
+  if (isMissingColumnError(error)) {
+    ({ data, error } = await supabase
+      .from('academias')
+      .select(ACADEMY_BASE_COLS)
+      .or(`custom_domain.eq.${host},slug.eq.${host}`)
+      .maybeSingle());
+  }
   if (error) console.error('[ACADEMY] host', host, error.message);
   return data || null;
 }

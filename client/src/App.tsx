@@ -23,7 +23,8 @@ import {
   Camera,
   Monitor,
   Phone,
-  Ticket
+  Ticket,
+  Link2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Browser } from '@capacitor/browser';
@@ -42,6 +43,7 @@ import type {
 import { BRAND, avatarSrc, academyLogoSrc, appPath } from './brand';
 import { fetchPublicAcademy, isTenantAcademy, readSavedMobileAcademy, saveMobileAcademy, type PublicAcademy } from './tenant';
 import AcademyLanding from './AcademyLanding';
+import AcademyComingSoon from './AcademyComingSoon';
 import { getCustomAcademySite } from './academies';
 import { saveAuthToken } from './authFetch';
 import { PHOTO_LOCK_MESSAGE, PHOTO_UPLOADS_ALLOWED, uploadAcademyDataUrl, uploadAcademyFile } from './uploadAcademyImage';
@@ -69,6 +71,11 @@ function isAppRoute() {
   return p === appPath('/app');
 }
 
+function isStudentSignupRoute() {
+  const p = window.location.pathname.replace(/\/+$/, '') || '/';
+  return p === appPath('/registro') || p === appPath('/inscripcion');
+}
+
 function isEventRoute() {
   const p = window.location.pathname.replace(/\/+$/, '') || '/';
   const prefix = appPath('/evento');
@@ -92,7 +99,7 @@ function consumeEventLoginNext() {
 }
 
 function goAuthUrl() {
-  if (isEventRoute() || isInternalRoute() || onboardingTokenFromPath() || isAppRoute()) return;
+  if (isEventRoute() || isInternalRoute() || onboardingTokenFromPath() || isAppRoute() || isStudentSignupRoute()) return;
   const next = appPath('/acceso');
   if ((window.location.pathname.replace(/\/+$/, '') || '/') !== next) {
     window.history.pushState({}, '', next);
@@ -100,7 +107,7 @@ function goAuthUrl() {
 }
 
 function goHomeUrl() {
-  if (isEventRoute() || isInternalRoute() || onboardingTokenFromPath() || isAppRoute()) return;
+  if (isEventRoute() || isInternalRoute() || onboardingTokenFromPath() || isAppRoute() || isStudentSignupRoute()) return;
   const next = appPath('/') || '/';
   if (window.location.pathname !== next) {
     window.history.pushState({}, '', next);
@@ -120,6 +127,7 @@ import EventsPanel from './EventsPanel';
 import EventPublic, { OpenEventsCard } from './EventPublic';
 import InternalClicks from './InternalClicks';
 import OnboardingPublic from './OnboardingPublic';
+import StudentSignup from './StudentSignup';
 import LibraryPanel from './LibraryPanel';
 import StudentLibrary from './StudentLibrary';
 import DashboardPanel from './DashboardPanel';
@@ -152,9 +160,14 @@ const _isAppMode = _isCapacitor || (typeof window !== 'undefined' && (
   isAppRoute() || new URLSearchParams(window.location.search).get('app') === '1'
 ));
 const DEFAULT_PROD_API = 'https://dp-academias.onrender.com';
+const _isLocalWebHost = typeof window !== 'undefined' && (
+  window.location.hostname === 'localhost'
+  || window.location.hostname.endsWith('.localhost')
+  || window.location.hostname === '127.0.0.1'
+);
 let API_URL: string = import.meta.env.VITE_API_URL
   ? import.meta.env.VITE_API_URL
-  : (_isCapacitor ? DEFAULT_PROD_API : 'http://localhost:3002');
+  : ((_isCapacitor || !_isLocalWebHost) ? DEFAULT_PROD_API : 'http://localhost:3002');
 
 const studentPhoto = (student?: { avatar?: string | null } | null) => avatarSrc(student?.avatar, API_URL);
 
@@ -253,7 +266,7 @@ const App: React.FC = () => {
       return null;
     }
   });
-  const [multiStudentAuthOptions, setMultiStudentAuthOptions] = useState<Student[]>([]);
+  const [multiStudentAuthOptions, setMultiStudentAuthOptions] = useState<(Student & { token?: string })[]>([]);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [publicAcademy, setPublicAcademy] = useState<PublicAcademy | null>(() => (_isAppMode ? readSavedMobileAcademy() : null));
   const [appAuthStep, setAppAuthStep] = useState<'email' | 'pick' | 'password'>(() => (
@@ -410,7 +423,7 @@ const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (isEventRoute() || isInternalRoute() || isCompanyRoute()) return;
+    if (isEventRoute() || isInternalRoute() || isCompanyRoute() || isStudentSignupRoute() || onboardingTokenFromPath()) return;
     if (viewMode === 'auth') goAuthUrl();
     if (viewMode === 'landing') goHomeUrl();
     if (viewMode === 'app' && isAuthRoute()) goHomeUrl();
@@ -1025,7 +1038,7 @@ const App: React.FC = () => {
             sedeId: s.sedeId || s.sede_id
           })) : undefined,
           amount,
-          withSurcharge: true
+          withSurcharge: passFeeToStudent
         })
       });
 
@@ -1065,10 +1078,14 @@ const App: React.FC = () => {
     setIsGeneratingPayment(false);
   };
 
+  const passFeeToStudent = publicAcademy?.mpPassFee !== false;
   const MP_COMMISSION_RATE = 0.03212;
   const MP_IVA = 0.19;
   const getEffectiveRate = () => MP_COMMISSION_RATE * (1 + MP_IVA);
   const getSurcharge = (baseAmount: number) => {
+    if (!passFeeToStudent) {
+      return { charged: baseAmount, surcharge: 0, rate: 0 };
+    }
     const rate = getEffectiveRate();
     const charged = Math.ceil(baseAmount / (1 - rate));
     return { charged, surcharge: charged - baseAmount, rate };
@@ -1282,8 +1299,11 @@ const App: React.FC = () => {
   };
 
 
-  const handleLogin = async (studentToLogin?: Student) => {
-    const finishStudent = (loggedStudent: Student) => {
+  const handleLogin = async (studentToLogin?: Student & { token?: string }) => {
+    const finishStudent = (loggedStudent: Student & { token?: string }) => {
+      if (loggedStudent.token) {
+        saveAuthToken(loggedStudent.token);
+      }
       setRole('student');
       localStorage.setItem('role', 'student');
       setCurrentUser(loggedStudent);
@@ -1341,14 +1361,11 @@ const App: React.FC = () => {
           setViewMode('app');
           fetchDataForSede(sId, true);
         } else if (data.role === 'student') {
-          const loggedStudent = data.student;
-          
-          // Si hay múltiples alumnos con el mismo correo, mostrar el modal
-          const matchingStudents = students.filter(s => s.email && s.email.trim().toLowerCase() === authEmail.trim().toLowerCase());
-          if (matchingStudents.length > 1) {
-            setMultiStudentAuthOptions(matchingStudents);
+          const serverOptions: (Student & { token?: string })[] = Array.isArray(data.students) ? data.students : [];
+          if (serverOptions.length > 1) {
+            setMultiStudentAuthOptions(serverOptions);
           } else {
-            finishStudent(loggedStudent);
+            finishStudent(serverOptions[0] || data.student);
           }
         }
       } else {
@@ -1664,6 +1681,31 @@ const App: React.FC = () => {
   if (isInternalRoute()) {
     return <InternalClicks apiUrl={API_URL} />;
   }
+  if (isStudentSignupRoute()) {
+    return (
+      <StudentSignup
+        apiUrl={API_URL}
+        onGoLogin={() => {
+          window.history.pushState({}, '', appPath('/acceso'));
+          setViewMode('auth');
+        }}
+        onSuccessLogin={({ token, student, academy }) => {
+          saveAuthToken(token);
+          setPublicAcademy(academy);
+          setRole('student');
+          localStorage.setItem('role', 'student');
+          setCurrentUser(student);
+          localStorage.setItem('currentUser', JSON.stringify(student));
+          const sId = student.sedeId || student.sede_id || 1;
+          setActiveSedeId(sId);
+          localStorage.setItem('activeSedeId', sId.toString());
+          window.history.pushState({}, '', appPath('/') || '/');
+          setViewMode('app');
+          fetchDataForSede(sId, true);
+        }}
+      />
+    );
+  }
 
   const companyPage = typeof window !== 'undefined' ? currentCompanyPage() : null;
   const tenantPreviewHost = typeof window !== 'undefined'
@@ -1687,12 +1729,16 @@ const App: React.FC = () => {
       return <div style={{ padding: '2rem', fontFamily: 'Outfit, system-ui' }}>Cargando academia…</div>;
     }
     if (isTenantAcademy(publicAcademy)) {
-      const CustomSite = getCustomAcademySite(publicAcademy.slug);
       const enterLogin = () => {
         goAuthUrl();
         setViewMode('auth');
       };
-      if (CustomSite) {
+      const siteMode = publicAcademy.siteMode || 'landing';
+      if (siteMode === 'coming_soon') {
+        return <AcademyComingSoon academy={publicAcademy} apiUrl={API_URL} onLogin={enterLogin} />;
+      }
+      const CustomSite = getCustomAcademySite(publicAcademy.slug);
+      if (CustomSite && siteMode !== 'landing') {
         return (
           <Suspense fallback={<div style={{ padding: '2rem', fontFamily: 'Outfit, system-ui' }}>Cargando sitio…</div>}>
             <CustomSite academy={publicAcademy} apiUrl={API_URL} onLogin={enterLogin} />
@@ -2043,10 +2089,19 @@ const App: React.FC = () => {
 
                 {!_isAppMode && (
                   <div style={{ marginTop: '2.5rem', textAlign: 'center', borderTop: '1px solid rgba(17,17,17,0.08)', paddingTop: '2rem' }}>
-                    <p style={{ color: 'rgba(17,17,17,0.45)', fontSize: '0.85rem' }}>
-                      {isTenantAcademy(publicAcademy) ? '¿Necesitas tu acceso?' : '¿Quieres conocer la plataforma?'} <br />
-                      <a href="#inicio" onClick={(e) => { e.preventDefault(); setViewMode('landing'); }} style={{ color: 'var(--logo-green)', fontWeight: 800, textDecoration: 'none' }}>Volver al sitio</a>
-                    </p>
+                    {isTenantAcademy(publicAcademy) ? (
+                      <p style={{ color: 'rgba(17,17,17,0.55)', fontSize: '0.85rem', margin: 0 }}>
+                        ¿Eres alumno nuevo?{' '}
+                        <a href={appPath('/registro')} style={{ color: 'var(--logo-green)', fontWeight: 800, textDecoration: 'none' }}>Crea tu perfil aquí</a>
+                        <br />
+                        <a href="#inicio" onClick={(e) => { e.preventDefault(); setViewMode('landing'); }} style={{ color: 'rgba(17,17,17,0.5)', fontWeight: 700, textDecoration: 'none', display: 'inline-block', marginTop: '0.5rem' }}>Volver al sitio</a>
+                      </p>
+                    ) : (
+                      <p style={{ color: 'rgba(17,17,17,0.45)', fontSize: '0.85rem', margin: 0 }}>
+                        ¿Quieres conocer la plataforma? <br />
+                        <a href="#inicio" onClick={(e) => { e.preventDefault(); setViewMode('landing'); }} style={{ color: 'var(--logo-green)', fontWeight: 800, textDecoration: 'none' }}>Volver al sitio</a>
+                      </p>
+                    )}
                   </div>
                 )}
               </motion.div>
@@ -2917,21 +2972,25 @@ const App: React.FC = () => {
                         <span style={{ fontSize: '0.85rem', color: '#475569', fontWeight: 600 }}>Mensualidad Base</span>
                         <span style={{ fontSize: '0.85rem', fontWeight: 800, color: '#0f172a' }}>{formatCLP(baseAmount)}</span>
                       </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.6rem 0', borderBottom: '1px solid #f1f5f9' }}>
-                        <span style={{ fontSize: '0.85rem', color: '#475569', fontWeight: 600 }}>Cargo plataforma Mercado Pago</span>
-                        <span style={{ fontSize: '0.85rem', fontWeight: 800, color: '#ef4444' }}>+ {formatCLP(surcharge)}</span>
-                      </div>
+                      {surcharge > 0 && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.6rem 0', borderBottom: '1px solid #f1f5f9' }}>
+                          <span style={{ fontSize: '0.85rem', color: '#475569', fontWeight: 600 }}>Cargo plataforma Mercado Pago</span>
+                          <span style={{ fontSize: '0.85rem', fontWeight: 800, color: '#ef4444' }}>+ {formatCLP(surcharge)}</span>
+                        </div>
+                      )}
                       <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.8rem 0 0.2rem', marginTop: '0.3rem' }}>
                         <span style={{ fontSize: '1rem', fontWeight: 900, color: '#0f172a' }}>Total a pagar</span>
                         <span style={{ fontSize: '1.1rem', fontWeight: 900, color: '#3b82f6' }}>{formatCLP(charged)}</span>
                       </div>
                     </div>
 
-                    <div style={{ background: '#fefce8', borderRadius: '0.8rem', padding: '0.7rem 1rem', border: '1px solid #fde68a', marginBottom: '1rem' }}>
-                      <p style={{ fontSize: '0.68rem', color: '#854d0e', margin: 0, lineHeight: 1.5 }}>
-                        <strong>¿Por qué hay un cargo adicional?</strong> Las plataformas de pago retienen una comisión operativa. Este cargo se suma para asegurar que el 100% del valor de tu mensualidad llegue íntegramente al Dojo.
-                      </p>
-                    </div>
+                    {surcharge > 0 && (
+                      <div style={{ background: '#fefce8', borderRadius: '0.8rem', padding: '0.7rem 1rem', border: '1px solid #fde68a', marginBottom: '1rem' }}>
+                        <p style={{ fontSize: '0.68rem', color: '#854d0e', margin: 0, lineHeight: 1.5 }}>
+                          <strong>¿Por qué hay un cargo adicional?</strong> Las plataformas de pago retienen una comisión operativa. Este cargo se suma para asegurar que el 100% del valor de tu mensualidad llegue íntegramente al Dojo.
+                        </p>
+                      </div>
+                    )}
 
 
                     <button 
@@ -3251,6 +3310,20 @@ const App: React.FC = () => {
                 style={{ background: 'none', border: 'none', outline: 'none', color: 'var(--panel-text)', fontSize: '0.85rem', width: '180px' }}
                 value={studentSearchTerm} onChange={e => setStudentSearchTerm(e.target.value)} />
             </div>
+            {activeTab === 'students' && (
+              <motion.button whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}
+                onClick={async () => {
+                  const base = `${window.location.origin}${appPath('/registro')}`;
+                  const url = isTenantAcademy(publicAcademy) && !publicAcademy.customDomain
+                    ? `${base}?slug=${encodeURIComponent(publicAcademy.slug)}`
+                    : base;
+                  await navigator.clipboard?.writeText(url);
+                  alert(`Enlace de inscripción para alumnos copiado:\n${url}`);
+                }}
+                style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.7rem 1.15rem', background: 'var(--panel-card)', border: '1px solid var(--panel-border)', borderRadius: '100px', color: 'var(--panel-text)', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}>
+                <Link2 size={15} /> Link inscripción
+              </motion.button>
+            )}
             <motion.button whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}
               onClick={() => handleOpenAddStudent()}
               style={{ display: (activeTab === 'schedule' || activeTab === 'attendance' || activeTab === 'payments' || activeTab === 'grades' || activeTab === 'events' || activeTab === 'videos') ? 'none' : 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.7rem 1.4rem', background: 'var(--logo-green)', border: 'none', borderRadius: '100px', color: '#fff', fontWeight: 900, fontSize: '0.8rem', cursor: 'pointer', letterSpacing: '0.03em' }}>
@@ -4524,21 +4597,25 @@ const App: React.FC = () => {
                         <span style={{ fontSize: '0.85rem', color: '#475569', fontWeight: 600 }}>Mensualidad Base</span>
                         <span style={{ fontSize: '0.85rem', fontWeight: 800, color: '#0f172a' }}>{formatCLP(baseAmount)}</span>
                       </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.6rem 0', borderBottom: '1px solid #f1f5f9' }}>
-                        <span style={{ fontSize: '0.85rem', color: '#475569', fontWeight: 600 }}>Cargo plataforma Mercado Pago</span>
-                        <span style={{ fontSize: '0.85rem', fontWeight: 800, color: '#ef4444' }}>+ {formatCLP(surcharge)}</span>
-                      </div>
+                      {surcharge > 0 && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.6rem 0', borderBottom: '1px solid #f1f5f9' }}>
+                          <span style={{ fontSize: '0.85rem', color: '#475569', fontWeight: 600 }}>Cargo plataforma Mercado Pago</span>
+                          <span style={{ fontSize: '0.85rem', fontWeight: 800, color: '#ef4444' }}>+ {formatCLP(surcharge)}</span>
+                        </div>
+                      )}
                       <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.8rem 0 0.2rem', marginTop: '0.3rem' }}>
                         <span style={{ fontSize: '1rem', fontWeight: 900, color: '#0f172a' }}>Total a pagar</span>
                         <span style={{ fontSize: '1.1rem', fontWeight: 900, color: '#3b82f6' }}>{formatCLP(charged)}</span>
                       </div>
                     </div>
 
-                    <div style={{ background: '#fefce8', borderRadius: '0.8rem', padding: '0.7rem 1rem', border: '1px solid #fde68a', marginBottom: '1rem' }}>
-                      <p style={{ fontSize: '0.68rem', color: '#854d0e', margin: 0, lineHeight: 1.5 }}>
-                        <strong>¿Por qué hay un cargo adicional?</strong> Las plataformas de pago retienen una comisión operativa. Este cargo se suma para asegurar que el 100% del valor de la mensualidad llegue íntegramente al Dojo.
-                      </p>
-                    </div>
+                    {surcharge > 0 && (
+                      <div style={{ background: '#fefce8', borderRadius: '0.8rem', padding: '0.7rem 1rem', border: '1px solid #fde68a', marginBottom: '1rem' }}>
+                        <p style={{ fontSize: '0.68rem', color: '#854d0e', margin: 0, lineHeight: 1.5 }}>
+                          <strong>¿Por qué hay un cargo adicional?</strong> Las plataformas de pago retienen una comisión operativa. Este cargo se suma para asegurar que el 100% del valor de la mensualidad llegue íntegramente al Dojo.
+                        </p>
+                      </div>
+                    )}
 
 
                     <button 

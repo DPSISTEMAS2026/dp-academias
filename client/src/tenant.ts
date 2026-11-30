@@ -1,5 +1,7 @@
 import { fetchPublicJson } from './publicCache';
 
+export type AcademySiteMode = 'coming_soon' | 'landing' | 'custom';
+
 export type PublicAcademy = {
   marketing?: boolean;
   id?: number;
@@ -8,6 +10,10 @@ export type PublicAcademy = {
   logoUrl?: string;
   color?: string;
   customDomain?: string;
+  siteMode?: AcademySiteMode;
+  tagline?: string;
+  contactEmail?: string;
+  mpPassFee?: boolean;
 };
 
 const MOBILE_ACADEMY_KEY = 'dp_mobile_academy';

@@ -1,0 +1,452 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { CheckCircle2, ChevronLeft, UserPlus } from 'lucide-react';
+import { academyLogoSrc, appPath } from './brand';
+import type { PublicAcademy } from './tenant';
+import type { Belt, PlanFees, Student } from './types';
+import './StudentSignup.css';
+
+type EnrollmentInfo = {
+  academy: PublicAcademy;
+  sedes: { id: number; name: string; address?: string }[];
+  fees: PlanFees;
+};
+
+type Props = {
+  apiUrl: string;
+  onSuccessLogin?: (data: { token: string; student: Student; academy: PublicAcademy }) => void;
+  onGoLogin: () => void;
+};
+
+const PLAN_OPTIONS: { id: string; label: string }[] = [
+  { id: '2', label: '2 clases por semana' },
+  { id: '3', label: '3 clases por semana' },
+  { id: '4', label: '4 clases por semana' },
+  { id: 'Ilimitado', label: 'Plan Ilimitado' },
+];
+
+const BELT_OPTIONS: { id: Belt; label: string }[] = [
+  { id: 'WHITE', label: 'Blanco (Principiante)' },
+  { id: 'GRAY', label: 'Gris (Infantil)' },
+  { id: 'BLUE', label: 'Azul' },
+  { id: 'PURPLE', label: 'Morado' },
+  { id: 'BROWN', label: 'Marrón' },
+  { id: 'BLACK', label: 'Negro' },
+];
+
+const clp = new Intl.NumberFormat('es-CL', { maximumFractionDigits: 0 });
+
+function calcAge(iso: string): number | null {
+  if (!iso) return null;
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return null;
+  const now = new Date();
+  let age = now.getFullYear() - y;
+  const md = now.getMonth() + 1 - m;
+  if (md < 0 || (md === 0 && now.getDate() < d)) age -= 1;
+  return age;
+}
+
+export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Props) {
+  const slugParam = typeof window !== 'undefined'
+    ? new URLSearchParams(window.location.search).get('slug') || ''
+    : '';
+
+  const [info, setInfo] = useState<EnrollmentInfo | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('');
+  const [birthDate, setBirthDate] = useState('');
+  const [gender, setGender] = useState<'MALE' | 'FEMALE' | ''>('');
+  const [weight, setWeight] = useState('');
+  const [discipline, setDiscipline] = useState('Jiu Jitsu');
+  const [belt, setBelt] = useState<Belt>('WHITE');
+  const [sedeId, setSedeId] = useState<string>('');
+  const [plan, setPlan] = useState<string>('2');
+
+  const [emergencyName, setEmergencyName] = useState('');
+  const [emergencyPhone, setEmergencyPhone] = useState('');
+  const [emergencyRelation, setEmergencyRelation] = useState('');
+  const [allergies, setAllergies] = useState('');
+
+  const [tutorName, setTutorName] = useState('');
+  const [tutorPhone, setTutorPhone] = useState('');
+  const [tutorEmail, setTutorEmail] = useState('');
+  const [tutorRelation, setTutorRelation] = useState('');
+
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [familyToken, setFamilyToken] = useState('');
+  const [registeredStudents, setRegisteredStudents] = useState<Student[]>([]);
+  const [doneData, setDoneData] = useState<{ token: string; student: Student; emailSent: boolean; linkedFamily?: boolean } | null>(null);
+
+  useEffect(() => {
+    setLoading(true);
+    const url = slugParam
+      ? `${apiUrl}/api/public/enrollment-info?slug=${encodeURIComponent(slugParam)}`
+      : `${apiUrl}/api/public/enrollment-info`;
+    fetch(url)
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'No se pudo cargar la ficha de inscripción.');
+        return data as EnrollmentInfo;
+      })
+      .then((data) => {
+        setInfo(data);
+        if (data.academy?.name) {
+          document.title = `Inscripción · ${data.academy.name}`;
+        }
+        if (data.sedes?.length) {
+          setSedeId(String(data.sedes[0].id));
+        }
+        setLoadError('');
+      })
+      .catch((err) => setLoadError(err instanceof Error ? err.message : 'Error cargando inscripción.'))
+      .finally(() => setLoading(false));
+  }, [apiUrl, slugParam]);
+
+  const age = useMemo(() => calcAge(birthDate), [birthDate]);
+  const isMinor = age !== null && age < 18;
+  const accent = info?.academy?.color || '#006970';
+  const academyName = info?.academy?.name || 'la academia';
+  const logoSrc = academyLogoSrc(info?.academy, apiUrl);
+
+  const feeGroup = isMinor ? info?.fees?.kids : info?.fees?.adults;
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setSubmitError('');
+    setSubmitting(true);
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (familyToken) headers.Authorization = `Bearer ${familyToken}`;
+      const res = await fetch(`${apiUrl}/api/public/students/register`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          slug: info?.academy?.slug || slugParam || undefined,
+          name,
+          email,
+          phone,
+          password: password.trim() || undefined,
+          birthDate,
+          gender: gender || undefined,
+          weight: weight ? Number(weight) : undefined,
+          discipline,
+          belt,
+          sedeId: sedeId ? Number(sedeId) : undefined,
+          plan,
+          emergencyName,
+          emergencyPhone,
+          emergencyRelation,
+          allergies,
+          tutorName,
+          tutorPhone,
+          tutorEmail,
+          tutorRelation,
+          termsAccepted,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'No se pudo completar el registro.');
+      setFamilyToken(data.token || familyToken);
+      setRegisteredStudents((prev) => [...prev, data.student]);
+      setDoneData({ token: data.token, student: data.student, emailSent: !!data.emailSent, linkedFamily: !!data.linkedFamily });
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Error de conexión al registrar perfil.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const Nav = (
+    <header className="ss-nav">
+      <div className="ss-nav-inner">
+        <div className="ss-brand">
+          <img src={logoSrc} alt={academyName} />
+          <div>
+            <strong>{academyName}</strong>
+            <span>Creación de perfil de alumno</span>
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
+          <a href={appPath('/')} className="ss-btn-ghost">
+            <ChevronLeft size={15} /> Sitio
+          </a>
+          <button type="button" onClick={onGoLogin} className="ss-btn-ghost">
+            Ya tengo cuenta
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+
+  if (loading) {
+    return (
+      <div className="ss-page" style={{ ['--ss-accent' as string]: accent }}>
+        {Nav}
+        <main className="ss-shell"><div className="ss-card">Cargando formulario de inscripción…</div></main>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="ss-page" style={{ ['--ss-accent' as string]: accent }}>
+        {Nav}
+        <main className="ss-shell">
+          <div className="ss-card">
+            <h1 style={{ margin: '0 0 0.5rem', fontSize: '1.4rem' }}>Formulario no disponible</h1>
+            <div className="ss-error" style={{ marginTop: 0 }}>{loadError}</div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (doneData) {
+    return (
+      <div className="ss-page" style={{ ['--ss-accent' as string]: accent }}>
+        {Nav}
+        <main className="ss-shell" style={{ maxWidth: 640 }}>
+          <div className="ss-card" style={{ textAlign: 'center', padding: '2.5rem 1.8rem' }}>
+            <CheckCircle2 size={54} color={accent} style={{ margin: '0 auto 1rem' }} />
+            <h1 style={{ margin: '0 0 0.6rem', fontSize: '1.7rem' }}>¡Perfil creado en {academyName}!</h1>
+            <p style={{ color: '#475569', lineHeight: 1.55, margin: '0 0 1.4rem' }}>
+              Hola <strong>{doneData.student.name}</strong>, tu perfil quedó registrado correctamente.
+              {doneData.emailSent ? ' Te enviamos tus datos de acceso a tu correo.' : ''}
+            </p>
+            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 14, padding: '1rem 1.2rem', textAlign: 'left', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
+              <div><strong>ID Alumno:</strong> <code>{doneData.student.id}</code></div>
+              <div style={{ marginTop: 4 }}><strong>Correo de acceso:</strong> <code>{doneData.student.email}</code></div>
+              <div style={{ marginTop: 4 }}><strong>Plan elegido:</strong> {doneData.student.plan} ({doneData.student.monthlyFee ? `$${clp.format(doneData.student.monthlyFee)} / mes` : 'Por confirmar'})</div>
+              {registeredStudents.length > 1 && (
+                <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #e2e8f0' }}>
+                  <strong>Perfiles en este grupo familiar ({registeredStudents.length}):</strong>
+                  <ul style={{ margin: '0.35rem 0 0', paddingLeft: '1.2rem' }}>
+                    {registeredStudents.map((st) => (
+                      <li key={st.id}>{st.name} (<code>{st.id}</code>)</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="ss-btn-ghost"
+                onClick={() => {
+                  setName('');
+                  setBirthDate('');
+                  setGender('');
+                  setWeight('');
+                  setAllergies('');
+                  setTermsAccepted(false);
+                  setSubmitError('');
+                  setDoneData(null);
+                }}
+              >
+                <UserPlus size={15} /> Inscribir otro hijo / familiar
+              </button>
+              {onSuccessLogin && info?.academy ? (
+                <button
+                  type="button"
+                  className="ss-btn"
+                  onClick={() => onSuccessLogin({ token: doneData.token, student: doneData.student, academy: info.academy })}
+                >
+                  Entrar a mi portal →
+                </button>
+              ) : (
+                <button type="button" className="ss-btn" onClick={onGoLogin}>
+                  Ir al acceso →
+                </button>
+              )}
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="ss-page" style={{ ['--ss-accent' as string]: accent }}>
+      {Nav}
+      <main className="ss-shell">
+        <div className="ss-hero">
+          <div className="ss-kicker">{academyName}</div>
+          <h1>Crea tu perfil de alumno</h1>
+          <p>
+            Completa tus datos una sola vez para quedar registrado en {academyName}, reservar clases, llevar tu asistencia y gestionar tus pagos.
+            {' '}Si eres apoderado con más de un hijo en la academia, usa el mismo correo y contraseña para vincular el grupo familiar.
+          </p>
+        </div>
+
+        <form onSubmit={handleSubmit}>
+          <section className="ss-card">
+            <h2 className="ss-card-title"><span className="ss-step">1</span> Datos personales y acceso</h2>
+            <div className="ss-grid">
+              <div className="ss-field">
+                <label className="ss-label">Nombre completo *</label>
+                <input required className="ss-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nombre y apellido" />
+              </div>
+              <div className="ss-field">
+                <label className="ss-label">Correo electrónico (será tu usuario) *</label>
+                <input required type="email" className="ss-input" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="nombre@ejemplo.com" />
+              </div>
+              <div className="ss-field">
+                <label className="ss-label">Teléfono / WhatsApp *</label>
+                <input required className="ss-input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+56 9 1234 5678" />
+              </div>
+              <div className="ss-field">
+                <label className="ss-label">Crea tu contraseña (mín. 4 caracteres)</label>
+                <input type="password" minLength={4} className="ss-input" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Si lo dejas vacío se autogenera" />
+              </div>
+              <div className="ss-field">
+                <label className="ss-label">Fecha de nacimiento *</label>
+                <input required type="date" className="ss-input" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} />
+              </div>
+              <div className="ss-field">
+                <label className="ss-label">Género (para categorías)</label>
+                <select className="ss-select" value={gender} onChange={(e) => setGender(e.target.value as 'MALE' | 'FEMALE' | '')}>
+                  <option value="">Seleccionar…</option>
+                  <option value="MALE">Masculino</option>
+                  <option value="FEMALE">Femenino</option>
+                </select>
+              </div>
+              <div className="ss-field">
+                <label className="ss-label">Peso aprox. (kg)</label>
+                <input type="number" min={15} max={250} step="0.5" className="ss-input" value={weight} onChange={(e) => setWeight(e.target.value)} placeholder="Ej: 75" />
+              </div>
+              <div className="ss-field">
+                <label className="ss-label">Disciplina principal</label>
+                <input className="ss-input" value={discipline} onChange={(e) => setDiscipline(e.target.value)} placeholder="Jiu Jitsu, MMA, Kickboxing..." />
+              </div>
+              <div className="ss-field">
+                <label className="ss-label">Cinturón / Grado actual</label>
+                <select className="ss-select" value={belt} onChange={(e) => setBelt(e.target.value as Belt)}>
+                  {BELT_OPTIONS.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+                </select>
+              </div>
+            </div>
+          </section>
+
+          <section className="ss-card">
+            <h2 className="ss-card-title"><span className="ss-step">2</span> Sede y plan mensual</h2>
+            {(info?.sedes?.length || 0) > 1 && (
+              <div className="ss-field" style={{ marginBottom: '1rem' }}>
+                <label className="ss-label">Sede donde entrenas *</label>
+                <select className="ss-select" value={sedeId} onChange={(e) => setSedeId(e.target.value)}>
+                  {info?.sedes.map((s) => (
+                    <option key={s.id} value={s.id}>{s.name}{s.address ? ` — ${s.address}` : ''}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className="ss-plans">
+              {PLAN_OPTIONS.map((opt) => {
+                const price = feeGroup?.[opt.id];
+                const selected = plan === opt.id;
+                return (
+                  <button
+                    type="button"
+                    key={opt.id}
+                    onClick={() => setPlan(opt.id)}
+                    className={`ss-plan-opt${selected ? ' is-selected' : ''}`}
+                  >
+                    <strong>{opt.label}</strong>
+                    <span>{price ? `$${clp.format(price)} / mes` : 'Consultar valor'}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="ss-card">
+            <h2 className="ss-card-title"><span className="ss-step">3</span> Contacto de emergencia y salud</h2>
+            <div className="ss-grid">
+              <div className="ss-field">
+                <label className="ss-label">Contacto de emergencia</label>
+                <input className="ss-input" value={emergencyName} onChange={(e) => setEmergencyName(e.target.value)} placeholder="Nombre completo" />
+              </div>
+              <div className="ss-field">
+                <label className="ss-label">Teléfono de emergencia</label>
+                <input className="ss-input" value={emergencyPhone} onChange={(e) => setEmergencyPhone(e.target.value)} placeholder="+56 9 ..." />
+              </div>
+              <div className="ss-field">
+                <label className="ss-label">Parentesco</label>
+                <input className="ss-input" value={emergencyRelation} onChange={(e) => setEmergencyRelation(e.target.value)} placeholder="Madre, pareja, amigo..." />
+              </div>
+              <div className="ss-field">
+                <label className="ss-label">Alergias / lesiones o condición médica</label>
+                <input className="ss-input" value={allergies} onChange={(e) => setAllergies(e.target.value)} placeholder="Ninguna / detallar" />
+              </div>
+            </div>
+
+            {isMinor && (
+              <div style={{ marginTop: '1.2rem', paddingTop: '1.1rem', borderTop: '1px solid #f1f5f9' }}>
+                <div style={{ fontSize: '0.84rem', fontWeight: 800, color: accent, marginBottom: '0.75rem' }}>
+                  Datos obligatorios de apoderado / tutor (alumno menor de 18 años)
+                </div>
+                <div className="ss-grid">
+                  <div className="ss-field">
+                    <label className="ss-label">Nombre del apoderado *</label>
+                    <input required={isMinor} className="ss-input" value={tutorName} onChange={(e) => setTutorName(e.target.value)} />
+                  </div>
+                  <div className="ss-field">
+                    <label className="ss-label">Teléfono del apoderado *</label>
+                    <input required={isMinor} className="ss-input" value={tutorPhone} onChange={(e) => setTutorPhone(e.target.value)} />
+                  </div>
+                  <div className="ss-field">
+                    <label className="ss-label">Correo del apoderado</label>
+                    <input type="email" className="ss-input" value={tutorEmail} onChange={(e) => setTutorEmail(e.target.value)} />
+                  </div>
+                  <div className="ss-field">
+                    <label className="ss-label">Relación</label>
+                    <input className="ss-input" value={tutorRelation} onChange={(e) => setTutorRelation(e.target.value)} placeholder="Padre / Madre / Tutor" />
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+
+          <section className="ss-card">
+            <h2 className="ss-card-title"><span className="ss-step">4</span> Liberación de responsabilidad</h2>
+            <div className="ss-terms-box">
+              {`LIBERACIÓN DE RESPONSABILIDAD — ${academyName.toUpperCase()}
+
+A través de este documento acepto y libero de toda responsabilidad a ${academyName}, a sus representantes, asociados, recinto que albergue actividades y/o sponsors, ante accidentes que generen lesiones y/o enfermedades como resultado de mi participación en entrenamientos, competencias y actividades propias de la organización.
+
+Declaro que:
+1. He leído y acepto las condiciones de participación y reglamento de ${academyName}.
+2. Entiendo que la práctica deportiva incluye riesgo de lesiones físicas.
+3. Informé cualquier condición médica relevante en mi ficha y cuento con cobertura médica.
+4. Autorizo primeros auxilios básicos y derivación asistencial en caso de accidente, informando a mi contacto de emergencia o apoderado.`}
+            </div>
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer', fontSize: '0.88rem', fontWeight: 600, color: '#0f172a' }}>
+              <input
+                type="checkbox"
+                checked={termsAccepted}
+                onChange={(e) => setTermsAccepted(e.target.checked)}
+                style={{ width: 18, height: 18, marginTop: 2, accentColor: accent }}
+              />
+              <span>He leído y acepto los términos y liberación de responsabilidad de {academyName}.</span>
+            </label>
+          </section>
+
+          {submitError && <div className="ss-error">{submitError}</div>}
+
+          <div style={{ marginTop: '1.25rem' }}>
+            <button type="submit" disabled={submitting} className="ss-btn" style={{ width: '100%' }}>
+              <UserPlus size={18} />
+              {submitting ? 'Creando perfil…' : 'Crear mi perfil de alumno'}
+            </button>
+          </div>
+        </form>
+      </main>
+    </div>
+  );
+}

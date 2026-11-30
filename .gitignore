@@ -21,6 +21,7 @@ server/.env
 client/.env
 
 # Temp / previews
+.netlify/
 .tmp-mockups/
 .tmp-*/
 .tmp-*

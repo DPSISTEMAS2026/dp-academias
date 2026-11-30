@@ -9,11 +9,21 @@ create table if not exists public.academias (
   logo_url text default '',
   color text default '#006970',
   status text default 'active',
+  site_mode text default 'coming_soon',
+  tagline text default '',
+  contact_email text default '',
+  mp_pass_fee boolean default true,
   max_students integer default 120,
   max_news integer default 40,
   max_gallery integer default 30,
   created_at timestamptz default now()
 );
+
+alter table public.academias add column if not exists site_mode text default 'coming_soon';
+alter table public.academias add column if not exists tagline text default '';
+alter table public.academias add column if not exists contact_email text default '';
+alter table public.academias add column if not exists mp_pass_fee boolean default true;
+
 
 alter table public.sedes add column if not exists academia_id bigint references public.academias(id) on delete cascade;
 alter table public.admins add column if not exists academia_id bigint references public.academias(id) on delete cascade;
@@ -29,7 +39,9 @@ alter table public.event_registrations add column if not exists academia_id bigi
 
 alter table public.admins drop constraint if exists admins_email_key;
 create unique index if not exists admins_academia_email on public.admins (academia_id, lower(email));
-create unique index if not exists students_academia_email on public.students (academia_id, lower(email)) where email is not null and email <> '';
+-- Permitir mismo correo para varios perfiles en la misma academia (padres + hijos, gestión familiar)
+drop index if exists public.students_academia_email;
+create index if not exists students_academia_email_idx on public.students (academia_id, lower(email)) where email is not null and email <> '';
 
 alter table public.events drop constraint if exists events_slug_key;
 create unique index if not exists events_academia_slug on public.events (academia_id, slug);

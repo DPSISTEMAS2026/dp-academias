@@ -1,6 +1,6 @@
 import { GalleryWidget, NewsWidget, ScheduleWidget } from './SiteWidgets';
 import type { PublicAcademy } from './tenant';
-import { academyLogoSrc } from './brand';
+import { academyLogoSrc, appPath } from './brand';
 import './AcademyLanding.css';
 
 type Props = {
@@ -23,7 +23,12 @@ export default function AcademyLanding({ academy, apiUrl, onLogin }: Props) {
             <span>Sitio de la academia</span>
           </div>
         </div>
-        <button type="button" className="al-login" onClick={onLogin}>Ingresar</button>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <a href={appPath('/registro')} className="al-login" style={{ background: 'transparent', color, border: `1.5px solid ${color}`, textDecoration: 'none' }}>
+            Inscribirme
+          </a>
+          <button type="button" className="al-login" onClick={onLogin}>Ingresar</button>
+        </div>
       </header>
 
       <section className="al-hero dpdemo">

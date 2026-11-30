@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Copy, ExternalLink, Link2, Lock, Plus, RefreshCw, ShieldCheck } from 'lucide-react';
+import { Building2, Copy, ExternalLink, Link2, Lock, Plus, RefreshCw, Save, ShieldCheck } from 'lucide-react';
 import { BRAND, appPath } from './brand';
 import './Onboarding.css';
 
@@ -61,6 +61,21 @@ type OnboardingSubmission = {
   created_at: string;
 };
 
+type AcademyRow = {
+  id: number;
+  slug: string;
+  name: string;
+  custom_domain: string | null;
+  logo_url: string;
+  color: string;
+  status: string;
+  site_mode: 'coming_soon' | 'landing' | 'custom';
+  tagline?: string;
+  contact_email?: string;
+  mp_pass_fee?: boolean;
+  studentCount?: number;
+};
+
 const KEY_STORAGE = 'dp_interno_key';
 
 type Props = { apiUrl: string };
@@ -68,10 +83,24 @@ type Props = { apiUrl: string };
 export default function InternalClicks({ apiUrl }: Props) {
   const [key, setKey] = useState(() => sessionStorage.getItem(KEY_STORAGE) || '');
   const [draft, setDraft] = useState('');
-  const [tab, setTab] = useState<'onboarding' | 'clicks'>('onboarding');
+  const [tab, setTab] = useState<'academias' | 'onboarding' | 'clicks'>('academias');
   const [rows, setRows] = useState<ClickRow[]>([]);
   const [links, setLinks] = useState<OnboardingLink[]>([]);
   const [submissions, setSubmissions] = useState<OnboardingSubmission[]>([]);
+  const [academies, setAcademies] = useState<AcademyRow[]>([]);
+  const [academyDrafts, setAcademyDrafts] = useState<Record<number, AcademyRow>>({});
+  const [savingAcademyId, setSavingAcademyId] = useState<number | null>(null);
+  const [newAcadName, setNewAcadName] = useState('');
+  const [newAcadSlug, setNewAcadSlug] = useState('');
+  const [newAcadDomain, setNewAcadDomain] = useState('');
+  const [newAcadEmail, setNewAcadEmail] = useState('');
+  const [newAcadPass, setNewAcadPass] = useState('');
+  const [newAcadColor, setNewAcadColor] = useState('#006970');
+  const [newAcadLogo, setNewAcadLogo] = useState('');
+  const [newAcadSede, setNewAcadSede] = useState('Sede Principal');
+  const [newAcadSiteMode, setNewAcadSiteMode] = useState<'coming_soon' | 'landing' | 'custom'>('coming_soon');
+  const [newAcadPassFee, setNewAcadPassFee] = useState(true);
+  const [creatingAcademy, setCreatingAcademy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [unlocked, setUnlocked] = useState(!!sessionStorage.getItem(KEY_STORAGE));
@@ -119,14 +148,110 @@ export default function InternalClicks({ apiUrl }: Props) {
       });
   };
 
+  const loadAcademies = (secret: string) => {
+    return fetch(`${apiUrl}/api/internal/academias`, {
+      headers: { 'X-Internal-Key': secret },
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => []);
+        if (res.status === 401) throw new Error('Clave inválida para gestión interna.');
+        if (!res.ok) throw new Error((data as { error?: string })?.error || `Error ${res.status}`);
+        const list = Array.isArray(data) ? (data as AcademyRow[]) : [];
+        setAcademies(list);
+        setAcademyDrafts((prev) => {
+          const next = { ...prev };
+          for (const a of list) {
+            if (!next[a.id]) next[a.id] = { ...a };
+          }
+          return next;
+        });
+      });
+  };
+
   const loadAll = (secret: string) => {
     loadClicks(secret)
-      .then(() => loadOnboarding(secret).catch((e) => setError(e instanceof Error ? e.message : 'Error cargando enlaces.')))
+      .then(() => Promise.all([
+        loadOnboarding(secret),
+        loadAcademies(secret),
+      ]).catch((e) => setError(e instanceof Error ? e.message : 'Error cargando datos internos.')))
       .catch((err) => {
         setUnlocked(false);
         sessionStorage.removeItem(KEY_STORAGE);
         setError(err instanceof Error ? err.message : 'No se pudo entrar.');
       });
+  };
+
+  const handleSaveAcademy = async (id: number) => {
+    const d = academyDrafts[id];
+    if (!d) return;
+    setSavingAcademyId(id);
+    setError('');
+    setNotice('');
+    try {
+      const res = await fetch(`${apiUrl}/api/internal/academias/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'X-Internal-Key': key },
+        body: JSON.stringify({
+          name: d.name,
+          custom_domain: d.custom_domain || '',
+          color: d.color,
+          logo_url: d.logo_url || '',
+          status: d.status,
+          site_mode: d.site_mode,
+          tagline: d.tagline || '',
+          contact_email: d.contact_email || '',
+          mp_pass_fee: d.mp_pass_fee !== false,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'No se pudo guardar la academia.');
+      setAcademies((prev) => prev.map((a) => (a.id === id ? { ...a, ...data.academy } : a)));
+      setNotice(`Academia "${data.academy?.name || d.name}" actualizada (modo: ${data.academy?.site_mode}).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error guardando academia.');
+    } finally {
+      setSavingAcademyId(null);
+    }
+  };
+
+  const handleCreateAcademy = async (e: FormEvent) => {
+    e.preventDefault();
+    setCreatingAcademy(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await fetch(`${apiUrl}/api/internal/academias`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Internal-Key': key },
+        body: JSON.stringify({
+          name: newAcadName,
+          slug: newAcadSlug,
+          custom_domain: newAcadDomain || undefined,
+          admin_email: newAcadEmail,
+          admin_password: newAcadPass,
+          color: newAcadColor,
+          logo_url: newAcadLogo || undefined,
+          sede_name: newAcadSede || 'Sede Principal',
+          site_mode: newAcadSiteMode,
+          contact_email: newAcadEmail,
+          mp_pass_fee: newAcadPassFee,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'No se pudo crear la academia.');
+      setNewAcadName('');
+      setNewAcadSlug('');
+      setNewAcadDomain('');
+      setNewAcadEmail('');
+      setNewAcadPass('');
+      setNewAcadLogo('');
+      setNotice(`Academia "${data.academy?.name}" creada en Supabase (${data.academy?.site_mode}) sin necesidad de deploy.`);
+      await loadAcademies(key);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error creando academia.');
+    } finally {
+      setCreatingAcademy(false);
+    }
   };
 
   useEffect(() => {
@@ -274,6 +399,13 @@ export default function InternalClicks({ apiUrl }: Props) {
               <div className="dp-ob-tabs">
                 <button
                   type="button"
+                  className={`dp-ob-tab${tab === 'academias' ? ' is-active' : ''}`}
+                  onClick={() => setTab('academias')}
+                >
+                  Academias ({academies.length})
+                </button>
+                <button
+                  type="button"
                   className={`dp-ob-tab${tab === 'onboarding' ? ' is-active' : ''}`}
                   onClick={() => setTab('onboarding')}
                 >
@@ -303,6 +435,191 @@ export default function InternalClicks({ apiUrl }: Props) {
                   Dominio: <code>{activatedResult.domain}</code> · Admin: <code>{activatedResult.email}</code> · Clave: <code>{activatedResult.password}</code>
                 </div>
               </div>
+            )}
+
+            {tab === 'academias' && (
+              <>
+                <form onSubmit={handleCreateAcademy} className="dp-ob-card">
+                  <div className="dp-ob-card-head">
+                    <h2 className="dp-ob-step-title">
+                      <Building2 size={18} color="#006970" /> Crear academia directo en Supabase (sin deploy)
+                    </h2>
+                    <span className="dp-ob-hint">Arranca en modo "En construcción" con /registro y /acceso</span>
+                  </div>
+                  <div className="dp-ob-grid" style={{ marginBottom: '1rem' }}>
+                    <div className="dp-ob-field">
+                      <label className="dp-ob-label">Nombre de la academia *</label>
+                      <input required className="dp-ob-input" value={newAcadName} onChange={(e) => setNewAcadName(e.target.value)} placeholder="Ej: Northside Fight Club" />
+                    </div>
+                    <div className="dp-ob-field">
+                      <label className="dp-ob-label">Slug interno *</label>
+                      <input required className="dp-ob-input is-mono" value={newAcadSlug} onChange={(e) => setNewAcadSlug(e.target.value)} placeholder="ej: northsidefightclub" />
+                    </div>
+                    <div className="dp-ob-field">
+                      <label className="dp-ob-label">Dominio propio (opcional)</label>
+                      <input className="dp-ob-input is-mono" value={newAcadDomain} onChange={(e) => setNewAcadDomain(e.target.value)} placeholder="ej: northsidefightclub.cl" />
+                    </div>
+                    <div className="dp-ob-field">
+                      <label className="dp-ob-label">Correo admin inicial *</label>
+                      <input required type="email" className="dp-ob-input" value={newAcadEmail} onChange={(e) => setNewAcadEmail(e.target.value)} placeholder="admin@academia.cl" />
+                    </div>
+                    <div className="dp-ob-field">
+                      <label className="dp-ob-label">Clave admin inicial *</label>
+                      <input required className="dp-ob-input" value={newAcadPass} onChange={(e) => setNewAcadPass(e.target.value)} placeholder="Clave de ingreso" />
+                    </div>
+                    <div className="dp-ob-field">
+                      <label className="dp-ob-label">Sede inicial</label>
+                      <input className="dp-ob-input" value={newAcadSede} onChange={(e) => setNewAcadSede(e.target.value)} placeholder="Sede Principal" />
+                    </div>
+                    <div className="dp-ob-field">
+                      <label className="dp-ob-label">URL Logo (opcional)</label>
+                      <input className="dp-ob-input" value={newAcadLogo} onChange={(e) => setNewAcadLogo(e.target.value)} placeholder="/logo.png o https://..." />
+                    </div>
+                    <div className="dp-ob-field">
+                      <label className="dp-ob-label">Color principal</label>
+                      <input type="color" className="dp-ob-input" style={{ padding: 4, height: 42 }} value={newAcadColor} onChange={(e) => setNewAcadColor(e.target.value)} />
+                    </div>
+                    <div className="dp-ob-field">
+                      <label className="dp-ob-label">Modo inicial del sitio</label>
+                      <select className="dp-ob-select" value={newAcadSiteMode} onChange={(e) => setNewAcadSiteMode(e.target.value as AcademyRow['site_mode'])}>
+                        <option value="coming_soon">En construcción (Logo + Inscripción + Acceso)</option>
+                        <option value="landing">Sitio estándar de academia</option>
+                        <option value="custom">Sitio personalizado (código)</option>
+                      </select>
+                    </div>
+                    <div className="dp-ob-field">
+                      <label className="dp-ob-label">Comisión Mercado Pago</label>
+                      <select className="dp-ob-select" value={newAcadPassFee ? 'student' : 'academy'} onChange={(e) => setNewAcadPassFee(e.target.value === 'student')}>
+                        <option value="student">La paga el alumno (+ recargo MP)</option>
+                        <option value="academy">La asume la academia (valor exacto)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <button type="submit" disabled={creatingAcademy} className="dp-ob-btn dp-ob-btn-primary">
+                    <Plus size={16} /> {creatingAcademy ? 'Creando…' : 'Crear academia en Supabase'}
+                  </button>
+                </form>
+
+                <section className="dp-ob-card">
+                  <div className="dp-ob-card-head">
+                    <h2 className="dp-ob-step-title">Academias activas y en preparación ({academies.length})</h2>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                    {academies.map((ac) => {
+                      const d = academyDrafts[ac.id] || ac;
+                      const registroUrl = d.custom_domain
+                        ? `https://${d.custom_domain}/registro`
+                        : `${origin}${appPath(`/registro?slug=${encodeURIComponent(ac.slug)}`)}`;
+                      return (
+                        <div key={ac.id} className="dp-ob-list-item">
+                          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem', marginBottom: '0.75rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                              <span style={{ width: 14, height: 14, borderRadius: 4, background: d.color || '#006970', display: 'inline-block' }} />
+                              <strong>#{ac.id} {ac.name}</strong>
+                              <code style={{ fontSize: '0.8rem', color: '#006970', background: '#e6f3f4', padding: '2px 7px', borderRadius: 6 }}>{ac.slug}</code>
+                              <span className="dp-ob-hint">{ac.studentCount ?? 0} alumnos</span>
+                            </div>
+                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                className="dp-ob-btn dp-ob-btn-outline"
+                                style={{ padding: '0.42rem 0.75rem', fontSize: '0.78rem' }}
+                                onClick={async () => {
+                                  await navigator.clipboard?.writeText(registroUrl);
+                                  setNotice(`Link de inscripción copiado: ${registroUrl}`);
+                                }}
+                              >
+                                <Copy size={13} /> Copiar /registro
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingAcademyId === ac.id}
+                                onClick={() => handleSaveAcademy(ac.id)}
+                                className="dp-ob-btn dp-ob-btn-primary"
+                                style={{ padding: '0.42rem 0.85rem', fontSize: '0.78rem' }}
+                              >
+                                <Save size={13} /> {savingAcademyId === ac.id ? 'Guardando…' : 'Guardar cambios'}
+                              </button>
+                            </div>
+                          </div>
+                          <div className="dp-ob-grid">
+                            <div className="dp-ob-field">
+                              <label className="dp-ob-label">Modo del sitio</label>
+                              <select
+                                className="dp-ob-select"
+                                value={d.site_mode || 'coming_soon'}
+                                onChange={(e) => setAcademyDrafts((prev) => ({ ...prev, [ac.id]: { ...d, site_mode: e.target.value as AcademyRow['site_mode'] } }))}
+                              >
+                                <option value="coming_soon">En construcción (Logo + /registro + /acceso)</option>
+                                <option value="landing">Sitio estándar</option>
+                                <option value="custom">Sitio a medida</option>
+                              </select>
+                            </div>
+                            <div className="dp-ob-field">
+                              <label className="dp-ob-label">Dominio custom</label>
+                              <input
+                                className="dp-ob-input is-mono"
+                                value={d.custom_domain || ''}
+                                onChange={(e) => setAcademyDrafts((prev) => ({ ...prev, [ac.id]: { ...d, custom_domain: e.target.value } }))}
+                                placeholder="sin dominio"
+                              />
+                            </div>
+                            <div className="dp-ob-field">
+                              <label className="dp-ob-label">URL Logo</label>
+                              <input
+                                className="dp-ob-input"
+                                value={d.logo_url || ''}
+                                onChange={(e) => setAcademyDrafts((prev) => ({ ...prev, [ac.id]: { ...d, logo_url: e.target.value } }))}
+                                placeholder="/logo.png o https://..."
+                              />
+                            </div>
+                            <div className="dp-ob-field">
+                              <label className="dp-ob-label">Color</label>
+                              <input
+                                type="color"
+                                className="dp-ob-input"
+                                style={{ padding: 4, height: 42 }}
+                                value={d.color || '#006970'}
+                                onChange={(e) => setAcademyDrafts((prev) => ({ ...prev, [ac.id]: { ...d, color: e.target.value } }))}
+                              />
+                            </div>
+                            <div className="dp-ob-field">
+                              <label className="dp-ob-label">Subtítulo / Disciplina (opcional)</label>
+                              <input
+                                className="dp-ob-input"
+                                value={d.tagline || ''}
+                                onChange={(e) => setAcademyDrafts((prev) => ({ ...prev, [ac.id]: { ...d, tagline: e.target.value } }))}
+                                placeholder="Ej: Jiu Jitsu, MMA & Boxeo"
+                              />
+                            </div>
+                            <div className="dp-ob-field">
+                              <label className="dp-ob-label">Correo de contacto / Reply-To</label>
+                              <input
+                                type="email"
+                                className="dp-ob-input"
+                                value={d.contact_email || ''}
+                                onChange={(e) => setAcademyDrafts((prev) => ({ ...prev, [ac.id]: { ...d, contact_email: e.target.value } }))}
+                                placeholder="contacto@academia.cl"
+                              />
+                            </div>
+                            <div className="dp-ob-field">
+                              <label className="dp-ob-label">Comisión Mercado Pago</label>
+                              <select
+                                className="dp-ob-select"
+                                value={d.mp_pass_fee !== false ? 'student' : 'academy'}
+                                onChange={(e) => setAcademyDrafts((prev) => ({ ...prev, [ac.id]: { ...d, mp_pass_fee: e.target.value === 'student' } }))}
+                              >
+                                <option value="student">La paga el alumno (+ recargo MP)</option>
+                                <option value="academy">La asume la academia (valor exacto)</option>
+                              </select>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              </>
             )}
 
             {tab === 'onboarding' && (

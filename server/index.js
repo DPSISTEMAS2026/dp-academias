@@ -74,12 +74,33 @@ async function demoLockedFor(academiaId) {
     return isDemoAcademyId(academiaId);
 }
 
+function resolveSiteMode(academy) {
+    const mode = String(academy?.site_mode || '').trim().toLowerCase();
+    if (mode === 'coming_soon' || mode === 'landing' || mode === 'custom') return mode;
+    return academy?.slug === demoAcademySlug() ? 'landing' : 'coming_soon';
+}
+
+function publicAcademyPayload(academy) {
+    return {
+        id: academy.id,
+        slug: academy.slug,
+        name: academy.name,
+        logoUrl: cleanDemoLogo(academy),
+        color: academy.color || '#006970',
+        customDomain: academy.custom_domain || '',
+        siteMode: resolveSiteMode(academy),
+        tagline: academy.tagline || '',
+        contactEmail: academy.contact_email || '',
+        mpPassFee: academy?.mp_pass_fee !== false,
+    };
+}
+
 async function getAcademyBrand(academiaId, req) {
     let row = null;
     if (academiaId) {
         const { data } = await supabase
             .from('academias')
-            .select('id, slug, name, color, custom_domain, logo_url')
+            .select('*')
             .eq('id', academiaId)
             .maybeSingle();
         row = data || null;
@@ -95,6 +116,7 @@ async function getAcademyBrand(academiaId, req) {
         color: row?.color || BRAND.color,
         customDomain: row?.custom_domain || '',
         logoUrl: row?.logo_url || '',
+        contactEmail: row?.contact_email || '',
         siteUrl,
         loginUrl: `${siteUrl}/acceso`,
     };
@@ -946,7 +968,15 @@ app.get('/api/students', async (req, res) => {
         const academiaId = academyIdOr401(req, res);
         if (!academiaId) return;
         let query = supabase.from('students').select(STUDENT_LIST_COLS).eq('academia_id', academiaId);
-        if (req.query.sedeId) {
+        if (req.auth?.role === 'student') {
+            if (req.auth.email) {
+                query = query.ilike('email', String(req.auth.email).trim().toLowerCase());
+            } else if (req.auth.user_id) {
+                query = query.eq('id', req.auth.user_id);
+            } else {
+                return res.json([]);
+            }
+        } else if (req.query.sedeId) {
             query = query.eq('sede_id', Number(req.query.sedeId));
         }
         const { data, error } = await query;
@@ -1027,18 +1057,75 @@ async function syncStudentsBackground(students) {
     }
 }
 
+async function nextStudentIdForAcademy(academiaId) {
+    const { data: existingIds } = await supabase.from('students').select('id').eq('academia_id', academiaId);
+    const takenIds = existingIds ? existingIds.map(e => parseInt(String(e.id).split('_').pop(), 10)).filter(n => !isNaN(n)) : [];
+    let newNum = 1;
+    while (takenIds.includes(newNum)) newNum++;
+    return `${academiaId}_${newNum}`;
+}
+
+async function sendStudentWelcomeEmail(brand, newStudent) {
+    if (!newStudent.email || !newStudent.password || !process.env.SMTP_HOST || !process.env.SMTP_PASS) {
+        return false;
+    }
+    const smtpUser = process.env.SMTP_USER || process.env.SMTP_FROM;
+    if (!smtpUser) return false;
+    console.log(`📧 Enviando email de bienvenida a ${newStudent.email} via ${process.env.SMTP_HOST} (user: ${smtpUser})`);
+    const transporter = nodemailer.createTransport({
+        host: process.env.SMTP_HOST,
+        port: Number(process.env.SMTP_PORT) || 587,
+        secure: process.env.SMTP_SECURE === 'true',
+        auth: { user: smtpUser, pass: process.env.SMTP_PASS }
+    });
+    const html = `
+        <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1e293b; background: #ffffff; padding: 2.5rem; border-radius: 2rem; border: 1px solid #e2e8f0; box-shadow: 0 4px 15px rgba(0,0,0,0.05);">
+            <div style="text-align: center; margin-bottom: 2rem;">
+                <h2 style="color: ${brand.color}; margin-top: 1rem; font-size: 1.8rem;">¡Hola ${newStudent.name}!</h2>
+                <p style="font-size: 1.1rem; color: #64748b; margin-top: 0.5rem;">Te damos la bienvenida al portal oficial de alumnos de <strong>${brand.name}</strong>.</p>
+            </div>
+            
+            <div style="background: #f8fafc; padding: 2rem; border-radius: 1.5rem; margin-bottom: 2rem; border: 1px solid #e2e8f0;">
+                <p style="margin: 0 0 1rem 0; font-weight: 800; font-size: 0.85rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em;">TUS DATOS DE ACCESO:</p>
+                <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Email:</strong> ${newStudent.email}</p>
+                <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Contraseña:</strong> <span style="background: ${brand.color}; color: #fff; padding: 2px 8px; border-radius: 6px;">${newStudent.password}</span></p>
+                <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Tu ID de Alumno:</strong> <span style="background: ${brand.color}; color: #fff; padding: 2px 8px; border-radius: 6px;">${newStudent.id}</span> (Úsalo en la glosa al transferir)</p>
+                
+                <a href="${brand.loginUrl}" style="display: block; background: ${brand.color}; color: #fff; padding: 1.2rem; text-decoration: none; border-radius: 1rem; font-weight: 800; text-align: center; margin-top: 2rem;">ENTRAR AL PORTAL</a>
+            </div>
+
+            <div style="margin-top: 2rem;">
+                <p style="font-weight: 800; font-size: 0.85rem; color: #64748b; text-transform: uppercase;">¿QUÉ PUEDES HACER EN EL PORTAL?</p>
+                <ul style="padding-left: 1.2rem; line-height: 1.6; color: #475569; font-size: 0.95rem;">
+                    <li><strong>Reservas Semanales:</strong> Gestiona tus días de entrenamiento.</li>
+                    <li><strong>Pago Online:</strong> Paga tu mensualidad vía Mercado Pago.</li>
+                    <li><strong>Biblioteca Técnica:</strong> Revisa videos exclusivos de tu grado.</li>
+                    <li><strong>Noticias:</strong> Entérate de todo lo que pasa en tu academia.</li>
+                </ul>
+            </div>
+
+            <p style="font-size: 0.85rem; color: #94a3b8; text-align: center; margin-top: 3rem; border-top: 1px solid #f1f5f9; padding-top: 1.5rem;">
+                Te aconsejamos cambiar tu contraseña en la sección <strong>Mi Perfil</strong> al ingresar.<br>
+                <strong>${brand.name}</strong>
+            </p>
+        </div>
+    `;
+    await transporter.sendMail({
+        from: `"${brand.name}" <${process.env.SMTP_FROM || smtpUser}>`,
+        replyTo: brand.contactEmail || undefined,
+        to: newStudent.email,
+        subject: `Tus credenciales de acceso - ${brand.name}`,
+        html
+    });
+    return true;
+}
+
 app.post('/api/students', async (req, res) => {
     try {
         const academiaId = academyIdOr401(req, res);
         if (!academiaId) return;
         const { count } = await supabase.from('students').select('id', { count: 'exact', head: true }).eq('academia_id', academiaId);
-        const { data: existingIds } = await supabase.from('students').select('id').eq('academia_id', academiaId);
-        const takenIds = existingIds ? existingIds.map(e => parseInt(String(e.id).split('_').pop(), 10)).filter(n => !isNaN(n)) : [];
-        let newNum = 1;
-        while (takenIds.includes(newNum)) {
-            newNum++;
-        }
-        const newId = `${academiaId}_${newNum}`;
+        const newId = await nextStudentIdForAcademy(academiaId);
 
         const newStudent = { 
             id: newId,
@@ -1070,53 +1157,9 @@ app.post('/api/students', async (req, res) => {
         if (newStudent.email && newStudent.password && process.env.SMTP_HOST) {
             try {
                 const brand = await getAcademyBrand(academiaId, req);
-                const smtpUser = process.env.SMTP_USER || process.env.SMTP_FROM;
-                console.log(`📧 Enviando email de bienvenida a ${newStudent.email} via ${process.env.SMTP_HOST} (user: ${smtpUser})`);
-                const transporter = nodemailer.createTransport({
-                    host: process.env.SMTP_HOST,
-                    port: Number(process.env.SMTP_PORT) || 587,
-                    secure: process.env.SMTP_SECURE === 'true',
-                    auth: { user: smtpUser, pass: process.env.SMTP_PASS }
-                });
-                const html = `
-                    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1e293b; background: #ffffff; padding: 2.5rem; border-radius: 2rem; border: 1px solid #e2e8f0; box-shadow: 0 4px 15px rgba(0,0,0,0.05);">
-                        <div style="text-align: center; margin-bottom: 2rem;">
-                            <h2 style="color: ${brand.color}; margin-top: 1rem; font-size: 1.8rem;">¡Hola ${newStudent.name}!</h2>
-                            <p style="font-size: 1.1rem; color: #64748b; margin-top: 0.5rem;">Te damos la bienvenida al portal oficial de alumnos de <strong>${brand.name}</strong>.</p>
-                        </div>
-                        
-                        <div style="background: #f8fafc; padding: 2rem; border-radius: 1.5rem; margin-bottom: 2rem; border: 1px solid #e2e8f0;">
-                            <p style="margin: 0 0 1rem 0; font-weight: 800; font-size: 0.85rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em;">TUS DATOS DE ACCESO:</p>
-                            <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Email:</strong> ${newStudent.email}</p>
-                            <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Contraseña:</strong> <span style="background: ${brand.color}; color: #fff; padding: 2px 8px; border-radius: 6px;">${newStudent.password}</span></p>
-                            <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Tu ID de Alumno:</strong> <span style="background: ${brand.color}; color: #fff; padding: 2px 8px; border-radius: 6px;">${newStudent.id}</span> (Úsalo en la glosa al transferir)</p>
-                            
-                            <a href="${brand.loginUrl}" style="display: block; background: ${brand.color}; color: #fff; padding: 1.2rem; text-decoration: none; border-radius: 1rem; font-weight: 800; text-align: center; margin-top: 2rem;">ENTRAR AL PORTAL</a>
-                        </div>
-
-                        <div style="margin-top: 2rem;">
-                            <p style="font-weight: 800; font-size: 0.85rem; color: #64748b; text-transform: uppercase;">¿QUÉ PUEDES HACER EN EL PORTAL?</p>
-                            <ul style="padding-left: 1.2rem; line-height: 1.6; color: #475569; font-size: 0.95rem;">
-                                <li><strong>Reservas Semanales:</strong> Gestiona tus días de entrenamiento.</li>
-                                <li><strong>Pago Online:</strong> Paga tu mensualidad vía Mercado Pago.</li>
-                                <li><strong>Biblioteca Técnica:</strong> Revisa videos exclusivos de tu grado.</li>
-                                <li><strong>Noticias:</strong> Entérate de todo lo que pasa en tu academia.</li>
-                            </ul>
-                        </div>
-
-                        <p style="font-size: 0.85rem; color: #94a3b8; text-align: center; margin-top: 3rem; border-top: 1px solid #f1f5f9; padding-top: 1.5rem;">
-                            Te aconsejamos cambiar tu contraseña en la sección <strong>Mi Perfil</strong> al ingresar.<br>
-                            <strong>${brand.name}</strong>
-                        </p>
-                    </div>
-                `;
-                transporter.sendMail({
-                    from: `"${brand.name}" <${process.env.SMTP_FROM || smtpUser}>`,
-                    to: newStudent.email,
-                    subject: `Tus credenciales de acceso - ${brand.name}`,
-                    html
-                }).then(() => console.log(`✅ Email enviado a ${newStudent.email}`))
-                  .catch(err => console.error("❌ Auto Welcome Mail Error:", err.message));
+                sendStudentWelcomeEmail(brand, newStudent)
+                    .then((sent) => { if (sent) console.log(`✅ Email enviado a ${newStudent.email}`); })
+                    .catch(err => console.error("❌ Auto Welcome Mail Error:", err.message));
             } catch(e) { console.error("❌ SMTP Setup Error:", e.message); }
         }
 
@@ -1411,12 +1454,14 @@ app.post('/api/checkout', async (req, res) => {
         // ===== FIN GUARD =====
 
 
+        const { data: acRow } = await supabase.from('academias').select('*').eq('id', academiaId).maybeSingle();
         const brand = await getAcademyBrand(academiaId, req);
+        const applySurcharge = (acRow?.mp_pass_fee !== false) && Boolean(withSurcharge);
 
-        // If withSurcharge, inflate each item's price to cover MP commission
+        // If applySurcharge, inflate each item's price to cover MP commission
         const items = isGroup ? students.map(s => {
             const base = Number(s.monthlyFee || s.monthlyfee || (amount / students.length));
-            const price = withSurcharge ? calculateSurcharge(base).chargeAmount : base;
+            const price = applySurcharge ? calculateSurcharge(base).chargeAmount : base;
             return {
                 id: s.id,
                 title: `Mensualidad ${brand.name} - ${s.name}`,
@@ -1430,7 +1475,7 @@ app.post('/api/checkout', async (req, res) => {
                 title: `Mensualidad ${brand.name} - ${student.name}`,
                 quantity: 1,
                 currency_id: 'CLP',
-                unit_price: withSurcharge ? calculateSurcharge(Number(amount)).chargeAmount : Number(amount)
+                unit_price: applySurcharge ? calculateSurcharge(Number(amount)).chargeAmount : Number(amount)
             }
         ];
 
@@ -1819,6 +1864,10 @@ app.get('/health', async (req, res) => {
             error: error?.message || null,
         },
         supabaseHost,
+        smtp: {
+            configured: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS),
+            host: process.env.SMTP_HOST || null,
+        },
     });
 });
 
@@ -2376,29 +2425,235 @@ const DEFAULT_FEES = {
     kids: { '1': 18000, '1x': 18000, '2': 25000, '3': 35000, '4': 40000, 'Ilimitado': 45000 }
 };
 
+async function loadFeesForSede(academiaId, sedeId) {
+    if (!academiaId || !sedeId) return DEFAULT_FEES;
+    const { data, error } = await supabase
+        .from('news')
+        .select('body')
+        .eq('title', 'SYSTEM_FEES')
+        .eq('academia_id', academiaId)
+        .eq('sede_id', sedeId)
+        .maybeSingle();
+    if (!error && data && data.body) {
+        try {
+            const stored = JSON.parse(data.body);
+            return {
+                adults: { ...DEFAULT_FEES.adults, ...stored.adults },
+                kids: { ...DEFAULT_FEES.kids, ...stored.kids },
+            };
+        } catch { /* fallback */ }
+    }
+    return DEFAULT_FEES;
+}
+
 app.get('/api/fees', async (req, res) => {
     try {
         const academiaId = academyIdOr401(req, res);
         if (!academiaId) return;
         const sedeId = await resolveSedeForAcademy(req, academiaId);
         if (!sedeId) return res.status(403).json({ error: 'Sede no pertenece a esta academia.' });
-        const { data, error } = await supabase
-            .from('news')
-            .select('*')
-            .eq('title', 'SYSTEM_FEES')
-            .eq('academia_id', academiaId)
-            .eq('sede_id', sedeId)
-            .maybeSingle();
+        res.json(await loadFeesForSede(academiaId, sedeId));
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
 
-        if (error) throw error;
-        if (data && data.body) {
-            const stored = JSON.parse(data.body);
-            return res.json({
-                adults: { ...DEFAULT_FEES.adults, ...stored.adults },
-                kids: { ...DEFAULT_FEES.kids, ...stored.kids }
-            });
+// Datos públicos para auto-registro de alumnos (/registro)
+app.get('/api/public/enrollment-info', async (req, res) => {
+    try {
+        const hit = await academyForLogin(supabase, req, { slug: req.query.slug });
+        const academy = hit.academy;
+        if (!academy || academy.status !== 'active') {
+            return res.status(404).json({ error: 'No encontramos una academia activa para este dominio.' });
         }
-        res.json(DEFAULT_FEES);
+        const { data: sedes } = await supabase
+            .from('sedes')
+            .select('id, name, address')
+            .eq('academia_id', academy.id)
+            .order('id', { ascending: true });
+        const primarySedeId = sedes?.[0]?.id || null;
+        const fees = await loadFeesForSede(academy.id, primarySedeId);
+        sendPublicJson(req, res, {
+            academy: publicAcademyPayload(academy),
+            sedes: sedes || [],
+            fees,
+        });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// Auto-registro público de perfil de alumno en su academia (/registro)
+app.post('/api/public/students/register', async (req, res) => {
+    try {
+        if (rejectInlineMedia(req.body)) {
+            return res.status(400).json({ error: 'No se aceptan imágenes en base64 en este formulario.' });
+        }
+        const hit = await academyForLogin(supabase, req, { slug: req.body?.slug });
+        const academy = hit.academy;
+        if (!academy || academy.status !== 'active') {
+            return res.status(404).json({ error: 'Academia no disponible para registro.' });
+        }
+        const academiaId = Number(academy.id);
+        const b = req.body || {};
+
+        const name = String(b.name || '').trim().slice(0, 120);
+        const email = String(b.email || '').trim().toLowerCase().slice(0, 140);
+        const phone = String(b.phone || '').trim().slice(0, 40);
+        const birthDate = String(b.birthDate || '').trim().slice(0, 20);
+        const rawPassword = String(b.password || '').trim();
+        const password = rawPassword || Math.random().toString(36).slice(-6).toUpperCase();
+
+        if (!name || !email || !email.includes('@')) {
+            return res.status(400).json({ error: 'Nombre completo y correo válido son obligatorios.' });
+        }
+        if (rawPassword && rawPassword.length < 4) {
+            return res.status(400).json({ error: 'La contraseña debe tener al menos 4 caracteres.' });
+        }
+        if (!phone) {
+            return res.status(400).json({ error: 'Teléfono o WhatsApp es obligatorio.' });
+        }
+        if (!birthDate) {
+            return res.status(400).json({ error: 'Fecha de nacimiento es obligatoria.' });
+        }
+        if (b.termsAccepted !== true) {
+            return res.status(400).json({ error: 'Debes aceptar la liberación de responsabilidad para crear tu perfil.' });
+        }
+
+        const age = ageFromBirth(birthDate);
+        if (age !== null && age < 18 && (!String(b.tutorName || '').trim() || !String(b.tutorPhone || '').trim())) {
+            return res.status(400).json({ error: 'Para menores de 18 años, nombre y teléfono del apoderado son obligatorios.' });
+        }
+
+        const { data: existingRows, error: exErr } = await supabase
+            .from('students')
+            .select('id, password')
+            .eq('academia_id', academiaId)
+            .ilike('email', email);
+        if (exErr) throw exErr;
+
+        let effectivePassword = password;
+        let linkedFamily = false;
+        if (existingRows && existingRows.length > 0) {
+            const sameSessionFamily = Boolean(
+                req.auth?.role === 'student'
+                && Number(req.auth.academia_id) === academiaId
+                && String(req.auth.email || '').trim().toLowerCase() === email
+            );
+            const matchesSiblingPassword = Boolean(
+                rawPassword && existingRows.some((r) => String(r.password || '').trim().toLowerCase() === rawPassword.toLowerCase())
+            );
+            if (!sameSessionFamily && !matchesSiblingPassword) {
+                return res.status(409).json({
+                    error: 'Ya existe una cuenta con este correo. Para inscribir a otro hijo o familiar con el mismo correo, ingresa la misma contraseña familiar (o inicia sesión primero).',
+                });
+            }
+            linkedFamily = true;
+            effectivePassword = String(existingRows[0].password || rawPassword || password);
+        }
+
+        let targetSedeId = b.sedeId ? Number(b.sedeId) : null;
+        if (targetSedeId) {
+            const { data: sedeRow } = await supabase
+                .from('sedes')
+                .select('id')
+                .eq('id', targetSedeId)
+                .eq('academia_id', academiaId)
+                .maybeSingle();
+            targetSedeId = sedeRow?.id ? Number(sedeRow.id) : null;
+        }
+        if (!targetSedeId) {
+            const { data: firstSede } = await supabase
+                .from('sedes')
+                .select('id')
+                .eq('academia_id', academiaId)
+                .order('id', { ascending: true })
+                .limit(1)
+                .maybeSingle();
+            targetSedeId = firstSede?.id ? Number(firstSede.id) : null;
+        }
+
+        const fees = await loadFeesForSede(academiaId, targetSedeId);
+        const planKey = String(b.plan || '2').trim();
+        const feeGroup = age !== null && age < 18 ? fees.kids : fees.adults;
+        const monthlyFee = Number(feeGroup?.[planKey] ?? fees.adults?.[planKey] ?? 35000);
+
+        const allowedBelts = new Set(['WHITE', 'GRAY', 'BLUE', 'PURPLE', 'BROWN', 'BLACK']);
+        const belt = allowedBelts.has(String(b.belt || '').toUpperCase()) ? String(b.belt).toUpperCase() : 'WHITE';
+        const gender = b.gender === 'FEMALE' ? 'FEMALE' : (b.gender === 'MALE' ? 'MALE' : null);
+        const weightNum = b.weight !== undefined && b.weight !== '' && Number.isFinite(Number(b.weight)) ? Number(b.weight) : null;
+
+        const newId = await nextStudentIdForAcademy(academiaId);
+        const ficha = normalizeFicha({
+            tutorName: b.tutorName,
+            tutorEmail: b.tutorEmail,
+            tutorPhone: b.tutorPhone,
+            tutorRelation: b.tutorRelation,
+            emergencyName: b.emergencyName,
+            emergencyPhone: b.emergencyPhone,
+            emergencyRelation: b.emergencyRelation,
+            allergies: b.allergies,
+            discipline: b.discipline,
+        });
+
+        const newStudent = {
+            id: newId,
+            academia_id: academiaId,
+            name,
+            email,
+            password: effectivePassword,
+            phone,
+            belt,
+            classesattended: 0,
+            classestonextbelt: 40,
+            ispaid: false,
+            plan: planKey,
+            monthlyfee: monthlyFee,
+            avatar: '/mascota-dp.png',
+            birthdate: birthDate,
+            history: [],
+            scheduledclasses: [],
+            joindate: new Date().toISOString().slice(0, 10),
+            sede_id: targetSedeId,
+            terms_accepted: true,
+            weight: weightNum,
+            gender,
+            ficha,
+        };
+
+        const { data: inserted, error: insErr } = await supabase
+            .from('students')
+            .insert(newStudent)
+            .select(STUDENT_LIST_COLS)
+            .single();
+        if (insErr) throw insErr;
+
+        let emailSent = false;
+        if (process.env.SMTP_HOST && process.env.SMTP_PASS) {
+            try {
+                const brand = await getAcademyBrand(academiaId, req);
+                emailSent = await sendStudentWelcomeEmail(brand, newStudent);
+            } catch (mailErr) {
+                console.error('❌ Student self-signup mail error:', mailErr.message);
+            }
+        }
+
+        const token = signToken({
+            role: 'student',
+            email,
+            academia_id: academiaId,
+            sede_id: targetSedeId,
+            user_id: newId,
+        }, 12);
+
+        res.status(201).json({
+            success: true,
+            emailSent,
+            linkedFamily,
+            token,
+            academiaId,
+            student: formatStudent(inserted || newStudent),
+        });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
@@ -2838,18 +3093,17 @@ app.get('/api/public/academy', async (req, res) => {
     try {
         const academy = await academyByHostOrSlug(supabase, req, req.query.slug);
         if (!academy) return sendPublicJson(req, res, { marketing: isDpMarketingHost(requestHost(req)) });
-        sendPublicJson(req, res, {
-            id: academy.id,
-            slug: academy.slug,
-            name: academy.name,
-            logoUrl: cleanDemoLogo(academy),
-            color: academy.color,
-            customDomain: academy.custom_domain,
-        });
+        sendPublicJson(req, res, publicAcademyPayload(academy));
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
 });
+
+function cleanCustomDomain(raw) {
+    if (!raw) return null;
+    const cleaned = String(raw).trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
+    return cleaned || null;
+}
 
 async function provisionAcademy({
     name,
@@ -2863,15 +3117,17 @@ async function provisionAcademy({
     sede_address,
     phone,
     discipline,
+    site_mode,
+    tagline,
+    contact_email,
+    mp_pass_fee,
 }) {
     const cleanSlug = String(slug).toLowerCase().replace(/[^a-z0-9-]/g, '');
-    const cleanDomain = custom_domain
-        ? String(custom_domain).trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '')
-        : null;
-    const { data: academy, error: aErr } = await supabase.from('academias').insert({
+    const cleanDomain = cleanCustomDomain(custom_domain);
+    const baseInsert = {
         name,
         slug: cleanSlug,
-        custom_domain: cleanDomain || null,
+        custom_domain: cleanDomain,
         color: color || '#006970',
         logo_url: persistMedia(logo_url) || '',
         status: 'active',
@@ -2880,7 +3136,18 @@ async function provisionAcademy({
         max_gallery: 30,
         max_images: 80,
         max_storage_bytes: 67108864,
-    }).select('*').single();
+    };
+    const extendedInsert = {
+        ...baseInsert,
+        site_mode: ['coming_soon', 'landing', 'custom'].includes(site_mode) ? site_mode : 'coming_soon',
+        tagline: String(tagline || '').trim().slice(0, 180),
+        contact_email: String(contact_email || admin_email || '').trim().toLowerCase().slice(0, 140),
+        mp_pass_fee: mp_pass_fee !== false,
+    };
+    let { data: academy, error: aErr } = await supabase.from('academias').insert(extendedInsert).select('*').single();
+    if (aErr && /column .* does not exist/i.test(String(aErr.message || ''))) {
+        ({ data: academy, error: aErr } = await supabase.from('academias').insert(baseInsert).select('*').single());
+    }
     if (aErr) throw aErr;
     const { data: sedeRow, error: sErr } = await supabase.from('sedes').insert({
         name: sede_name || 'Sede principal',
@@ -2931,17 +3198,72 @@ async function provisionAcademy({
     return academy;
 }
 
+app.get('/api/internal/academias', async (req, res) => {
+    if (!internalKeyOk(req)) return res.status(401).json({ error: 'No autorizado.' });
+    try {
+        const { data: rows, error } = await supabase
+            .from('academias')
+            .select('*')
+            .order('id', { ascending: true });
+        if (error) throw error;
+        const { data: studentRows } = await supabase.from('students').select('academia_id');
+        const counts = {};
+        for (const s of (studentRows || [])) {
+            const k = Number(s.academia_id);
+            counts[k] = (counts[k] || 0) + 1;
+        }
+        res.json((rows || []).map((a) => ({
+            ...a,
+            site_mode: resolveSiteMode(a),
+            mp_pass_fee: a.mp_pass_fee !== false,
+            studentCount: counts[Number(a.id)] || 0,
+        })));
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.patch('/api/internal/academias/:id', async (req, res) => {
+    if (!internalKeyOk(req)) return res.status(401).json({ error: 'No autorizado.' });
+    try {
+        const id = Number(req.params.id);
+        if (!Number.isFinite(id)) return res.status(400).json({ error: 'ID inválido.' });
+        const b = req.body || {};
+        const patch = {};
+        if (b.name !== undefined) patch.name = String(b.name).trim().slice(0, 120);
+        if (b.custom_domain !== undefined) patch.custom_domain = cleanCustomDomain(b.custom_domain);
+        if (b.color !== undefined) patch.color = String(b.color).trim().slice(0, 24) || '#006970';
+        if (b.logo_url !== undefined) patch.logo_url = String(b.logo_url).trim().slice(0, 500);
+        if (b.status !== undefined && ['active', 'paused', 'inactive'].includes(b.status)) patch.status = b.status;
+        if (b.site_mode !== undefined && ['coming_soon', 'landing', 'custom'].includes(b.site_mode)) patch.site_mode = b.site_mode;
+        if (b.tagline !== undefined) patch.tagline = String(b.tagline).trim().slice(0, 180);
+        if (b.contact_email !== undefined) patch.contact_email = String(b.contact_email).trim().toLowerCase().slice(0, 140);
+        if (b.mp_pass_fee !== undefined) patch.mp_pass_fee = Boolean(b.mp_pass_fee);
+
+        const { data, error } = await supabase
+            .from('academias')
+            .update(patch)
+            .eq('id', id)
+            .select('*')
+            .single();
+        if (error) throw error;
+        res.json({ success: true, academy: { ...data, site_mode: resolveSiteMode(data), mp_pass_fee: data.mp_pass_fee !== false } });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
 app.post('/api/internal/academias', async (req, res) => {
     if (!internalKeyOk(req)) return res.status(401).json({ error: 'No autorizado.' });
     try {
-        const { name, slug, custom_domain, admin_email, admin_password, color, logo_url, sede_name, sede_address, phone, discipline } = req.body || {};
+        const { name, slug, custom_domain, admin_email, admin_password, color, logo_url, sede_name, sede_address, phone, discipline, site_mode, tagline, contact_email, mp_pass_fee } = req.body || {};
         if (!name || !slug || !admin_email || !admin_password) {
             return res.status(400).json({ error: 'name, slug, admin_email y admin_password son obligatorios.' });
         }
         const academy = await provisionAcademy({
-            name, slug, custom_domain, admin_email, admin_password, color, logo_url, sede_name, sede_address, phone, discipline,
+            name, slug, custom_domain, admin_email, admin_password, color, logo_url, sede_name, sede_address, phone, discipline, site_mode, tagline, contact_email, mp_pass_fee,
         });
-        res.json({ success: true, academy });
+        res.json({ success: true, academy: { ...academy, site_mode: resolveSiteMode(academy) } });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
@@ -3185,21 +3507,14 @@ app.post('/api/auth/discover', async (req, res) => {
 
         const { data: rows, error: aErr } = await supabase
             .from('academias')
-            .select('id, slug, name, logo_url, color, custom_domain, status')
+            .select('*')
             .in('id', ids)
             .eq('status', 'active')
             .order('id', { ascending: true });
         if (aErr) throw aErr;
 
         res.json({
-            academies: (rows || []).map((a) => ({
-                id: a.id,
-                slug: a.slug,
-                name: a.name,
-                logoUrl: cleanDemoLogo(a),
-                color: a.color || '#006970',
-                customDomain: a.custom_domain || '',
-            })),
+            academies: (rows || []).map(publicAcademyPayload),
         });
     } catch (e) {
         res.status(500).json({ error: e.message });
@@ -3265,52 +3580,41 @@ app.post('/api/auth/login', async (req, res) => {
             adminFoundButWrongPass = true;
         }
 
-        const { data: student, error: studentErr } = await supabase
+        const { data: candidateStudents, error: studentErr } = await supabase
             .from('students')
             .select(STUDENT_LIST_COLS)
             .eq('academia_id', academy.id)
             .ilike('email', lowerEmail)
-            .maybeSingle();
+            .order('id', { ascending: true });
 
-        if (!studentErr && student) {
-            if (student.password && student.password.trim().toLowerCase() === trimmedPass.toLowerCase()) {
-                const blocked = demoAccessBlocked(student);
+        if (!studentErr && candidateStudents && candidateStudents.length > 0) {
+            const matchingStudents = candidateStudents.filter(
+                (st) => st.password && st.password.trim().toLowerCase() === trimmedPass.toLowerCase()
+            );
+            if (matchingStudents.length > 0) {
+                const blocked = demoAccessBlocked(matchingStudents[0]);
                 if (blocked) return res.status(401).json({ success: false, error: blocked });
-                const ficha = pickFicha(student);
-                const compEntry = Array.isArray(student.history) ? student.history.find(h => h && h._competition_info) : null;
-                const weightVal = (student.weight !== undefined && student.weight !== null) ? student.weight : (compEntry ? compEntry.weight : null);
-                const genderVal = student.gender ? student.gender : (compEntry ? compEntry.gender : null);
-                const token = signToken({
-                    role: 'student',
-                    email: student.email,
-                    academia_id: academy.id,
-                    sede_id: student.sede_id || null,
-                    user_id: student.id,
-                }, sessionHours(student));
+
+                const formattedOptions = matchingStudents.map((st) => {
+                    const formatted = formatStudent(st);
+                    delete formatted.password;
+                    const optToken = signToken({
+                        role: 'student',
+                        email: st.email,
+                        academia_id: academy.id,
+                        sede_id: st.sede_id || null,
+                        user_id: st.id,
+                    }, sessionHours(st));
+                    return { ...formatted, token: optToken };
+                });
+
                 return res.json({
                     success: true,
                     role: 'student',
-                    token,
+                    token: formattedOptions[0].token,
                     academiaId: academy.id,
-                    student: {
-                        id: student.id,
-                        name: student.name,
-                        email: student.email,
-                        phone: student.phone || '',
-                        documentId: student.document_id || '',
-                        belt: student.belt || 'WHITE',
-                        isPaid: student.ispaid === true,
-                        plan: student.plan,
-                        monthlyFee: student.monthlyfee,
-                        avatar: slimMedia(student.avatar) || '/mascota-dp.png',
-                        birthDate: student.birthdate,
-                        weight: weightVal,
-                        gender: genderVal,
-                        history: stripMetaHistory(student.history),
-                        sedeId: student.sede_id || 1,
-                        terms_accepted: student.terms_accepted === true,
-                        ...ficha,
-                    }
+                    student: formattedOptions[0],
+                    students: formattedOptions,
                 });
             }
         }

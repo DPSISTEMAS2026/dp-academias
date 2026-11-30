@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import crypto from 'crypto';
 import dotenv from 'dotenv';
 import { MercadoPagoConfig, Preference, Payment } from 'mercadopago';
 import fs from 'fs';
@@ -40,6 +41,7 @@ if (FORBIDDEN_SUPABASE.some((id) => supabaseUrl.includes(id)) || (supabaseUrl &&
 }
 
 const DEMO_LOCK = process.env.DEMO_LOCK === 'true';
+const PHOTO_UPLOADS_ALLOWED = process.env.ALLOW_PHOTO_UPLOADS === 'true';
 const DEMO_MSG = {
     students: 'En la demostración no se pueden borrar alumnos.',
     classes: 'En la demostración no se pueden borrar clases del horario. Sí se pueden editar o añadir.',
@@ -49,6 +51,62 @@ const DEMO_MSG = {
 };
 function demoForbidden(res, kind) {
     return res.status(403).json({ error: DEMO_MSG[kind] || 'Acción bloqueada en la demo.', demoLocked: true });
+}
+
+let cachedDemoAcademyId = null;
+async function isDemoAcademyId(academiaId) {
+    if (!academiaId) return false;
+    if (cachedDemoAcademyId !== null) return Number(academiaId) === cachedDemoAcademyId;
+    const { data } = await supabase
+        .from('academias')
+        .select('id')
+        .eq('slug', demoAcademySlug())
+        .maybeSingle();
+    if (data?.id) {
+        cachedDemoAcademyId = Number(data.id);
+        return Number(academiaId) === cachedDemoAcademyId;
+    }
+    return false;
+}
+
+async function demoLockedFor(academiaId) {
+    if (!DEMO_LOCK) return false;
+    return isDemoAcademyId(academiaId);
+}
+
+async function getAcademyBrand(academiaId, req) {
+    let row = null;
+    if (academiaId) {
+        const { data } = await supabase
+            .from('academias')
+            .select('id, slug, name, color, custom_domain, logo_url')
+            .eq('id', academiaId)
+            .maybeSingle();
+        row = data || null;
+    }
+    const reqOrigin = req?.get?.('origin');
+    const siteUrl = row?.custom_domain
+        ? `https://${String(row.custom_domain).replace(/^https?:\/\//, '').replace(/\/+$/, '')}`
+        : (reqOrigin && /^https?:\/\//.test(reqOrigin) ? reqOrigin.replace(/\/+$/, '') : BRAND.url);
+    return {
+        id: row?.id || academiaId || null,
+        slug: row?.slug || '',
+        name: row?.name || BRAND.academy,
+        color: row?.color || BRAND.color,
+        customDomain: row?.custom_domain || '',
+        logoUrl: row?.logo_url || '',
+        siteUrl,
+        loginUrl: `${siteUrl}/acceso`,
+    };
+}
+
+function rejectInlineMedia(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    return Object.values(obj).some((val) => {
+        if (typeof val === 'string') return /^\s*data:image\//i.test(val);
+        if (val && typeof val === 'object') return rejectInlineMedia(val);
+        return false;
+    });
 }
 
 const BRAND = {
@@ -326,8 +384,8 @@ async function getMPClientForSede(sedeId, academiaId) {
         if (error || !sedeRecord) return null;
         if (academiaId && Number(sedeRecord.academia_id) !== Number(academiaId)) return null;
 
-        const sedeToken = sedeRecord.mp_access_token || '';
-        if (sedeToken && !sedeToken.startsWith('APP_USR')) {
+        const sedeToken = String(sedeRecord.mp_access_token || '').trim();
+        if (sedeToken) {
             return new MercadoPagoConfig({
                 accessToken: sedeToken,
                 options: { timeout: 5000 }
@@ -417,6 +475,12 @@ app.post('/api/media/sign', async (req, res) => {
     try {
         const academiaId = academyIdOr401(req, res);
         if (!academiaId) return;
+        if (!PHOTO_UPLOADS_ALLOWED) {
+            return res.status(403).json({
+                error: 'La carga de fotos está temporalmente bloqueada para evitar sobreconsumo de almacenamiento.',
+                uploadsLocked: true,
+            });
+        }
         if (!r2Configured()) {
             return res.status(503).json({ error: 'Falta configurar Cloudflare R2 (ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET, R2_PUBLIC_BASE).' });
         }
@@ -628,6 +692,8 @@ app.get('/api/videos', async (req, res) => {
 
 app.post('/api/videos', async (req, res) => {
     try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
         const targetSedeId = req.query.sedeId ? Number(req.query.sedeId) : (req.body.sedeId ? Number(req.body.sedeId) : null);
         const newId = Date.now().toString();
         const belts = parseBelts(req.body.belts, req.body.beltLevel);
@@ -636,7 +702,7 @@ app.post('/api/videos', async (req, res) => {
             title: req.body.title,
             description: req.body.description || '',
             url: req.body.url,
-            thumbnail: req.body.thumbnail || '',
+            thumbnail: persistMedia(req.body.thumbnail) || '',
             beltlevel: belts[0] || req.body.beltLevel || 'WHITE',
             category: req.body.category || 'Técnicas',
             sede_id: targetSedeId,
@@ -644,7 +710,7 @@ app.post('/api/videos', async (req, res) => {
             discipline: req.body.discipline || 'Jiu Jitsu',
             belts,
             authorized_only: req.body.authorizedOnly !== false,
-            academia_id: tenantId(req),
+            academia_id: academiaId,
             duration: req.body.duration || ''
         };
         const { error } = await supabase.from('videos').insert(newVideo);
@@ -657,7 +723,9 @@ app.post('/api/videos', async (req, res) => {
 
 app.get('/api/material-progress', async (req, res) => {
     try {
-        let query = supabase.from('material_progress').select('*');
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        let query = supabase.from('material_progress').select('*').eq('academia_id', academiaId);
         if (req.query.videoId) query = query.eq('video_id', req.query.videoId);
         if (req.query.studentId) query = query.eq('student_id', req.query.studentId);
         const { data, error } = await query;
@@ -671,11 +739,14 @@ app.get('/api/material-progress', async (req, res) => {
 
 app.post('/api/material-progress', async (req, res) => {
     try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
         const studentId = String(req.body.studentId || '');
         const videoId = String(req.body.videoId || '');
         if (!studentId || !videoId) return res.status(400).json({ error: 'Faltan alumno o material.' });
         const row = {
-            id: `${studentId}-${videoId}`,
+            id: `${academiaId}-${studentId}-${videoId}`,
+            academia_id: academiaId,
             student_id: studentId,
             video_id: videoId,
             progress: Math.max(0, Math.min(100, Number(req.body.progress) || 0)),
@@ -692,10 +763,12 @@ app.post('/api/material-progress', async (req, res) => {
 });
 
 app.delete('/api/videos/:id', async (req, res) => {
-    if (DEMO_LOCK) return demoForbidden(res, 'videos');
     try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        if (await demoLockedFor(academiaId)) return demoForbidden(res, 'videos');
         const { id } = req.params;
-        const { error } = await supabase.from('videos').delete().eq('id', id);
+        const { error } = await supabase.from('videos').delete().eq('id', id).eq('academia_id', academiaId);
         if (error) throw error;
         res.json({ success: true });
     } catch (error) {
@@ -731,8 +804,8 @@ app.post('/api/news', async (req, res) => {
         if (!academiaId) return;
         const targetSedeId = req.query.sedeId ? Number(req.query.sedeId) : null;
         const newsBody = Array.isArray(req.body) ? req.body : [req.body];
-        if (DEMO_LOCK) {
-            let cur = supabase.from('news').select('id').not('title', 'like', 'SYSTEM_%').lt('id', 999900);
+        if (await demoLockedFor(academiaId)) {
+            let cur = supabase.from('news').select('id').eq('academia_id', academiaId).not('title', 'like', 'SYSTEM_%').lt('id', 999900);
             cur = targetSedeId ? cur.eq('sede_id', targetSedeId) : cur.is('sede_id', null);
             const { data: existing } = await cur;
             if ((existing || []).length > newsBody.length) return demoForbidden(res, 'website');
@@ -791,8 +864,8 @@ app.post('/api/gallery', async (req, res) => {
         if (!academiaId) return;
         const targetSedeId = req.query.sedeId ? Number(req.query.sedeId) : null;
         const galleryBody = Array.isArray(req.body) ? req.body : [req.body];
-        if (DEMO_LOCK) {
-            let cur = supabase.from('gallery').select('id');
+        if (await demoLockedFor(academiaId)) {
+            let cur = supabase.from('gallery').select('id').eq('academia_id', academiaId);
             cur = targetSedeId ? cur.eq('sede_id', targetSedeId) : cur.is('sede_id', null);
             const { data: existing } = await cur;
             if ((existing || []).length > galleryBody.length) return demoForbidden(res, 'website');
@@ -820,19 +893,51 @@ app.post('/api/gallery', async (req, res) => {
     }
 });
 
-// Hero Videos (Keep local fallback or simple json read setup)
-app.get('/api/hero-videos', (req, res) => {
-    res.json(readData(heroVideosFile));
+// Hero Videos (persistidos por academia en Supabase, sin archivo JSON compartido)
+app.get('/api/hero-videos', async (req, res) => {
+    try {
+        const academiaId = await publicAcademyId(req);
+        if (!academiaId) return sendPublicJson(req, res, []);
+        const { data } = await supabase
+            .from('news')
+            .select('body')
+            .eq('title', 'SYSTEM_HERO_VIDEOS')
+            .eq('academia_id', academiaId)
+            .maybeSingle();
+        if (data?.body) {
+            try {
+                const parsed = JSON.parse(data.body);
+                return sendPublicJson(req, res, Array.isArray(parsed) ? parsed : []);
+            } catch { /* fallback */ }
+        }
+        sendPublicJson(req, res, []);
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
 });
 
-app.post('/api/hero-videos', (req, res) => {
-    if (DEMO_LOCK) {
+app.post('/api/hero-videos', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const sedeId = await resolveSedeForAcademy(req, academiaId);
+        if (!sedeId) return res.status(403).json({ error: 'Sede no pertenece a esta academia.' });
         const next = Array.isArray(req.body) ? req.body : [];
-        const prev = readData(heroVideosFile);
-        if (Array.isArray(prev) && next.length < prev.length) return demoForbidden(res, 'website');
+        if (await demoLockedFor(academiaId)) {
+            const { data: prevRow } = await supabase
+                .from('news')
+                .select('body')
+                .eq('title', 'SYSTEM_HERO_VIDEOS')
+                .eq('academia_id', academiaId)
+                .maybeSingle();
+            const prev = prevRow?.body ? JSON.parse(prevRow.body) : [];
+            if (Array.isArray(prev) && next.length < prev.length) return demoForbidden(res, 'website');
+        }
+        await saveSystemNews('SYSTEM_HERO_VIDEOS', academiaId, sedeId, next);
+        res.status(200).json(next);
+    } catch (e) {
+        res.status(500).json({ error: e.message });
     }
-    writeData(heroVideosFile, req.body);
-    res.status(200).json(req.body);
 });
 
 // Students with automatic background sync
@@ -961,9 +1066,10 @@ app.post('/api/students', async (req, res) => {
         const { error } = await supabase.from('students').insert(newStudent);
         if (error) throw error;
         
-        // --- EVNIO AUTOMÁTICO AL REGISTRAR ---
+        // --- ENVÍO AUTOMÁTICO AL REGISTRAR ---
         if (newStudent.email && newStudent.password && process.env.SMTP_HOST) {
             try {
+                const brand = await getAcademyBrand(academiaId, req);
                 const smtpUser = process.env.SMTP_USER || process.env.SMTP_FROM;
                 console.log(`📧 Enviando email de bienvenida a ${newStudent.email} via ${process.env.SMTP_HOST} (user: ${smtpUser})`);
                 const transporter = nodemailer.createTransport({
@@ -975,39 +1081,39 @@ app.post('/api/students', async (req, res) => {
                 const html = `
                     <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1e293b; background: #ffffff; padding: 2.5rem; border-radius: 2rem; border: 1px solid #e2e8f0; box-shadow: 0 4px 15px rgba(0,0,0,0.05);">
                         <div style="text-align: center; margin-bottom: 2rem;">
-                            <h2 style="color: ${BRAND.color}; margin-top: 1rem; font-size: 1.8rem;">¡Hola ${newStudent.name}!</h2>
-                            <p style="font-size: 1.1rem; color: #64748b; margin-top: 0.5rem;">Te damos la bienvenida al portal oficial de alumnos del <strong>${BRAND.academy}</strong>.</p>
+                            <h2 style="color: ${brand.color}; margin-top: 1rem; font-size: 1.8rem;">¡Hola ${newStudent.name}!</h2>
+                            <p style="font-size: 1.1rem; color: #64748b; margin-top: 0.5rem;">Te damos la bienvenida al portal oficial de alumnos de <strong>${brand.name}</strong>.</p>
                         </div>
                         
                         <div style="background: #f8fafc; padding: 2rem; border-radius: 1.5rem; margin-bottom: 2rem; border: 1px solid #e2e8f0;">
                             <p style="margin: 0 0 1rem 0; font-weight: 800; font-size: 0.85rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em;">TUS DATOS DE ACCESO:</p>
                             <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Email:</strong> ${newStudent.email}</p>
-                            <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Contraseña:</strong> <span style="background: ${BRAND.color}; color: #fff; padding: 2px 8px; border-radius: 6px;">${newStudent.password}</span></p>
-                            <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Tu ID de Alumno:</strong> <span style="background: ${BRAND.color}; color: #fff; padding: 2px 8px; border-radius: 6px;">${newStudent.id}</span> (Úsalo en la glosa al transferir)</p>
+                            <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Contraseña:</strong> <span style="background: ${brand.color}; color: #fff; padding: 2px 8px; border-radius: 6px;">${newStudent.password}</span></p>
+                            <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Tu ID de Alumno:</strong> <span style="background: ${brand.color}; color: #fff; padding: 2px 8px; border-radius: 6px;">${newStudent.id}</span> (Úsalo en la glosa al transferir)</p>
                             
-                            <a href="${BRAND.url}" style="display: block; background: ${BRAND.color}; color: #fff; padding: 1.2rem; text-decoration: none; border-radius: 1rem; font-weight: 800; text-align: center; margin-top: 2rem; box-shadow: 0 10px 20px rgba(22,196,122,0.2);">ENTRAR AL PORTAL 🥋</a>
+                            <a href="${brand.loginUrl}" style="display: block; background: ${brand.color}; color: #fff; padding: 1.2rem; text-decoration: none; border-radius: 1rem; font-weight: 800; text-align: center; margin-top: 2rem;">ENTRAR AL PORTAL</a>
                         </div>
 
                         <div style="margin-top: 2rem;">
                             <p style="font-weight: 800; font-size: 0.85rem; color: #64748b; text-transform: uppercase;">¿QUÉ PUEDES HACER EN EL PORTAL?</p>
                             <ul style="padding-left: 1.2rem; line-height: 1.6; color: #475569; font-size: 0.95rem;">
-                                <li><strong>📅 Reservas Semanales:</strong> Gestiona tus días de entrenamiento.</li>
-                                <li><strong>💳 Pago Online:</strong> Paga tu mensualidad vía Mercado Pago.</li>
-                                <li><strong>🥋 Biblioteca Técnica:</strong> Revisa videos exclusivos de tu grado.</li>
-                                <li><strong>📰 Noticias:</strong> Entérate de todo lo que pasa en el Dojo.</li>
+                                <li><strong>Reservas Semanales:</strong> Gestiona tus días de entrenamiento.</li>
+                                <li><strong>Pago Online:</strong> Paga tu mensualidad vía Mercado Pago.</li>
+                                <li><strong>Biblioteca Técnica:</strong> Revisa videos exclusivos de tu grado.</li>
+                                <li><strong>Noticias:</strong> Entérate de todo lo que pasa en tu academia.</li>
                             </ul>
                         </div>
 
                         <p style="font-size: 0.85rem; color: #94a3b8; text-align: center; margin-top: 3rem; border-top: 1px solid #f1f5f9; padding-top: 1.5rem;">
                             Te aconsejamos cambiar tu contraseña en la sección <strong>Mi Perfil</strong> al ingresar.<br>
-                            <strong>${BRAND.academy}</strong> - 
+                            <strong>${brand.name}</strong>
                         </p>
                     </div>
                 `;
                 transporter.sendMail({
-                    from: `"${BRAND.academy}" <${process.env.SMTP_FROM || smtpUser}>`,
+                    from: `"${brand.name}" <${process.env.SMTP_FROM || smtpUser}>`,
                     to: newStudent.email,
-                    subject: `Tus credenciales de acceso - ${BRAND.academy}`,
+                    subject: `Tus credenciales de acceso - ${brand.name}`,
                     html
                 }).then(() => console.log(`✅ Email enviado a ${newStudent.email}`))
                   .catch(err => console.error("❌ Auto Welcome Mail Error:", err.message));
@@ -1128,10 +1234,10 @@ app.put('/api/students/:id', async (req, res) => {
 });
 
 app.delete('/api/students/:id', async (req, res) => {
-    if (DEMO_LOCK) return demoForbidden(res, 'students');
     try {
         const academiaId = academyIdOr401(req, res);
         if (!academiaId) return;
+        if (await demoLockedFor(academiaId)) return demoForbidden(res, 'students');
         const { error } = await supabase.from('students').delete().eq('id', req.params.id).eq('academia_id', academiaId);
         if (error) throw error;
         res.json({ success: true, message: 'Alumno eliminado correctamente' });
@@ -1305,13 +1411,15 @@ app.post('/api/checkout', async (req, res) => {
         // ===== FIN GUARD =====
 
 
+        const brand = await getAcademyBrand(academiaId, req);
+
         // If withSurcharge, inflate each item's price to cover MP commission
         const items = isGroup ? students.map(s => {
             const base = Number(s.monthlyFee || s.monthlyfee || (amount / students.length));
             const price = withSurcharge ? calculateSurcharge(base).chargeAmount : base;
             return {
                 id: s.id,
-                title: `Mensualidad ${BRAND.academy} - ${s.name}`,
+                title: `Mensualidad ${brand.name} - ${s.name}`,
                 quantity: 1,
                 currency_id: 'CLP',
                 unit_price: price
@@ -1319,7 +1427,7 @@ app.post('/api/checkout', async (req, res) => {
         }) : [
             {
                 id: student.id,
-                title: `Mensualidad ${BRAND.academy} - ${student.name}`,
+                title: `Mensualidad ${brand.name} - ${student.name}`,
                 quantity: 1,
                 currency_id: 'CLP',
                 unit_price: withSurcharge ? calculateSurcharge(Number(amount)).chargeAmount : Number(amount)
@@ -1351,9 +1459,9 @@ app.post('/api/checkout', async (req, res) => {
                 external_reference: isGroup ? students.map(s => s.id).join(',') : student.id.toString(),
                 metadata: { academia_id: academiaId, sede_id: targetSedeId },
                 back_urls: {
-                    success: (process.env.FRONTEND_URL || 'http://localhost:5173') + '?payment=success',
-                    failure: (process.env.FRONTEND_URL || 'http://localhost:5173') + '?payment=failure',
-                    pending: (process.env.FRONTEND_URL || 'http://localhost:5173') + '?payment=pending'
+                    success: `${brand.siteUrl}?payment=success`,
+                    failure: `${brand.siteUrl}?payment=failure`,
+                    pending: `${brand.siteUrl}?payment=pending`
                 },
                 auto_return: "approved",
                 notification_url: webhookUrl
@@ -1381,6 +1489,7 @@ app.post('/api/students/:id/send-payment-reminder', async (req, res) => {
         if (!student.email) return res.status(400).json({ error: 'Alumno sin correo configurado' });
         if (!student.monthlyfee) return res.status(400).json({ error: 'Alumno no tiene mensualidad configurada' });
 
+        const brand = await getAcademyBrand(academiaId, req);
         const mpClient = await getMPClientForSede(student.sede_id, academiaId);
         if (!mpClient) return res.status(400).json({ error: 'Mercado Pago no está configurado para la sede de este alumno.' });
         const preference = new Preference(mpClient);
@@ -1389,7 +1498,7 @@ app.post('/api/students/:id/send-payment-reminder', async (req, res) => {
             body: {
                 items: [
                     {
-                        title: `Mensualidad ${BRAND.academy} - ${student.name}`,
+                        title: `Mensualidad ${brand.name} - ${student.name}`,
                         quantity: 1,
                         currency_id: 'CLP',
                         unit_price: Number(student.monthlyfee)
@@ -1399,9 +1508,9 @@ app.post('/api/students/:id/send-payment-reminder', async (req, res) => {
                 external_reference: String(student.id),
                 metadata: { academia_id: academiaId, sede_id: student.sede_id },
                 back_urls: {
-                    success: (process.env.FRONTEND_URL || 'http://localhost:5173') + '?payment=success',
-                    failure: (process.env.FRONTEND_URL || 'http://localhost:5173') + '?payment=failure',
-                    pending: (process.env.FRONTEND_URL || 'http://localhost:5173') + '?payment=pending'
+                    success: `${brand.siteUrl}?payment=success`,
+                    failure: `${brand.siteUrl}?payment=failure`,
+                    pending: `${brand.siteUrl}?payment=pending`
                 },
                 auto_return: "approved",
                 notification_url: webhookUrl
@@ -1416,12 +1525,12 @@ app.post('/api/students/:id/send-payment-reminder', async (req, res) => {
         });
 
         await transporter.sendMail({
-            from: `"${BRAND.academy}" <${process.env.SMTP_FROM || process.env.SMTP_USER}>`,
+            from: `"${brand.name}" <${process.env.SMTP_FROM || process.env.SMTP_USER}>`,
             to: student.email,
-            subject: `Aviso de Cobro Mensual - ${BRAND.academy}`,
+            subject: `Aviso de Cobro Mensual - ${brand.name}`,
             html: `
                 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #333;">
-                    <h2 style="color: ${BRAND.color};">¡Hola ${student.name}!</h2>
+                    <h2 style="color: ${brand.color};">¡Hola ${student.name}!</h2>
                     <p>Esperamos que estés teniendo un gran mes de entrenamiento. Te recordamos que tu pago mensual se encuentra pendiente.</p>
                     <div style="background: #f4f4f4; padding: 20px; border-radius: 8px; margin: 20px 0; text-align: center;">
                         <p style="margin: 0; font-size: 1.2rem;"><strong>Mensualidad:</strong> $${student.monthlyfee.toLocaleString('es-CL')}</p>
@@ -1429,10 +1538,10 @@ app.post('/api/students/:id/send-payment-reminder', async (req, res) => {
                             Pagar con Mercado Pago
                         </a>
                     </div>
-                    <p style="font-size: 0.9rem; color: #666;">También puedes revisar tu estado de cuenta iniciando sesión en nuestro portal de alumnos.</p>
-                    <p>¡Nos vemos en el tatami!</p>
+                    <p style="font-size: 0.9rem; color: #666;">También puedes revisar tu estado de cuenta iniciando sesión en <a href="${brand.loginUrl}" style="color: ${brand.color};">tu portal de alumnos</a>.</p>
+                    <p>¡Nos vemos en clase!</p>
                     <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
-                    <p style="font-size: 0.8rem; color: #999;">${BRAND.company}</p>
+                    <p style="font-size: 0.8rem; color: #999;">${brand.name}</p>
                 </div>
             `,
         });
@@ -1446,8 +1555,10 @@ app.post('/api/students/:id/send-payment-reminder', async (req, res) => {
 // Generar contraseñas para los que no tienen (Alumnos Antiguos)
 app.post('/api/admin/generate-passwords', async (req, res) => {
     try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
         const targetSedeId = req.query.sedeId ? Number(req.query.sedeId) : null;
-        let query = supabase.from('students').select('id, password').is('password', null);
+        let query = supabase.from('students').select('id, password').eq('academia_id', academiaId).is('password', null);
         if (targetSedeId) {
             query = query.eq('sede_id', targetSedeId);
         }
@@ -1457,7 +1568,7 @@ app.post('/api/admin/generate-passwords', async (req, res) => {
         let counts = 0;
         for (const s of (students || [])) {
             const pass = Math.random().toString(36).slice(-6).toUpperCase();
-            await supabase.from('students').update({ password: pass }).eq('id', s.id);
+            await supabase.from('students').update({ password: pass }).eq('id', s.id).eq('academia_id', academiaId);
             counts++;
         }
         res.json({ success: true, count: counts });
@@ -1469,31 +1580,32 @@ app.post('/api/admin/generate-passwords', async (req, res) => {
 // Enviar credenciales (contraseñas masivas)
 app.post('/api/admin/send-credentials', async (req, res) => {
     try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
         if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
             return res.status(400).json({ error: 'Configuración SMTP incompleta en el archivo .env' });
         }
 
+        const brand = await getAcademyBrand(academiaId, req);
         const targetSedeId = req.query.sedeId ? Number(req.query.sedeId) : null;
 
         const transporter = nodemailer.createTransport({
             host: process.env.SMTP_HOST,
             port: Number(process.env.SMTP_PORT) || 587,
-            secure: process.env.SMTP_SECURE === 'true', // true para 465, false para otros
+            secure: process.env.SMTP_SECURE === 'true',
             auth: {
                 user: process.env.SMTP_USER,
                 pass: process.env.SMTP_PASS,
             },
         });
 
-        // Asegúrate de que los estudiantes vivan con password disponible
-        let query = supabase.from('students').select('id, name, email, password, sede_id');
+        let query = supabase.from('students').select('id, name, email, password, sede_id, birthdate').eq('academia_id', academiaId);
         if (targetSedeId) {
             query = query.eq('sede_id', targetSedeId);
         }
         let { data: students, error: selectError } = await query;
         if (selectError) throw selectError;
 
-        // Filtrar según el grupo solicitado
         const { ageGroup, customSubject, customMessage } = req.body; // 'ALL', 'KIDS', 'ADULTS'
         if (ageGroup && ageGroup !== 'ALL') {
             const today = new Date();
@@ -1514,48 +1626,46 @@ app.post('/api/admin/send-credentials', async (req, res) => {
             if (!student.email || !student.password) continue;
 
             try {
-                // Template default si no viene customMessage
-                let finalSubject = customSubject || `Tus credenciales de acceso - ${BRAND.academy}`;
+                let finalSubject = customSubject || `Tus credenciales de acceso - ${brand.name}`;
                 let finalHtml = customMessage || `
                     <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1e293b; background: #ffffff; padding: 2.5rem; border-radius: 2rem; border: 1px solid #e2e8f0; box-shadow: 0 4px 15px rgba(0,0,0,0.05);">
                         <div style="text-align: center; margin-bottom: 2rem;">
-                            <h2 style="color: ${BRAND.color}; margin-top: 1rem; font-size: 1.8rem;">¡Hola {{name}}!</h2>
-                            <p style="font-size: 1.1rem; color: #64748b; margin-top: 0.5rem;">Te enviamos tus credenciales para acceder al portal oficial de <strong>${BRAND.academy}</strong>.</p>
+                            <h2 style="color: ${brand.color}; margin-top: 1rem; font-size: 1.8rem;">¡Hola {{name}}!</h2>
+                            <p style="font-size: 1.1rem; color: #64748b; margin-top: 0.5rem;">Te enviamos tus credenciales para acceder al portal oficial de <strong>${brand.name}</strong>.</p>
                         </div>
                         
                         <div style="background: #f8fafc; padding: 2rem; border-radius: 1.5rem; margin-bottom: 2rem; border: 1px solid #e2e8f0;">
                             <p style="margin: 0 0 1rem 0; font-weight: 800; font-size: 0.85rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em;">DATOS DE ACCESO:</p>
                             <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Email:</strong> {{email}}</p>
-                            <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Contraseña:</strong> <span style="background: ${BRAND.color}; color: #fff; padding: 2px 8px; border-radius: 6px;">{{password}}</span></p>
+                            <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Contraseña:</strong> <span style="background: ${brand.color}; color: #fff; padding: 2px 8px; border-radius: 6px;">{{password}}</span></p>
                             
-                            <a href="${BRAND.url}" style="display: block; background: ${BRAND.color}; color: #fff; padding: 1.2rem; text-decoration: none; border-radius: 1rem; font-weight: 800; text-align: center; margin-top: 2rem; box-shadow: 0 10px 20px rgba(22,196,122,0.2);">ENTRAR AL PORTAL 🥋</a>
+                            <a href="${brand.loginUrl}" style="display: block; background: ${brand.color}; color: #fff; padding: 1.2rem; text-decoration: none; border-radius: 1rem; font-weight: 800; text-align: center; margin-top: 2rem;">ENTRAR AL PORTAL</a>
                         </div>
 
                         <div style="margin-top: 2rem;">
                             <p style="font-weight: 800; font-size: 0.85rem; color: #64748b; text-transform: uppercase;">¿QUÉ PUEDES HACER EN EL PORTAL?</p>
                             <ul style="padding-left: 1.2rem; line-height: 1.6; color: #475569; font-size: 0.95rem;">
-                                <li><strong>📅 Reservas Semanales:</strong> Organiza tus entrenamientos.</li>
-                                <li><strong>💳 Pago Online:</strong> Gestiona tu mensualidad con Mercado Pago.</li>
-                                <li><strong>🥋 Biblioteca Técnica:</strong> Videos exclusivos según tu cinturón.</li>
-                                <li><strong>📰 Noticias:</strong> Todo lo que necesitas saber del Dojo.</li>
+                                <li><strong>Reservas Semanales:</strong> Organiza tus entrenamientos.</li>
+                                <li><strong>Pago Online:</strong> Gestiona tu mensualidad con Mercado Pago.</li>
+                                <li><strong>Biblioteca Técnica:</strong> Videos y material de tu academia.</li>
+                                <li><strong>Noticias:</strong> Todo lo que necesitas saber de tu academia.</li>
                             </ul>
                         </div>
 
                         <p style="font-size: 0.85rem; color: #94a3b8; text-align: center; margin-top: 3rem; border-top: 1px solid #f1f5f9; padding-top: 1.5rem;">
                             Te aconsejamos cambiar tu contraseña en la sección <strong>Mi Perfil</strong> al ingresar.<br>
-                            <strong>${BRAND.academy}</strong> - 
+                            <strong>${brand.name}</strong>
                         </p>
                     </div>
                 `;
 
-                // Reemplazos dinámicos
                 finalHtml = finalHtml
                     .replace(/{{name}}/g, student.name)
                     .replace(/{{email}}/g, student.email)
                     .replace(/{{password}}/g, student.password);
 
                 await transporter.sendMail({
-                    from: `"${BRAND.academy}" <${process.env.SMTP_FROM || process.env.SMTP_USER}>`,
+                    from: `"${brand.name}" <${process.env.SMTP_FROM || process.env.SMTP_USER}>`,
                     to: student.email,
                     subject: finalSubject,
                     html: finalHtml,
@@ -1573,7 +1683,7 @@ app.post('/api/admin/send-credentials', async (req, res) => {
     }
 });
 
-// Recuperar contraseña - envía las credenciales por email
+// Recuperar contraseña - envía las credenciales por email (aislado por academia)
 const recoveryCooldowns = {};
 app.post('/api/recover-password', async (req, res) => {
     try {
@@ -1585,21 +1695,28 @@ app.post('/api/recover-password', async (req, res) => {
         }
 
         const lowerEmail = email.trim().toLowerCase();
+        const academyHit = await academyForLogin(supabase, req, { slug: req.body?.slug });
+        const academiaId = academyHit.academy?.id ? Number(academyHit.academy.id) : null;
+        const cooldownKey = `${academiaId || 'global'}:${lowerEmail}`;
         const now = Date.now();
-        if (recoveryCooldowns[lowerEmail] && (now - recoveryCooldowns[lowerEmail] < 60000)) {
-            console.log(`[RECOVERY-COOLDOWN] Ignorando petición repetida para: ${lowerEmail}`);
+        if (recoveryCooldowns[cooldownKey] && (now - recoveryCooldowns[cooldownKey] < 60000)) {
+            console.log(`[RECOVERY-COOLDOWN] Ignorando petición repetida para: ${cooldownKey}`);
             return res.json({ success: true, message: 'Si el correo está registrado, recibirás un email con tus datos de acceso.' });
         }
-        recoveryCooldowns[lowerEmail] = now;
+        recoveryCooldowns[cooldownKey] = now;
+
+        if (!academiaId) {
+            return res.json({ success: true, message: 'Si el correo está registrado, recibirás un email con tus datos de acceso.' });
+        }
 
         const { data: students, error: selectError } = await supabase
             .from('students')
             .select('name, email, password')
+            .eq('academia_id', academiaId)
             .ilike('email', lowerEmail);
 
         if (selectError) throw selectError;
 
-        // Siempre respondemos con éxito para no revelar si el email existe o no (seguridad)
         if (!students || students.length === 0) {
             return res.json({ success: true, message: 'Si el correo está registrado, recibirás un email con tus datos de acceso.' });
         }
@@ -1609,6 +1726,7 @@ app.post('/api/recover-password', async (req, res) => {
             return res.json({ success: true, message: 'Si el correo está registrado, recibirás un email con tus datos de acceso.' });
         }
 
+        const brand = await getAcademyBrand(academiaId, req);
         const smtpUser = process.env.SMTP_USER || process.env.SMTP_FROM;
         const transporter = nodemailer.createTransport({
             host: process.env.SMTP_HOST,
@@ -1617,12 +1735,11 @@ app.post('/api/recover-password', async (req, res) => {
             auth: { user: smtpUser, pass: process.env.SMTP_PASS }
         });
 
-        // Generar filas de credenciales si hay múltiples cuentas con el mismo email
         const credentialsRows = validStudents.map(s => `
             <tr>
                 <td style="padding: 0.8rem 1rem; border-bottom: 1px solid #e2e8f0; font-weight: 700;">${s.name}</td>
                 <td style="padding: 0.8rem 1rem; border-bottom: 1px solid #e2e8f0;">
-                    <span style="background: ${BRAND.color}; color: #fff; padding: 3px 10px; border-radius: 6px; font-weight: 800; letter-spacing: 0.05em;">${s.password}</span>
+                    <span style="background: ${brand.color}; color: #fff; padding: 3px 10px; border-radius: 6px; font-weight: 800; letter-spacing: 0.05em;">${s.password}</span>
                 </td>
             </tr>
         `).join('');
@@ -1632,20 +1749,17 @@ app.post('/api/recover-password', async (req, res) => {
         const html = `
             <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1e293b; background: #ffffff; padding: 2.5rem; border-radius: 2rem; border: 1px solid #e2e8f0; box-shadow: 0 4px 15px rgba(0,0,0,0.05);">
                 <div style="text-align: center; margin-bottom: 2rem;">
-                    <div style="width: 60px; height: 60px; background: ${BRAND.color}; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 1rem;">
-                        <span style="font-size: 1.8rem;">🔑</span>
-                    </div>
-                    <h2 style="color: ${BRAND.color}; margin-top: 0.5rem; font-size: 1.6rem;">Recuperación de Contraseña</h2>
-                    <p style="font-size: 1rem; color: #64748b; margin-top: 0.5rem;">Hola <strong>${firstName}</strong>, aquí tienes tus datos de acceso al portal de <strong>${BRAND.academy}</strong>.</p>
+                    <h2 style="color: ${brand.color}; margin-top: 0.5rem; font-size: 1.6rem;">Recuperación de Contraseña</h2>
+                    <p style="font-size: 1rem; color: #64748b; margin-top: 0.5rem;">Hola <strong>${firstName}</strong>, aquí tienes tus datos de acceso al portal de <strong>${brand.name}</strong>.</p>
                 </div>
                 
                 <div style="background: #f8fafc; padding: 2rem; border-radius: 1.5rem; margin-bottom: 2rem; border: 1px solid #e2e8f0;">
                     <p style="margin: 0 0 1rem 0; font-weight: 800; font-size: 0.85rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em;">TUS CREDENCIALES:</p>
                     <table style="width: 100%; border-collapse: collapse; font-size: 0.95rem;">
                         <thead>
-                            <tr style="background: rgba(5,168,106,0.08);">
-                                <th style="padding: 0.8rem 1rem; text-align: left; font-size: 0.75rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em; border-bottom: 2px solid ${BRAND.color};">Nombre</th>
-                                <th style="padding: 0.8rem 1rem; text-align: left; font-size: 0.75rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em; border-bottom: 2px solid ${BRAND.color};">Contraseña</th>
+                            <tr style="background: rgba(0,0,0,0.03);">
+                                <th style="padding: 0.8rem 1rem; text-align: left; font-size: 0.75rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em; border-bottom: 2px solid ${brand.color};">Nombre</th>
+                                <th style="padding: 0.8rem 1rem; text-align: left; font-size: 0.75rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em; border-bottom: 2px solid ${brand.color};">Contraseña</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -1654,26 +1768,26 @@ app.post('/api/recover-password', async (req, res) => {
                     </table>
                     <p style="margin: 1rem 0 0 0; font-size: 0.85rem; color: #64748b;"><strong>Email de acceso:</strong> ${lowerEmail}</p>
                     
-                    <a href="${BRAND.url}" style="display: block; background: ${BRAND.color}; color: #fff; padding: 1.2rem; text-decoration: none; border-radius: 1rem; font-weight: 800; text-align: center; margin-top: 1.5rem; box-shadow: 0 10px 20px rgba(22,196,122,0.2);">ENTRAR AL PORTAL 🥋</a>
+                    <a href="${brand.loginUrl}" style="display: block; background: ${brand.color}; color: #fff; padding: 1.2rem; text-decoration: none; border-radius: 1rem; font-weight: 800; text-align: center; margin-top: 1.5rem;">ENTRAR AL PORTAL</a>
                 </div>
 
                 <div style="background: #fffbeb; border: 1px solid #fbbf24; padding: 1.2rem; border-radius: 1rem; margin-bottom: 1.5rem;">
                     <p style="margin: 0; font-size: 0.85rem; color: #92400e;">
-                        <strong>⚠️ Seguridad:</strong> Te recomendamos cambiar tu contraseña desde la sección <strong>Mi Perfil</strong> dentro del portal.
+                        <strong>Seguridad:</strong> Te recomendamos cambiar tu contraseña desde la sección <strong>Mi Perfil</strong> dentro del portal.
                     </p>
                 </div>
 
                 <p style="font-size: 0.8rem; color: #94a3b8; text-align: center; margin-top: 2rem; border-top: 1px solid #f1f5f9; padding-top: 1.5rem;">
                     Si no solicitaste este correo, puedes ignorarlo.<br>
-                    <strong>${BRAND.academy}</strong> - 
+                    <strong>${brand.name}</strong>
                 </p>
             </div>
         `;
 
         await transporter.sendMail({
-            from: `"${BRAND.academy}" <${process.env.SMTP_FROM || smtpUser}>`,
+            from: `"${brand.name}" <${process.env.SMTP_FROM || smtpUser}>`,
             to: lowerEmail,
-            subject: `Recuperación de contraseña - ${BRAND.academy}`,
+            subject: `Recuperación de contraseña - ${brand.name}`,
             html
         });
 
@@ -1818,12 +1932,17 @@ app.post('/api/webhooks', async (req, res) => {
 // Saludos de hoy - Solo como gatillo manual si se necesita forzar
 app.post('/api/admin/check-birthdays', async (req, res) => {
     try {
-        const targetSedeId = req.query.sedeId ? Number(req.query.sedeId) : null;
-        let query = supabase.from('students').select('id, name, birthdate, sede_id');
-        if (targetSedeId) {
-            query = query.eq('sede_id', targetSedeId);
-        }
-        const { data: students, error } = await query;
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const sedeId = await resolveSedeForAcademy(req, academiaId);
+        if (!sedeId) return res.status(403).json({ error: 'Sede no pertenece a esta academia.' });
+        const brand = await getAcademyBrand(academiaId, req);
+
+        const { data: students, error } = await supabase
+            .from('students')
+            .select('id, name, birthdate, sede_id')
+            .eq('academia_id', academiaId)
+            .eq('sede_id', sedeId);
         if (error) throw error;
 
         const now = new Date();
@@ -1831,35 +1950,13 @@ app.post('/api/admin/check-birthdays', async (req, res) => {
         const dd = String(now.getDate()).padStart(2, '0');
         const searchDate = `-${mm}-${dd}`;
 
-        const birthdayStudents = students.filter(s => s.birthdate && s.birthdate.includes(searchDate));
-        const noticeId = 999900 + (targetSedeId || 99);
-        
+        const birthdayStudents = (students || []).filter(s => s.birthdate && s.birthdate.includes(searchDate));
+
         if (birthdayStudents.length > 0) {
             const names = birthdayStudents.map(s => s.name.split(' ')[0]).join(', ');
             const subject = '🎂 ¡Felices Cumpleaños de Hoy!';
-            const message = `Hoy saludamos especialmente a: **${names}**. ¡Que tengan un excelente día de parte de su ${BRAND.academy}! `;
-            
-            await supabase.from('news').upsert({
-                id: noticeId,
-                title: subject,
-                body: message,
-                date: now.toISOString(),
-                stats: [],
-                link: '#',
-                img: '',
-                label: 'Aviso del Dojo',
-                sede_id: targetSedeId
-            });
-
-            // Also save to noticeFile per sede
-            const key = targetSedeId ? String(targetSedeId) : 'global';
-            let allNotices = {};
-            if (fs.existsSync(noticeFile)) {
-                try { allNotices = JSON.parse(fs.readFileSync(noticeFile, 'utf-8')) || {}; } catch(e){}
-            }
-            allNotices[key] = { subject, message, date: now.toISOString() };
-            writeData(noticeFile, allNotices);
-
+            const message = `Hoy saludamos especialmente a: **${names}**. ¡Que tengan un excelente día de parte de **${brand.name}**!`;
+            await saveSystemNews('SYSTEM_GLOBAL_NOTICE', academiaId, sedeId, { subject, message, date: now.toISOString() });
             res.json({ success: true, message: `Aviso global publicado para: ${names}` });
         } else {
             res.json({ success: true, message: 'No hay alumnos de cumpleaños hoy.' });
@@ -1872,43 +1969,19 @@ app.post('/api/admin/check-birthdays', async (req, res) => {
 // Broadcast global (Notificación en App Exclusivamente)
 app.post('/api/admin/broadcast', async (req, res) => {
     try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const sedeId = await resolveSedeForAcademy(req, academiaId);
+        if (!sedeId) return res.status(403).json({ error: 'Sede no pertenece a esta academia.' });
         const { subject, message } = req.body;
         if (!subject || !message) return res.status(400).json({ error: 'Asunto y mensaje requeridos' });
 
-        const targetSedeId = req.query.sedeId ? Number(req.query.sedeId) : null;
-        const noticeId = 999900 + (targetSedeId || 99);
-
-        const noticeData = {
+        await saveSystemNews('SYSTEM_GLOBAL_NOTICE', academiaId, sedeId, {
             subject,
             message,
-            date: new Date().toISOString()
-        };
-        
-        // Persistencia en Render vía Supabase (Usamos ID reservado en tabla news)
-        try {
-            await supabase.from('news').upsert({
-                id: noticeId,
-                title: subject,
-                body: message,
-                date: noticeData.date,
-                stats: [],
-                link: '#',
-                img: '',
-                label: 'Aviso del Dojo',
-                sede_id: targetSedeId
-            });
-        } catch (supaErr) {
-            console.error('Error saving notice to Supabase:', supaErr);
-        }
-
-        const key = targetSedeId ? String(targetSedeId) : 'global';
-        let allNotices = {};
-        if (fs.existsSync(noticeFile)) {
-            try { allNotices = JSON.parse(fs.readFileSync(noticeFile, 'utf-8')) || {}; } catch(e){}
-        }
-        allNotices[key] = noticeData;
-        writeData(noticeFile, allNotices);
-        res.json({ success: true, message: `Aviso publicado en los portales de los alumnos de esta sede.` });
+            date: new Date().toISOString(),
+        });
+        res.json({ success: true, message: 'Aviso publicado en los portales de los alumnos de esta sede.' });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
@@ -1916,53 +1989,35 @@ app.post('/api/admin/broadcast', async (req, res) => {
 
 app.get('/api/global-notice', async (req, res) => {
     try {
-        const targetSedeId = req.query.sedeId ? Number(req.query.sedeId) : null;
-        const key = targetSedeId ? String(targetSedeId) : 'global';
-        const noticeId = 999900 + (targetSedeId || 99);
-        const { data: supaNotice, error } = await supabase.from('news').select('*').eq('id', noticeId).maybeSingle();
-        if (supaNotice) {
-            // If it's a birthday notice, check if it's still today in Chile timezone
-            if (supaNotice.title && supaNotice.title.includes('Cumpleaños') && supaNotice.date) {
-                const noticeDate = new Date(supaNotice.date);
-                const nowChile = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Santiago' }));
-                const noticeDateChile = new Date(noticeDate.toLocaleString('en-US', { timeZone: 'America/Santiago' }));
-                // Compare only the date part (year-month-day) in Chile time
-                if (nowChile.getFullYear() !== noticeDateChile.getFullYear() ||
-                    nowChile.getMonth() !== noticeDateChile.getMonth() ||
-                    nowChile.getDate() !== noticeDateChile.getDate()) {
-                    // Birthday notice expired — delete it and return null
-                    await supabase.from('news').delete().eq('id', noticeId);
-                    return res.json(null);
-                }
-            }
-            return res.json({ subject: supaNotice.title, message: supaNotice.body });
-        }
+        const academiaId = await publicAcademyId(req);
+        if (!academiaId) return res.json(null);
+        const sedeId = await resolveSedeForAcademy(req, academiaId);
+        if (!sedeId) return res.json(null);
 
-        if (fs.existsSync(noticeFile)) {
-            try {
-                const raw = fs.readFileSync(noticeFile, 'utf-8');
-                const parsed = JSON.parse(raw);
-                const localNotice = parsed ? (parsed[key] || (parsed.subject ? (targetSedeId ? null : parsed) : null)) : null;
-                if (localNotice && localNotice.subject) {
-                    if (localNotice.subject.includes('Cumpleaños') && localNotice.date) {
-                        const noticeDate = new Date(localNotice.date);
-                        const nowChile = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Santiago' }));
-                        const noticeDateChile = new Date(noticeDate.toLocaleString('en-US', { timeZone: 'America/Santiago' }));
-                        if (nowChile.getFullYear() !== noticeDateChile.getFullYear() ||
-                            nowChile.getMonth() !== noticeDateChile.getMonth() ||
-                            nowChile.getDate() !== noticeDateChile.getDate()) {
-                            delete parsed[key];
-                            writeData(noticeFile, parsed);
-                            return res.json(null);
-                        }
-                    }
-                    return res.json(localNotice);
-                }
-            } catch (e) {
-                // Ignore parse errors
+        const { data: supaNotice } = await supabase
+            .from('news')
+            .select('id, body')
+            .eq('title', 'SYSTEM_GLOBAL_NOTICE')
+            .eq('academia_id', academiaId)
+            .eq('sede_id', sedeId)
+            .maybeSingle();
+
+        if (!supaNotice?.body) return res.json(null);
+        const parsed = JSON.parse(supaNotice.body);
+        if (!parsed?.subject) return res.json(null);
+
+        if (parsed.subject.includes('Cumpleaños') && parsed.date) {
+            const noticeDate = new Date(parsed.date);
+            const nowChile = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Santiago' }));
+            const noticeDateChile = new Date(noticeDate.toLocaleString('en-US', { timeZone: 'America/Santiago' }));
+            if (nowChile.getFullYear() !== noticeDateChile.getFullYear() ||
+                nowChile.getMonth() !== noticeDateChile.getMonth() ||
+                nowChile.getDate() !== noticeDateChile.getDate()) {
+                await supabase.from('news').delete().eq('id', supaNotice.id);
+                return res.json(null);
             }
         }
-        res.json(null);
+        return res.json({ subject: parsed.subject, message: parsed.message });
     } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -2515,8 +2570,8 @@ app.put('/api/schedule', async (req, res) => {
             return res.status(400).json({ error: 'Hay clases que se superponen en la misma sede o con el mismo profesor.' });
         }
         const sedeId = req.query.sedeId ? Number(req.query.sedeId) : null;
-        if (DEMO_LOCK) {
-            let existingQ = supabase.from('class_slots').select('id');
+        if (await demoLockedFor(academiaId)) {
+            let existingQ = supabase.from('class_slots').select('id').eq('academia_id', academiaId);
             if (sedeId) existingQ = existingQ.eq('sede_id', sedeId);
             const { data: existing } = await existingQ;
             const incoming = new Set((slots || []).map((s) => String(s.id || '')).filter((id) => id && !id.startsWith('tmp-')));
@@ -2789,73 +2844,308 @@ app.get('/api/public/academy', async (req, res) => {
     }
 });
 
+async function provisionAcademy({
+    name,
+    slug,
+    custom_domain,
+    admin_email,
+    admin_password,
+    color,
+    logo_url,
+    sede_name,
+    sede_address,
+    phone,
+    discipline,
+}) {
+    const cleanSlug = String(slug).toLowerCase().replace(/[^a-z0-9-]/g, '');
+    const cleanDomain = custom_domain
+        ? String(custom_domain).trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '')
+        : null;
+    const { data: academy, error: aErr } = await supabase.from('academias').insert({
+        name,
+        slug: cleanSlug,
+        custom_domain: cleanDomain || null,
+        color: color || '#006970',
+        logo_url: persistMedia(logo_url) || '',
+        status: 'active',
+        max_students: 120,
+        max_news: 40,
+        max_gallery: 30,
+        max_images: 80,
+    }).select('*').single();
+    if (aErr) throw aErr;
+    const { data: sedeRow, error: sErr } = await supabase.from('sedes').insert({
+        name: sede_name || 'Sede principal',
+        address: sede_address || '',
+        status: 'Activa',
+        academia_id: academy.id,
+    }).select('id').single();
+    if (sErr) throw sErr;
+    const adminEmail = String(admin_email).trim().toLowerCase();
+    const { error: adErr } = await supabase.from('admins').insert({
+        email: adminEmail,
+        password_hash: String(admin_password),
+        role: 'superadmin',
+        academia_id: academy.id,
+    });
+    if (adErr) throw adErr;
+    const { error: stErr } = await supabase.from('students').insert({
+        id: `${academy.id}_1`,
+        academia_id: academy.id,
+        name,
+        email: adminEmail,
+        password: 'alumno26',
+        phone: phone || '+56900000000',
+        belt: 'WHITE',
+        classesattended: 0,
+        classestonextbelt: 40,
+        ispaid: true,
+        plan: 'Ilimitado',
+        monthlyfee: 45000,
+        avatar: persistMedia(logo_url) || '/mascota-dp.png',
+        birthdate: '1990-01-15',
+        history: [],
+        scheduledclasses: [],
+        joindate: new Date().toISOString().slice(0, 10),
+        sede_id: sedeRow.id,
+        terms_accepted: true,
+        weight: 75,
+        gender: 'MALE',
+        ficha: normalizeFicha({
+            discipline: discipline || '',
+            tutorName: 'Tutor de ejemplo',
+            tutorPhone: '+56911111111',
+            emergencyName: 'Contacto de emergencia',
+            emergencyPhone: '+56922222222',
+        }),
+    });
+    if (stErr) throw stErr;
+    return academy;
+}
+
 app.post('/api/internal/academias', async (req, res) => {
     if (!internalKeyOk(req)) return res.status(401).json({ error: 'No autorizado.' });
     try {
-        const { name, slug, custom_domain, admin_email, admin_password, color, logo_url } = req.body || {};
+        const { name, slug, custom_domain, admin_email, admin_password, color, logo_url, sede_name, sede_address, phone, discipline } = req.body || {};
         if (!name || !slug || !admin_email || !admin_password) {
             return res.status(400).json({ error: 'name, slug, admin_email y admin_password son obligatorios.' });
         }
-        const cleanSlug = String(slug).toLowerCase().replace(/[^a-z0-9-]/g, '');
-        const { data: academy, error: aErr } = await supabase.from('academias').insert({
-            name,
-            slug: cleanSlug,
-            custom_domain: custom_domain ? String(custom_domain).toLowerCase().replace(/^www\./, '') : null,
-            color: color || '#006970',
-            logo_url: persistMedia(logo_url) || '',
-            status: 'active',
-            max_students: 120,
-            max_news: 40,
-            max_gallery: 30,
-            max_images: 80,
-        }).select('*').single();
-        if (aErr) throw aErr;
-        const { data: sedeRow, error: sErr } = await supabase.from('sedes').insert({
-            name: 'Sede principal',
-            address: '',
-            status: 'Activa',
-            academia_id: academy.id,
-        }).select('id').single();
-        if (sErr) throw sErr;
-        const adminEmail = String(admin_email).trim().toLowerCase();
-        const { error: adErr } = await supabase.from('admins').insert({
-            email: adminEmail,
-            password_hash: String(admin_password),
-            role: 'superadmin',
-            academia_id: academy.id,
+        const academy = await provisionAcademy({
+            name, slug, custom_domain, admin_email, admin_password, color, logo_url, sede_name, sede_address, phone, discipline,
         });
-        if (adErr) throw adErr;
-        const { error: stErr } = await supabase.from('students').insert({
-            id: `${academy.id}_1`,
-            academia_id: academy.id,
-            name,
-            email: adminEmail,
-            password: 'alumno26',
-            phone: '+56900000000',
-            belt: 'WHITE',
-            classesattended: 0,
-            classestonextbelt: 40,
-            ispaid: true,
-            plan: 'Ilimitado',
-            monthlyfee: 45000,
-            avatar: persistMedia(logo_url) || '/mascota-dp.png',
-            birthdate: '1990-01-15',
-            history: [],
-            scheduledclasses: [],
-            joindate: new Date().toISOString().slice(0, 10),
-            sede_id: sedeRow.id,
-            terms_accepted: true,
-            weight: 75,
-            gender: 'MALE',
-            ficha: normalizeFicha({
-                tutorName: 'Tutor de ejemplo',
-                tutorPhone: '+56911111111',
-                emergencyName: 'Contacto de emergencia',
-                emergencyPhone: '+56922222222',
-            }),
-        });
-        if (stErr) throw stErr;
         res.json({ success: true, academy });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// --- ENLACES PRIVADOS Y FICHAS DE INGRESO (Control DP Sistemas) ---
+function normalizeOnboardingToken(raw) {
+    return String(raw || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 48);
+}
+
+app.get('/api/internal/onboarding-links', async (req, res) => {
+    if (!internalKeyOk(req)) return res.status(401).json({ error: 'No autorizado.' });
+    try {
+        const [linksRes, subsRes] = await Promise.all([
+            supabase.from('academy_onboarding_links').select('*').order('created_at', { ascending: false }).limit(100),
+            supabase.from('academy_onboarding_submissions').select('*').order('created_at', { ascending: false }).limit(100),
+        ]);
+        if (linksRes.error) throw linksRes.error;
+        if (subsRes.error) throw subsRes.error;
+        res.json({ links: linksRes.data || [], submissions: subsRes.data || [] });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/internal/onboarding-links', async (req, res) => {
+    if (!internalKeyOk(req)) return res.status(401).json({ error: 'No autorizado.' });
+    try {
+        const body = req.body || {};
+        const customToken = normalizeOnboardingToken(body.customToken || body.token);
+        const token = customToken || `ing-${crypto.randomBytes(6).toString('base64url').toLowerCase()}`;
+        const expiresHours = Number(body.expiresHours);
+        const expires_at = Number.isFinite(expiresHours) && expiresHours > 0
+            ? new Date(Date.now() + expiresHours * 3600000).toISOString()
+            : null;
+        const { data, error } = await supabase.from('academy_onboarding_links').insert({
+            token,
+            label: String(body.label || '').trim().slice(0, 120),
+            academy_name: String(body.academyName || '').trim().slice(0, 120),
+            slug_hint: normalizeOnboardingToken(body.slugHint || ''),
+            custom_domain_hint: String(body.customDomainHint || '').trim().toLowerCase().replace(/^https?:\/\//, '').slice(0, 140),
+            notes: String(body.notes || '').trim().slice(0, 600),
+            status: 'active',
+            expires_at,
+        }).select('*').single();
+        if (error) throw error;
+        res.status(201).json(data);
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.patch('/api/internal/onboarding-links/:id', async (req, res) => {
+    if (!internalKeyOk(req)) return res.status(401).json({ error: 'No autorizado.' });
+    try {
+        const status = req.body?.status;
+        if (!['active', 'revoked', 'submitted', 'activated'].includes(status)) {
+            return res.status(400).json({ error: 'Estado inválido.' });
+        }
+        const { data, error } = await supabase
+            .from('academy_onboarding_links')
+            .update({ status })
+            .eq('id', req.params.id)
+            .select('*')
+            .single();
+        if (error) throw error;
+        res.json(data);
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/internal/onboarding-submissions/:id/activate', async (req, res) => {
+    if (!internalKeyOk(req)) return res.status(401).json({ error: 'No autorizado.' });
+    try {
+        const { data: sub, error: sErr } = await supabase
+            .from('academy_onboarding_submissions')
+            .select('*')
+            .eq('id', req.params.id)
+            .maybeSingle();
+        if (sErr) throw sErr;
+        if (!sub) return res.status(404).json({ error: 'Solicitud no encontrada.' });
+        if (sub.status === 'activated' && sub.academia_id) {
+            return res.status(400).json({ error: 'Esta solicitud ya fue activada.' });
+        }
+        const adminPassword = String(req.body?.adminPassword || `dp-${crypto.randomBytes(4).toString('hex')}`).trim();
+        const academy = await provisionAcademy({
+            name: sub.academy_name,
+            slug: req.body?.slug || sub.slug,
+            custom_domain: req.body?.customDomain ?? sub.custom_domain,
+            admin_email: sub.admin_email,
+            admin_password: adminPassword,
+            color: sub.color,
+            logo_url: '',
+            sede_name: sub.sede_name,
+            sede_address: sub.sede_address,
+            phone: sub.phone,
+            discipline: sub.discipline,
+        });
+        await supabase.from('academy_onboarding_submissions').update({
+            status: 'activated',
+            academia_id: academy.id,
+        }).eq('id', sub.id);
+        if (sub.link_id) {
+            await supabase.from('academy_onboarding_links').update({ status: 'activated' }).eq('id', sub.link_id);
+        }
+        res.json({ success: true, academy, adminEmail: sub.admin_email, adminPassword });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.get('/api/onboarding/:token', async (req, res) => {
+    try {
+        const token = normalizeOnboardingToken(req.params.token);
+        if (!token) return res.status(404).json({ error: 'Enlace inválido.' });
+        const { data: link, error } = await supabase
+            .from('academy_onboarding_links')
+            .select('id, token, label, academy_name, slug_hint, custom_domain_hint, status, expires_at')
+            .eq('token', token)
+            .maybeSingle();
+        if (error) throw error;
+        if (!link) return res.status(404).json({ error: 'Este enlace privado no existe.' });
+        if (link.status === 'revoked') return res.status(403).json({ error: 'Este enlace fue deshabilitado por DP Sistemas.' });
+        if (link.expires_at && new Date(link.expires_at).getTime() < Date.now()) {
+            return res.status(410).json({ error: 'Este enlace venció. Solicita uno nuevo a DP Sistemas.' });
+        }
+        res.json({
+            token: link.token,
+            label: link.label,
+            academyName: link.academy_name,
+            slugHint: link.slug_hint,
+            customDomainHint: link.custom_domain_hint,
+            status: link.status,
+            photoUploadsLocked: !PHOTO_UPLOADS_ALLOWED,
+        });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/onboarding/:token', async (req, res) => {
+    try {
+        if (rejectInlineMedia(req.body)) {
+            return res.status(400).json({ error: 'La carga de fotos o imágenes en base64 está bloqueada en este formulario.' });
+        }
+        const token = normalizeOnboardingToken(req.params.token);
+        if (!token) return res.status(404).json({ error: 'Enlace inválido.' });
+        const { data: link, error: lErr } = await supabase
+            .from('academy_onboarding_links')
+            .select('*')
+            .eq('token', token)
+            .maybeSingle();
+        if (lErr) throw lErr;
+        if (!link) return res.status(404).json({ error: 'Enlace privado no encontrado.' });
+        if (link.status === 'revoked') return res.status(403).json({ error: 'Este enlace fue deshabilitado.' });
+        if (link.expires_at && new Date(link.expires_at).getTime() < Date.now()) {
+            return res.status(410).json({ error: 'Este enlace venció.' });
+        }
+        const b = req.body || {};
+        const academyName = String(b.academyName || '').trim().slice(0, 120);
+        const slug = normalizeOnboardingToken(b.slug || academyName);
+        const adminEmail = String(b.adminEmail || '').trim().toLowerCase().slice(0, 140);
+        if (!academyName || !slug || !adminEmail) {
+            return res.status(400).json({ error: 'Nombre de academia, identificador (slug) y correo administrador son obligatorios.' });
+        }
+        const customDomain = String(b.customDomain || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '').slice(0, 140);
+        const submission = {
+            link_id: link.id,
+            token: link.token,
+            academy_name: academyName,
+            slug,
+            custom_domain: customDomain,
+            dns_owner: String(b.dnsOwner || '').trim().slice(0, 80),
+            cta_label: String(b.ctaLabel || 'Ingresar').trim().slice(0, 40),
+            discipline: String(b.discipline || '').trim().slice(0, 120),
+            color: /^#[0-9a-fA-F]{6}$/.test(String(b.color || '')) ? b.color : '#006970',
+            login_theme: b.loginTheme === 'light' ? 'light' : 'dark',
+            admin_name: String(b.adminName || '').trim().slice(0, 120),
+            admin_email: adminEmail,
+            phone: String(b.phone || '').trim().slice(0, 40),
+            sede_name: String(b.sedeName || 'Sede principal').trim().slice(0, 120),
+            sede_address: String(b.sedeAddress || '').trim().slice(0, 200),
+            payments_mode: String(b.paymentsMode || 'solo_manual').trim().slice(0, 40),
+            dp_plan: String(b.dpPlan || 'monthly').trim().slice(0, 40),
+            notes: String(b.notes || '').trim().slice(0, 2000),
+            raw_payload: {
+                plansSummary: String(b.plansSummary || '').slice(0, 800),
+                scheduleSummary: String(b.scheduleSummary || '').slice(0, 1000),
+                webSections: Array.isArray(b.webSections) ? b.webSections.slice(0, 12) : [],
+                estimatedStudents: Number(b.estimatedStudents) || null,
+                hasStudentSpreadsheet: !!b.hasStudentSpreadsheet,
+                hasOwnTerms: !!b.hasOwnTerms,
+                billingRut: String(b.billingRut || '').slice(0, 40),
+                billingName: String(b.billingName || '').slice(0, 140),
+            },
+            status: 'pending',
+        };
+        const { data: saved, error: insErr } = await supabase
+            .from('academy_onboarding_submissions')
+            .insert(submission)
+            .select('*')
+            .single();
+        if (insErr) throw insErr;
+        await supabase.from('academy_onboarding_links').update({ status: 'submitted' }).eq('id', link.id);
+        res.status(201).json({ success: true, submission: saved });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
@@ -3012,13 +3302,15 @@ app.post('/api/whatsapp/send', async (req, res) => {
             return res.status(400).json({ error: 'Número de teléfono es requerido' });
         }
 
+        const academiaId = tenantId(req) || await publicAcademyId(req);
+        const brand = await getAcademyBrand(academiaId, req);
         const formattedPhone = formatWhatsAppPhone(phone);
-        const finalMessage = (message || `Hola {nombre}, te saludamos desde ${BRAND.academy}.`)
+        const finalMessage = (message || `Hola {nombre}, te saludamos desde ${brand.name}.`)
             .replace(/{nombre}/g, studentName || 'Alumno')
             .replace(/{monto}/g, amount ? `$${Number(amount).toLocaleString('es-CL')}` : '$40.000')
             .replace(/{categoria}/g, category || 'Oficial IBJJF')
-            .replace(/{dojo}/g, BRAND.academy)
-            .replace(/{link_pago}/g, BRAND.url);
+            .replace(/{dojo}/g, brand.name)
+            .replace(/{link_pago}/g, brand.loginUrl);
 
         const token = process.env.WHATSAPP_API_TOKEN;
         const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
@@ -3072,15 +3364,18 @@ app.post('/api/whatsapp/broadcast', async (req, res) => {
             return res.status(400).json({ error: 'Lista de alumnos no válida' });
         }
 
+        const academiaId = tenantId(req) || await publicAcademyId(req);
+        const brand = await getAcademyBrand(academiaId, req);
         const results = [];
         for (const st of studentsList) {
             const formattedPhone = formatWhatsAppPhone(st.phone);
             if (!formattedPhone) continue;
 
-            const finalMessage = (template || `Hola {nombre}, recordatorio de mensualidad ${BRAND.academy}.`)
+            const finalMessage = (template || `Hola {nombre}, recordatorio de mensualidad ${brand.name}.`)
                 .replace(/{nombre}/g, st.name || 'Alumno')
                 .replace(/{monto}/g, st.monthlyFee ? `$${Number(st.monthlyFee).toLocaleString('es-CL')}` : '$40.000')
-                .replace(/{link_pago}/g, BRAND.url);
+                .replace(/{dojo}/g, brand.name)
+                .replace(/{link_pago}/g, brand.loginUrl);
 
             results.push({
                 studentId: st.id,
@@ -3223,7 +3518,10 @@ app.get('/api/events/public', async (req, res) => {
 
 app.get('/api/events/public/:slug', async (req, res) => {
     try {
-        const { data, error } = await supabase.from('events').select('*').eq('slug', req.params.slug).maybeSingle();
+        const academiaId = await publicAcademyId(req);
+        let q = supabase.from('events').select('*').eq('slug', req.params.slug);
+        if (academiaId) q = q.eq('academia_id', academiaId);
+        const { data, error } = await q.maybeSingle();
         if (error) throw error;
         if (!data || data.status !== 'published') return res.status(404).json({ error: 'Evento no publicado' });
         const { data: regs } = await supabase.from('event_registrations').select('id, kind').eq('event_id', data.id);
@@ -3254,7 +3552,14 @@ app.get('/api/events', async (req, res) => {
 
 app.get('/api/events/:id', async (req, res) => {
     try {
-        const { data, error } = await supabase.from('events').select('*').or(`id.eq.${req.params.id},slug.eq.${req.params.id}`).maybeSingle();
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const { data, error } = await supabase
+            .from('events')
+            .select('*')
+            .eq('academia_id', academiaId)
+            .or(`id.eq.${req.params.id},slug.eq.${req.params.id}`)
+            .maybeSingle();
         if (error) throw error;
         if (!data) return res.status(404).json({ error: 'Evento no encontrado' });
         const { data: regs, error: regErr } = await supabase.from('event_registrations').select('*').eq('event_id', data.id).order('created_at', { ascending: false });
@@ -3267,9 +3572,11 @@ app.get('/api/events/:id', async (req, res) => {
 
 app.post('/api/events', async (req, res) => {
     try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
         const row = eventPayload(req.body, null);
         const id = req.body.id || `ev${Date.now()}`;
-        const { data, error } = await supabase.from('events').insert({ id, ...row }).select('*').single();
+        const { data, error } = await supabase.from('events').insert({ id, academia_id: academiaId, ...row }).select('*').single();
         if (error) throw error;
         res.status(201).json(mapEvent(data, 0));
     } catch (error) {
@@ -3279,16 +3586,18 @@ app.post('/api/events', async (req, res) => {
 
 app.put('/api/events/:id', async (req, res) => {
     try {
-        const { data: current, error: curErr } = await supabase.from('events').select('*').eq('id', req.params.id).maybeSingle();
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const { data: current, error: curErr } = await supabase.from('events').select('*').eq('id', req.params.id).eq('academia_id', academiaId).maybeSingle();
         if (curErr) throw curErr;
         if (!current) return res.status(404).json({ error: 'Evento no encontrado' });
         const row = eventPayload(req.body, current);
-        let { data, error } = await supabase.from('events').update(row).eq('id', req.params.id).select('*').single();
+        let { data, error } = await supabase.from('events').update(row).eq('id', req.params.id).eq('academia_id', academiaId).select('*').single();
         if (error && (error.code === 'PGRST204' || /ticket_price|ticket_capacity/.test(error.message || ''))) {
             const fallback = { ...row };
             delete fallback.ticket_price;
             delete fallback.ticket_capacity;
-            const retry = await supabase.from('events').update(fallback).eq('id', req.params.id).select('*').single();
+            const retry = await supabase.from('events').update(fallback).eq('id', req.params.id).eq('academia_id', academiaId).select('*').single();
             data = retry.data;
             error = retry.error;
         }
@@ -3300,9 +3609,11 @@ app.put('/api/events/:id', async (req, res) => {
 });
 
 app.delete('/api/events/:id', async (req, res) => {
-    if (DEMO_LOCK && req.params.id === 'ev1') return demoForbidden(res, 'events');
     try {
-        const { error } = await supabase.from('events').delete().eq('id', req.params.id);
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        if ((await demoLockedFor(academiaId)) && req.params.id === 'ev1') return demoForbidden(res, 'events');
+        const { error } = await supabase.from('events').delete().eq('id', req.params.id).eq('academia_id', academiaId);
         if (error) throw error;
         res.json({ ok: true });
     } catch (error) {
@@ -3316,10 +3627,14 @@ function normalizeDocument(raw) {
 
 app.post('/api/events/:id/register', async (req, res) => {
     try {
-        const { data: event, error: evErr } = await supabase.from('events').select('*').or(`id.eq.${req.params.id},slug.eq.${req.params.id}`).maybeSingle();
+        const academiaId = await publicAcademyId(req);
+        let evQ = supabase.from('events').select('*').or(`id.eq.${req.params.id},slug.eq.${req.params.id}`);
+        if (academiaId) evQ = evQ.eq('academia_id', academiaId);
+        const { data: event, error: evErr } = await evQ.maybeSingle();
         if (evErr) throw evErr;
         if (!event) return res.status(404).json({ error: 'Evento no encontrado' });
         if (event.status !== 'published') return res.status(400).json({ error: 'El evento aún no está publicado.' });
+        const brand = await getAcademyBrand(event.academia_id, req);
 
         const kind = req.body.kind === 'student' ? 'student' : (req.body.kind === 'spectator' ? 'spectator' : 'guest');
         const { data: existingRegs } = await supabase.from('event_registrations').select('id, kind, document_id').eq('event_id', event.id);
@@ -3348,6 +3663,7 @@ app.post('/api/events/:id/register', async (req, res) => {
             const paidEvent = event.paid !== false && ticketPrice > 0;
             const row = {
                 id: `er${Date.now()}`,
+                academia_id: event.academia_id,
                 event_id: event.id,
                 kind: 'spectator',
                 student_id: null,
@@ -3388,6 +3704,7 @@ app.post('/api/events/:id/register', async (req, res) => {
         const amount = Number(event.price || 0);
         const row = {
             id: `er${Date.now()}`,
+            academia_id: event.academia_id,
             event_id: event.id,
             kind,
             student_id: studentId || null,
@@ -3400,7 +3717,7 @@ app.post('/api/events/:id/register', async (req, res) => {
             weight: req.body.weight ? Number(req.body.weight) : null,
             gender: req.body.gender || '',
             belt: req.body.belt || '',
-            academy: kind === 'guest' ? String(req.body.academy || '').trim() : 'Academia Demo',
+            academy: kind === 'guest' ? String(req.body.academy || '').trim() : brand.name,
             category_id: ibjjf.fullCategoryString,
             category_name: ibjjf.fullCategoryString,
             amount,
@@ -3417,6 +3734,10 @@ app.post('/api/events/:id/register', async (req, res) => {
 
 app.put('/api/events/:id/registrations/:rid', async (req, res) => {
     try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const { data: ev } = await supabase.from('events').select('id').eq('id', req.params.id).eq('academia_id', academiaId).maybeSingle();
+        if (!ev) return res.status(404).json({ error: 'Evento no encontrado en esta academia.' });
         const patch = {};
         if (req.body.status) patch.status = req.body.status === 'paid' ? 'paid' : 'pending';
         if (req.body.method) patch.method = req.body.method;

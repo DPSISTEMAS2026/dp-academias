@@ -15,9 +15,11 @@ type Props = {
   activeSedeId: number | null;
   saving: boolean;
   onSave: (slots: ClassSlot[]) => void;
+  academyName?: string;
+  academyLogo?: string;
 };
 
-export default function SchedulePanel({ slots, sedes, activeSedeId, saving, onSave }: Props) {
+export default function SchedulePanel({ slots, sedes, activeSedeId, saving, onSave, academyName, academyLogo }: Props) {
   const [draft, setDraft] = useState<ClassSlot[]>(slots);
   const [saveHint, setSaveHint] = useState('');
   const [newIds, setNewIds] = useState<string[]>([]);
@@ -272,7 +274,7 @@ export default function SchedulePanel({ slots, sedes, activeSedeId, saving, onSa
           <h3>Para una historia</h3>
           <p className="sch-ig-lead">El horario es dinámico: cambias clases y cupos, y queda listo para subirlo a Instagram.</p>
           <button type="button" className="sch-ig-hit" onClick={() => setPosterOpen(true)}>
-            <IgPoster slots={draft} days={posterDays} times={timeRows} compact />
+            <IgPoster slots={draft} days={posterDays} times={timeRows} academyName={academyName} academyLogo={academyLogo} compact />
             <span className="sch-ig-tap">Tocar para agrandar</span>
           </button>
         </div>
@@ -283,7 +285,7 @@ export default function SchedulePanel({ slots, sedes, activeSedeId, saving, onSa
               <X size={18} />
             </button>
             <div className="sch-ig-stage">
-              <IgPoster slots={draft} days={posterDays} times={timeRows} large compact={compactPoster} />
+              <IgPoster slots={draft} days={posterDays} times={timeRows} academyName={academyName} academyLogo={academyLogo} large compact={compactPoster} />
             </div>
           </div>,
           document.body,
@@ -318,19 +320,25 @@ function IgPoster({
   slots,
   days,
   times,
+  academyName,
+  academyLogo,
   large = false,
   compact = false,
 }: {
   slots: ClassSlot[];
   days: string[];
   times: string[];
+  academyName?: string;
+  academyLogo?: string;
   large?: boolean;
   compact?: boolean;
 }) {
+  const title = academyName || BRAND.academy;
+  const logo = academyLogo || BRAND.logoMark;
   return (
     <article className={`sch-poster${large ? ' is-lg' : ''}${compact ? ' is-compact' : ''}`}>
-      <img className="sch-poster-logo" src={BRAND.logoMark} alt="DP Sistemas" />
-      <div className="sch-poster-academy">{BRAND.academy}</div>
+      <img className="sch-poster-logo" src={logo} alt={title} />
+      <div className="sch-poster-academy">{title}</div>
       <div className="sch-grid">
         <div className="head">{compact ? '' : 'Hora'}</div>
         {days.map((d) => <div key={d} className="head">{DAY_SHORT[d] || d.slice(0, 3).toUpperCase()}</div>)}

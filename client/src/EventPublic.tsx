@@ -3,6 +3,7 @@ import type { AcademyEvent, Belt, EventRegistration, RegistrationKind, Student }
 import { formatCLP, formatEventWhen, mediaUrl } from './data/events';
 import { calculateIBJJFCategory } from './data/ibjjf';
 import { BRAND, appPath } from './brand';
+import { fetchPublicAcademy, isTenantAcademy, type PublicAcademy } from './tenant';
 import { MpLogo } from './MpLogo';
 import './EventPublic.css';
 
@@ -26,6 +27,7 @@ function currentStudent(): Student | null {
 
 export default function EventPublic({ slug, apiUrl }: Props) {
   const [event, setEvent] = useState<AcademyEvent | null>(null);
+  const [academy, setAcademy] = useState<PublicAcademy | null>(null);
   const [error, setError] = useState('');
   const [kind, setKind] = useState<RegistrationKind>(currentStudent() ? 'student' : 'guest');
   const student = currentStudent();
@@ -54,6 +56,10 @@ export default function EventPublic({ slug, apiUrl }: Props) {
     belt: s.belt || 'WHITE',
     academy: '',
   });
+
+  useEffect(() => {
+    fetchPublicAcademy(apiUrl).then(setAcademy).catch(() => {});
+  }, [apiUrl]);
 
   useEffect(() => {
     if (!student) return;
@@ -126,7 +132,7 @@ export default function EventPublic({ slug, apiUrl }: Props) {
       <header className="ep-hero">
         {event.photo && <img src={mediaUrl(apiUrl, event.photo)} alt="" />}
         <div className="ep-hero-copy">
-          <div className="ep-kicker">{BRAND.academy}</div>
+          <div className="ep-kicker">{isTenantAcademy(academy) ? academy.name : BRAND.academy}</div>
           <h1>{event.title}</h1>
           <div className="ep-meta">
             <span className="ep-chip">{formatEventWhen(event)}</span>

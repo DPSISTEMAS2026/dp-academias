@@ -1,5 +1,5 @@
 // Version: 1.0.1 - Automatic Sync Implemented
-import React, { useState, useEffect, useRef } from 'react';
+import React, { Suspense, useState, useEffect, useRef } from 'react';
 import {
   Users,
   CreditCard,
@@ -41,14 +41,21 @@ import type {
 import { BRAND, avatarSrc, academyLogoSrc, appPath } from './brand';
 import { fetchPublicAcademy, isTenantAcademy, type PublicAcademy } from './tenant';
 import AcademyLanding from './AcademyLanding';
+import { getCustomAcademySite } from './academies';
 import { saveAuthToken } from './authFetch';
-import { uploadAcademyDataUrl, uploadAcademyFile } from './uploadAcademyImage';
+import { PHOTO_LOCK_MESSAGE, PHOTO_UPLOADS_ALLOWED, uploadAcademyDataUrl, uploadAcademyFile } from './uploadAcademyImage';
 import { studentSoftCap } from './founderPlan';
 import { clearPublicCache } from './publicCache';
 
 function isInternalRoute() {
   const p = window.location.pathname.replace(/\/+$/, '') || '/';
   return p === appPath('/interno');
+}
+
+function onboardingTokenFromPath() {
+  if (typeof window === 'undefined') return null;
+  const m = window.location.pathname.match(new RegExp(`^${appPath('/ingreso')}/([^/]+)`));
+  return m?.[1] ? decodeURIComponent(m[1]) : null;
 }
 
 function isAuthRoute() {
@@ -79,7 +86,7 @@ function consumeEventLoginNext() {
 }
 
 function goAuthUrl() {
-  if (isEventRoute() || isInternalRoute()) return;
+  if (isEventRoute() || isInternalRoute() || onboardingTokenFromPath()) return;
   const next = appPath('/acceso');
   if ((window.location.pathname.replace(/\/+$/, '') || '/') !== next) {
     window.history.pushState({}, '', next);
@@ -87,7 +94,7 @@ function goAuthUrl() {
 }
 
 function goHomeUrl() {
-  if (isEventRoute() || isInternalRoute()) return;
+  if (isEventRoute() || isInternalRoute() || onboardingTokenFromPath()) return;
   const next = appPath('/') || '/';
   if (window.location.pathname !== next) {
     window.history.pushState({}, '', next);
@@ -106,6 +113,7 @@ import GradesPanel from './GradesPanel';
 import EventsPanel from './EventsPanel';
 import EventPublic, { OpenEventsCard } from './EventPublic';
 import InternalClicks from './InternalClicks';
+import OnboardingPublic from './OnboardingPublic';
 import LibraryPanel from './LibraryPanel';
 import StudentLibrary from './StudentLibrary';
 import DashboardPanel from './DashboardPanel';
@@ -244,6 +252,9 @@ const App: React.FC = () => {
     const root = document.documentElement;
     const tenant = isTenantAcademy(publicAcademy);
     const color = tenant && publicAcademy.color ? publicAcademy.color : '';
+    if (tenant && publicAcademy.name) {
+      document.title = publicAcademy.name;
+    }
     if (color) {
       root.style.setProperty('--logo-green', color);
       root.style.setProperty('--brand-teal', color);
@@ -924,11 +935,16 @@ const App: React.FC = () => {
 
 
   const handleGenericImageUpload = (e: React.ChangeEvent<HTMLInputElement>, callback: (url: string) => void) => {
+    if (!PHOTO_UPLOADS_ALLOWED) {
+      alert(PHOTO_LOCK_MESSAGE);
+      e.target.value = '';
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
     uploadAcademyFile(API_URL, file)
       .then(callback)
-      .catch((err) => alert(err?.message || 'No se pudo subir la imagen a Cloudflare.'));
+      .catch((err) => alert(err?.message || 'No se pudo subir la imagen.'));
   };
 
   // Helper: saber si un alumno ya pagó en el mes actual
@@ -1069,6 +1085,10 @@ const App: React.FC = () => {
 
 
   const handleUploadAvatar = () => {
+    if (!PHOTO_UPLOADS_ALLOWED) {
+      alert(PHOTO_LOCK_MESSAGE);
+      return;
+    }
     if (!currentUser) return;
     const input = document.createElement('input');
     input.type = 'file';
@@ -1089,6 +1109,10 @@ const App: React.FC = () => {
 
   // Admin function: upload avatar for any specific student
   const handleAdminUploadAvatar = (student: Student) => {
+    if (!PHOTO_UPLOADS_ALLOWED) {
+      alert(PHOTO_LOCK_MESSAGE);
+      return;
+    }
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
@@ -1548,6 +1572,10 @@ const App: React.FC = () => {
   if (eventSlug) {
     return <EventPublic slug={decodeURIComponent(eventSlug)} apiUrl={API_URL} />;
   }
+  const onboardingToken = onboardingTokenFromPath();
+  if (onboardingToken) {
+    return <OnboardingPublic token={onboardingToken} apiUrl={API_URL} />;
+  }
   if (isInternalRoute()) {
     return <InternalClicks apiUrl={API_URL} />;
   }
@@ -1574,9 +1602,21 @@ const App: React.FC = () => {
       return <div style={{ padding: '2rem', fontFamily: 'Outfit, system-ui' }}>Cargando academia…</div>;
     }
     if (isTenantAcademy(publicAcademy)) {
-      return <AcademyLanding academy={publicAcademy} apiUrl={API_URL} onLogin={() => setViewMode('auth')} />;
+      const CustomSite = getCustomAcademySite(publicAcademy.slug);
+      const enterLogin = () => {
+        goAuthUrl();
+        setViewMode('auth');
+      };
+      if (CustomSite) {
+        return (
+          <Suspense fallback={<div style={{ padding: '2rem', fontFamily: 'Outfit, system-ui' }}>Cargando sitio…</div>}>
+            <CustomSite academy={publicAcademy} apiUrl={API_URL} onLogin={enterLogin} />
+          </Suspense>
+        );
+      }
+      return <AcademyLanding academy={publicAcademy} apiUrl={API_URL} onLogin={enterLogin} />;
     }
-    return <ProductLanding onEnter={() => setViewMode('auth')} apiUrl={API_URL} />;
+    return <ProductLanding onEnter={() => { goAuthUrl(); setViewMode('auth'); }} apiUrl={API_URL} />;
   }
 
   // --- RENDERING AUTH PAGE ---
@@ -1886,7 +1926,10 @@ const App: React.FC = () => {
         style={{ background: 'var(--panel-bg)', minHeight: '100vh', color: 'var(--panel-text)', overflowX: 'hidden' }}>
         {/* Waiver / Terms Modal Check */}
         {currentUser && !currentUser.terms_accepted && (
-          <AcceptTermsModal student={currentUser} onAccept={async () => {
+          <AcceptTermsModal
+            student={currentUser}
+            academyName={isTenantAcademy(publicAcademy) ? publicAcademy.name : BRAND.academy}
+            onAccept={async () => {
              const updated = { ...currentUser, terms_accepted: true };
              setCurrentUser(updated);
              localStorage.setItem('currentUser', JSON.stringify(updated));
@@ -2532,7 +2575,7 @@ const App: React.FC = () => {
                   <div>
                     <h5 style={{ margin: 0, color: 'rgba(255,255,255,0.8)', fontSize: '0.9rem', fontWeight: 800, marginBottom: '0.5rem' }}>Sobre este contenido</h5>
                     <p style={{ margin: 0, color: 'rgba(255,255,255,0.4)', fontSize: '0.8rem', lineHeight: 1.5 }}>
-                      Este video es parte del material exclusivo de **Academia Demo**. <br />
+                      Este video es parte del material exclusivo de {isTenantAcademy(publicAcademy) ? publicAcademy.name : BRAND.academy}. <br />
                       Está prohibida su reproducción parcial o total fuera de este portal oficial.
                     </p>
                   </div>
@@ -2768,16 +2811,18 @@ const App: React.FC = () => {
             <div style={{ color: '#fff', fontWeight: 800 }}>{photoLightboxStudent.name}</div>
           </div>
         )}
-        <ModuleBoundary name="guia-alumno">
-        <DemoGuide
-          mode="student"
-          moduleId={activeTab}
-          onGo={(tab) => {
-            if (tab === 'access') setShowStudentAccess(true);
-            else setActiveTab(tab as any);
-          }}
-        />
-        </ModuleBoundary>
+        {(!isTenantAcademy(publicAcademy) || publicAcademy.slug === 'dpdemo') && (
+          <ModuleBoundary name="guia-alumno">
+          <DemoGuide
+            mode="student"
+            moduleId={activeTab}
+            onGo={(tab) => {
+              if (tab === 'access') setShowStudentAccess(true);
+              else setActiveTab(tab as any);
+            }}
+          />
+          </ModuleBoundary>
+        )}
       </motion.div>
     );
   }
@@ -3351,7 +3396,7 @@ const App: React.FC = () => {
                     <div>
                       <h5 style={{ margin: 0, color: 'rgba(255,255,255,0.8)', fontSize: '0.9rem', fontWeight: 800, marginBottom: '0.5rem' }}>Sobre este contenido</h5>
                       <p style={{ margin: 0, color: 'rgba(255,255,255,0.4)', fontSize: '0.8rem', lineHeight: 1.5 }}>
-                        Este video es parte del material exclusivo de **Academia Demo**. <br />
+                        Este video es parte del material exclusivo de {isTenantAcademy(publicAcademy) ? publicAcademy.name : BRAND.academy}. <br />
                         Está prohibida su reproducción parcial o total fuera de este portal oficial.
                       </p>
                     </div>
@@ -3531,6 +3576,8 @@ const App: React.FC = () => {
                 sedes={sedes}
                 activeSedeId={activeSedeId}
                 saving={savingSchedule}
+                academyName={isTenantAcademy(publicAcademy) ? publicAcademy.name : BRAND.academy}
+                academyLogo={academyLogoSrc(publicAcademy, API_URL)}
                 onSave={handleSaveSchedule}
               />
             </motion.div>
@@ -4420,9 +4467,11 @@ const App: React.FC = () => {
         )}
         
       </AnimatePresence>
-      <ModuleBoundary name="guia">
-        <DemoGuide mode="admin" moduleId={activeTab} onGo={(tab) => { setActiveTab(tab as any); setIsMobileMenuOpen(false); }} />
-      </ModuleBoundary>
+      {(!isTenantAcademy(publicAcademy) || publicAcademy.slug === 'dpdemo') && (
+        <ModuleBoundary name="guia">
+          <DemoGuide mode="admin" moduleId={activeTab} onGo={(tab) => { setActiveTab(tab as any); setIsMobileMenuOpen(false); }} />
+        </ModuleBoundary>
+      )}
     </motion.div>
   );
 };
@@ -4430,7 +4479,8 @@ const App: React.FC = () => {
 export default App;
 
 // --- SUBSYSTEM: Waiver / Terms Modal ---
-const AcceptTermsModal: React.FC<{ student: Student, onAccept: () => void }> = ({ student, onAccept }) => {
+const AcceptTermsModal: React.FC<{ student: Student, academyName?: string, onAccept: () => void }> = ({ student, academyName, onAccept }) => {
+  const brandTitle = academyName || BRAND.academy;
   const [accepted, setAccepted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasScrolledToBottom, setHasScrolledToBottom] = useState(false);
@@ -4485,22 +4535,22 @@ const AcceptTermsModal: React.FC<{ student: Student, onAccept: () => void }> = (
         >
           <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '1.2rem', padding: '1rem', fontSize: '0.75rem', color: '#334155', lineHeight: 1.5, whiteSpace: 'pre-line' }}>
             <h4 style={{ textAlign: 'center', margin: '0 0 1rem 0', fontWeight: 900 }}>LIBERACIÓN DE RESPONSABILIDAD</h4>
-            {`${BRAND.academy.toUpperCase()}
+            {`${brandTitle.toUpperCase()}
             Documento de responsabilidad.
 
-            A través de este documento acepto y libero de toda responsabilidad a ${BRAND.academy}, a sus representantes, asociados, recinto que albergue actividades y/o sponsors, y a cualquier evento, de responsabilidad ante accidentes que generen lesiones y/o enfermedades, como resultado de mi participación como deportista o espectador en los entrenamientos, competencias y actividades propias de la organización.
-            Por lo cual libero totalmente a ${BRAND.academy} de ser declarado responsable por lesiones que sucedan durante la práctica de la actividad deportiva o como espectador.
+            A través de este documento acepto y libero de toda responsabilidad a ${brandTitle}, a sus representantes, asociados, recinto que albergue actividades y/o sponsors, y a cualquier evento, de responsabilidad ante accidentes que generen lesiones y/o enfermedades, como resultado de mi participación como deportista o espectador en los entrenamientos, competencias y actividades propias de la organización.
+            Por lo cual libero totalmente a ${brandTitle} de ser declarado responsable por lesiones que sucedan durante la práctica de la actividad deportiva o como espectador.
 
             Declaro que:
-            1. He leído y acepto las condiciones de participación de ${BRAND.academy}, su reglamento y circular de financiamiento.
+            1. He leído y acepto las condiciones de participación de ${brandTitle}, su reglamento y circular de financiamiento.
             2. Entiendo que la participación incluye riesgo de lesiones físicas.
-            3. Estoy en conocimiento de alguna condición médica previamente informada en la ficha que limite la participación de las actividades de ${BRAND.academy}.
+            3. Estoy en conocimiento de alguna condición médica previamente informada en la ficha que limite la participación de las actividades de ${brandTitle}.
             4. Poseo cobertura médica para estas actividades.
-            5. Entiendo como apoderado, tutor o participante que, en caso de accidente o lesión, ${BRAND.academy} y sus representantes proveerán los primeros auxilios básicos, derivando al centro asistencial señalado en la ficha e informando al tutor o familiar.
-            6. Acepto que ${BRAND.academy} haga uso de fotografías, video o cualquier otra forma de difusión, para efectos de promoción.
-            7. A través de mi firma en este documento acepto toda responsabilidad de mis acciones en relación con mi participación en ${BRAND.academy}.
+            5. Entiendo como apoderado, tutor o participante que, en caso de accidente o lesión, ${brandTitle} y sus representantes proveerán los primeros auxilios básicos, derivando al centro asistencial señalado en la ficha e informando al tutor o familiar.
+            6. Acepto que ${brandTitle} haga uso de fotografías, video o cualquier otra forma de difusión, para efectos de promoción.
+            7. A través de mi firma en este documento acepto toda responsabilidad de mis acciones en relación con mi participación en ${brandTitle}.
             8. Acepto la responsabilidad por mis posesiones y equipo deportivo durante los entrenamientos.
-            9. A través de este documento libero de toda responsabilidad a ${BRAND.academy} y a sus representantes, voluntarios, sponsors, directores, miembros, empleados, agentes y administradores de toda compensación o prosecución relacionada a las actividades de la academia de las cuales pueda resultar lesionado y/o accidentado.
+            9. A través de este documento libero de toda responsabilidad a ${brandTitle} y a sus representantes, voluntarios, sponsors, directores, miembros, empleados, agentes y administradores de toda compensación o prosecución relacionada a las actividades de la academia de las cuales pueda resultar lesionado y/o accidentado.
             10. Libero de toda responsabilidad, posible persecución y responsabilidad económica o demandas de compensación a los organizadores por pérdida de posesiones personales o equipamiento deportivo.
             11. Acepto subir y permitir el uso de una fotografía de mi rostro (foto de perfil) con el fin exclusivo de permitir mi correcta identificación por parte del personal administrativo y los profesores en los registros internos.`}
           </div>

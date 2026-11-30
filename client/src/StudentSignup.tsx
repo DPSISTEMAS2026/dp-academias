@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { CheckCircle2, ChevronDown, ChevronLeft, ChevronUp, Plus, Trash2, UserPlus, Users } from 'lucide-react';
 import { academyLogoSrc, appPath } from './brand';
+import { readPublicCache } from './publicCache';
 import type { PublicAcademy } from './tenant';
 import type { Belt, PlanFees, Student } from './types';
 import './StudentSignup.css';
@@ -136,13 +137,16 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
   }, [apiUrl, slugParam]);
 
   const age = useMemo(() => calcAge(birthDate), [birthDate]);
+  const cachedAcademy = useMemo(() => readPublicCache<PublicAcademy>('academy'), []);
+  const activeAcademy = info?.academy || cachedAcademy;
   const isMinor = age !== null && age < 18;
-  const isComingSoon = info?.academy?.siteMode === 'coming_soon';
-  const accent = info?.academy?.color || '#006970';
-  const isDarkBrand = ['#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#09090b', '#000000', '#111111'].includes(accent.toLowerCase())
-    || String(info?.academy?.slug || '').toLowerCase().includes('northside');
-  const academyName = info?.academy?.name || 'la academia';
-  const logoSrc = academyLogoSrc(info?.academy, apiUrl);
+  const isComingSoon = activeAcademy?.siteMode === 'coming_soon';
+  const rawAccent = activeAcademy?.color || '#006970';
+  const isDarkBrand = ['#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#09090b', '#000000', '#111111'].includes(rawAccent.toLowerCase())
+    || String(activeAcademy?.slug || '').toLowerCase().includes('northside');
+  const accent = isDarkBrand && ['#dc2626', '#d91e18'].includes(rawAccent.toLowerCase()) ? '#B82626' : rawAccent;
+  const academyName = activeAcademy?.name || 'la academia';
+  const logoSrc = activeAcademy ? academyLogoSrc(activeAcademy, apiUrl) : '';
 
   const feeGroup = isMinor ? info?.fees?.kids : info?.fees?.adults;
   const planPrices = useMemo(
@@ -265,9 +269,29 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
 
   if (loading) {
     return (
-      <div className="ss-page" style={{ ['--ss-accent' as string]: accent }}>
-        {Nav}
-        <main className="ss-shell"><div className="ss-card">Cargando formulario de inscripción…</div></main>
+      <div
+        style={{
+          minHeight: '100vh',
+          background: '#040406',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '0.9rem',
+          fontFamily: 'Outfit, system-ui, sans-serif',
+          color: 'rgba(255,255,255,0.65)',
+        }}
+      >
+        <span
+          className="premium-spinner"
+          style={{
+            width: '28px',
+            height: '28px',
+            borderTopColor: isDarkBrand ? accent : '#B82626',
+            borderRightColor: 'rgba(255,255,255,0.16)',
+          }}
+        />
+        <span style={{ fontSize: '0.88rem', fontWeight: 600 }}>Cargando formulario…</span>
       </div>
     );
   }

@@ -2827,6 +2827,13 @@ app.post('/api/attendance', async (req, res) => {
 });
 
 // Endpoint seguro de Autenticación
+function cleanDemoLogo(academy) {
+    if (!academy) return '';
+    const url = String(academy.logo_url || '');
+    if (academy.slug === demoAcademySlug() && url.includes('logo-escorial')) return '';
+    return url;
+}
+
 app.get('/api/public/academy', async (req, res) => {
     try {
         const academy = await academyByHostOrSlug(supabase, req, req.query.slug);
@@ -2835,7 +2842,7 @@ app.get('/api/public/academy', async (req, res) => {
             id: academy.id,
             slug: academy.slug,
             name: academy.name,
-            logoUrl: academy.logo_url,
+            logoUrl: cleanDemoLogo(academy),
             color: academy.color,
             customDomain: academy.custom_domain,
         });
@@ -3189,7 +3196,7 @@ app.post('/api/auth/discover', async (req, res) => {
                 id: a.id,
                 slug: a.slug,
                 name: a.name,
-                logoUrl: a.logo_url || '',
+                logoUrl: cleanDemoLogo(a),
                 color: a.color || '#006970',
                 customDomain: a.custom_domain || '',
             })),

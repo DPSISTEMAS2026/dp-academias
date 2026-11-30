@@ -57,9 +57,10 @@ export function avatarSrc(avatar?: string | null, apiUrl = '') {
   return apiUrl ? `${apiUrl}${avatar}` : avatar;
 }
 
-export function academyLogoSrc(academy?: { logoUrl?: string | null } | null, apiUrl = '') {
+export function academyLogoSrc(academy?: { logoUrl?: string | null; slug?: string | null } | null, apiUrl = '') {
   const url = academy?.logoUrl;
   if (!url || url.endsWith('mascota-dp.png')) return BRAND.logoMark;
+  if (academy?.slug === 'dpdemo' && url.includes('logo-escorial')) return BRAND.logoMark;
   if (url.startsWith('http')) return url;
   return avatarSrc(url, apiUrl);
 }

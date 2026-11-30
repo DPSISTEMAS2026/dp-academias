@@ -41,8 +41,8 @@ export function savedMobileAcademySlug(): string {
   return readSavedMobileAcademy()?.slug || '';
 }
 
-export async function fetchPublicAcademy(apiUrl: string): Promise<PublicAcademy> {
-  const mobileSlug = savedMobileAcademySlug();
+export async function fetchPublicAcademy(apiUrl: string, useMobileSaved = false): Promise<PublicAcademy> {
+  const mobileSlug = useMobileSaved ? savedMobileAcademySlug() : '';
   const url = mobileSlug
     ? `${apiUrl}/api/public/academy?slug=${encodeURIComponent(mobileSlug)}`
     : `${apiUrl}/api/public/academy`;

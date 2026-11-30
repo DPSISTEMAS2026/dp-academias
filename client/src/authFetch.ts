@@ -1,7 +1,17 @@
+import { Capacitor } from '@capacitor/core';
+
 const TOKEN_KEY = 'authToken';
 const MOBILE_ACADEMY_KEY = 'dp_mobile_academy';
 
+function isAppContext(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (Capacitor.isNativePlatform() || window.location.href.includes('capacitor://')) return true;
+  const p = window.location.pathname.replace(/\/+$/, '') || '/';
+  return p === '/app' || new URLSearchParams(window.location.search).get('app') === '1';
+}
+
 function readMobileSlug(): string {
+  if (!isAppContext()) return '';
   try {
     const raw = localStorage.getItem(MOBILE_ACADEMY_KEY);
     if (!raw) return '';

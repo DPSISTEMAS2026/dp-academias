@@ -136,7 +136,7 @@ import DemoGuide from './DemoGuide.tsx';
 
 // Este origen (localhost:5173) corrió antes la app de Ranas. Sin esto,
 // localStorage restaura alumnos, fotos y sesión de esa academia.
-const DP_STORAGE_VERSION = 'dp-tenant-v1';
+const DP_STORAGE_VERSION = 'dp-tenant-v2';
 if (typeof window !== 'undefined' && localStorage.getItem('__dp_storage_version') !== DP_STORAGE_VERSION) {
   localStorage.clear();
   sessionStorage.clear();
@@ -268,7 +268,7 @@ const App: React.FC = () => {
       setPublicAcademy({ marketing: true });
       return;
     }
-    fetchPublicAcademy(API_URL).then(setPublicAcademy).catch(() => setPublicAcademy({ marketing: true }));
+    fetchPublicAcademy(API_URL, _isAppMode).then(setPublicAcademy).catch(() => setPublicAcademy({ marketing: true }));
   }, []);
 
   useEffect(() => {

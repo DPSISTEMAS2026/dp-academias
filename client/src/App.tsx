@@ -48,7 +48,7 @@ import { getCustomAcademySite } from './academies';
 import { saveAuthToken } from './authFetch';
 import { PHOTO_LOCK_MESSAGE, PHOTO_UPLOADS_ALLOWED, uploadAcademyDataUrl, uploadAcademyFile } from './uploadAcademyImage';
 import { studentSoftCap } from './founderPlan';
-import { clearPublicCache } from './publicCache';
+import { clearPublicCache, readPublicCache } from './publicCache';
 
 function isInternalRoute() {
   const p = window.location.pathname.replace(/\/+$/, '') || '/';
@@ -268,7 +268,9 @@ const App: React.FC = () => {
   });
   const [multiStudentAuthOptions, setMultiStudentAuthOptions] = useState<(Student & { token?: string })[]>([]);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
-  const [publicAcademy, setPublicAcademy] = useState<PublicAcademy | null>(() => (_isAppMode ? readSavedMobileAcademy() : null));
+  const [publicAcademy, setPublicAcademy] = useState<PublicAcademy | null>(() => (
+    _isAppMode ? readSavedMobileAcademy() : readPublicCache<PublicAcademy>('academy')
+  ));
   const [appAuthStep, setAppAuthStep] = useState<'email' | 'pick' | 'password'>(() => (
     _isAppMode && !readSavedMobileAcademy() ? 'email' : 'password'
   ));
@@ -1724,9 +1726,17 @@ const App: React.FC = () => {
   }
 
   if (viewMode === 'landing') {
-    const waitingTenant = typeof window !== 'undefined' && window.location.hostname.endsWith('.localhost') && publicAcademy === null;
+    const currentHost = typeof window !== 'undefined'
+      ? window.location.hostname.toLowerCase().replace(/^www\./, '')
+      : '';
+    const isDpMarketing = currentHost === 'academias.dpsistemas.cl' || currentHost === 'localhost' || currentHost === '127.0.0.1';
+    const waitingTenant = !isDpMarketing && publicAcademy === null;
     if (waitingTenant) {
-      return <div style={{ padding: '2rem', fontFamily: 'Outfit, system-ui' }}>Cargando academia…</div>;
+      return (
+        <div style={{ minHeight: '100vh', background: '#040406', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'Outfit, system-ui' }}>
+          <span className="premium-spinner" style={{ width: '28px', height: '28px', borderTopColor: '#B82626', borderRightColor: 'rgba(255,255,255,0.16)' }} />
+        </div>
+      );
     }
     if (isTenantAcademy(publicAcademy)) {
       const enterLogin = () => {

@@ -133,6 +133,14 @@ export function requestSlug(req) {
   return raw.replace(/[^a-z0-9-]/g, '');
 }
 
+export function slugFromNetlifyHost(host) {
+  if (!host || !host.endsWith('.netlify.app')) return null;
+  const sub = host.slice(0, -'.netlify.app'.length);
+  if (!sub || sub === 'dpacademias' || sub.endsWith('--dpacademias')) return null;
+  const label = sub.includes('--') ? sub.split('--').pop() : sub;
+  return label ? label.replace(/[^a-z0-9-]/g, '') : null;
+}
+
 export async function academyByHostOrSlug(supabase, req, slugFromBody) {
   const host = requestHost(req);
   const slug = slugFromBody || requestSlug(req) || slugFromLocalHost(host);
@@ -154,7 +162,13 @@ export async function academyByHostOrSlug(supabase, req, slugFromBody) {
       .maybeSingle());
   }
   if (error) console.error('[ACADEMY] host', host, error.message);
-  return data || null;
+  if (data) return data;
+  const netlifySlug = slugFromNetlifyHost(host);
+  if (netlifySlug) {
+    const byNetlify = await fetchAcademyBySlug(supabase, netlifySlug);
+    if (byNetlify.data) return byNetlify.data;
+  }
+  return null;
 }
 
 /**

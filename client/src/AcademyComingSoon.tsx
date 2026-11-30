@@ -48,27 +48,24 @@ export default function AcademyComingSoon({ academy, apiUrl, onLogin }: Props) {
         </div>
 
         <div className="acs-badge">
-          <span className="acs-dot" /> Estamos trabajando en el sitio
+          <span className="acs-dot" /> Estamos configurando tu academia
         </div>
 
         <h1 className="acs-title">{name}</h1>
         <p className="acs-subtitle">
           {academy.tagline
-            ? `${academy.tagline}. Muy pronto publicaremos nuestro sitio completo.`
-            : 'Estamos preparando nuestra nueva web. Mientras tanto, ya puedes crear tu perfil de alumno o ingresar al portal de gestión.'}
+            ? `${academy.tagline} · Estamos configurando tu academia y preparando el portal oficial. Mientras tanto, completa tu formulario de registro.`
+            : 'Estamos configurando tu academia y preparando el portal oficial. Mientras tanto, completa el formulario de registro para dejar tu perfil guardado.'}
         </p>
 
         <div className="acs-actions">
           <a href={appPath('/registro')} className="acs-btn acs-btn-primary">
-            <UserPlus size={18} /> Inscripción inicial / Crear perfil
+            <UserPlus size={18} /> Completar formulario de registro
           </a>
-          <button type="button" onClick={onLogin} className="acs-btn acs-btn-secondary">
-            <LogIn size={18} /> Acceso al portal
-          </button>
         </div>
 
         <p className="acs-family-note">
-          ¿Apoderado con más de un hijo en la academia? Puedes registrarlos usando el mismo correo para gestionarlos y pagar juntos desde una sola cuenta.
+          ¿Apoderado con hijos en la academia? Puedes registrarlos usando el mismo correo para gestionarlos juntos cuando activemos el portal.
         </p>
       </main>
 
@@ -79,6 +76,10 @@ export default function AcademyComingSoon({ academy, apiUrl, onLogin }: Props) {
           </span>
         ) : null}
         Impulsado por <a href={BRAND.site} target="_blank" rel="noopener noreferrer">{BRAND.companyShort}</a>
+        {' · '}
+        <button type="button" onClick={onLogin} className="acs-admin-link">
+          <LogIn size={12} /> Acceso administración
+        </button>
       </footer>
     </div>
   );

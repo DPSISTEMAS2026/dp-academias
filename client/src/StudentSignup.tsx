@@ -111,6 +111,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
 
   const age = useMemo(() => calcAge(birthDate), [birthDate]);
   const isMinor = age !== null && age < 18;
+  const isComingSoon = info?.academy?.siteMode === 'coming_soon';
   const accent = info?.academy?.color || '#006970';
   const academyName = info?.academy?.name || 'la academia';
   const logoSrc = academyLogoSrc(info?.academy, apiUrl);
@@ -177,9 +178,11 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
           <a href={appPath('/')} className="ss-btn-ghost">
             <ChevronLeft size={15} /> Sitio
           </a>
-          <button type="button" onClick={onGoLogin} className="ss-btn-ghost">
-            Ya tengo cuenta
-          </button>
+          {!isComingSoon && (
+            <button type="button" onClick={onGoLogin} className="ss-btn-ghost">
+              Ya tengo cuenta
+            </button>
+          )}
         </div>
       </div>
     </header>
@@ -215,10 +218,13 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
         <main className="ss-shell" style={{ maxWidth: 640 }}>
           <div className="ss-card" style={{ textAlign: 'center', padding: '2.5rem 1.8rem' }}>
             <CheckCircle2 size={54} color={accent} style={{ margin: '0 auto 1rem' }} />
-            <h1 style={{ margin: '0 0 0.6rem', fontSize: '1.7rem' }}>¡Perfil creado en {academyName}!</h1>
+            <h1 style={{ margin: '0 0 0.6rem', fontSize: '1.7rem' }}>
+              {isComingSoon ? `¡Registro recibido en ${academyName}!` : `¡Perfil creado en ${academyName}!`}
+            </h1>
             <p style={{ color: '#475569', lineHeight: 1.55, margin: '0 0 1.4rem' }}>
-              Hola <strong>{doneData.student.name}</strong>, tu perfil quedó registrado correctamente.
-              {doneData.emailSent ? ' Te enviamos tus datos de acceso a tu correo.' : ''}
+              Hola <strong>{doneData.student.name}</strong>, tus datos quedaron guardados correctamente en la academia.
+              {doneData.emailSent ? ' Te enviamos tus datos de respaldo al correo.' : ''}
+              {isComingSoon ? ' Cuando habilitemos el sitio oficial podrás ingresar a tu perfil con este correo.' : ''}
             </p>
             <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 14, padding: '1rem 1.2rem', textAlign: 'left', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
               <div><strong>ID Alumno:</strong> <code>{doneData.student.id}</code></div>
@@ -252,7 +258,11 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
               >
                 <UserPlus size={15} /> Inscribir otro hijo / familiar
               </button>
-              {onSuccessLogin && info?.academy ? (
+              {isComingSoon ? (
+                <a href={appPath('/')} className="ss-btn" style={{ textDecoration: 'none' }}>
+                  Volver al inicio
+                </a>
+              ) : onSuccessLogin && info?.academy ? (
                 <button
                   type="button"
                   className="ss-btn"

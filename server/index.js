@@ -2590,8 +2590,9 @@ app.post('/api/public/students/register', async (req, res) => {
         const planKey = isStrictNorthside ? strictDiscipline : String(b.plan || 'Mensualidad').trim();
         const feeGroup = age !== null && age < 18 ? fees.kids : fees.adults;
         const defaultSingleFee = Number(feeGroup?.['Ilimitado'] ?? feeGroup?.['2'] ?? fees.adults?.['Ilimitado'] ?? 35000);
+        const bothPromoFee = Number(feeGroup?.['BJJ + MMA'] ?? fees.adults?.['BJJ + MMA'] ?? 60000);
         const monthlyFee = isStrictNorthside
-            ? (strictDiscipline === 'BJJ + MMA' ? defaultSingleFee * 2 : defaultSingleFee)
+            ? (strictDiscipline === 'BJJ + MMA' ? bothPromoFee : defaultSingleFee)
             : Number(feeGroup?.[planKey] ?? fees.adults?.[planKey] ?? defaultSingleFee);
 
         const allowedBelts = new Set(['WHITE', 'GRAY', 'BLUE', 'PURPLE', 'BROWN', 'BLACK']);
@@ -2666,8 +2667,9 @@ app.post('/api/public/students/register', async (req, res) => {
             const fmStrictDisc = isStrictNorthside ? normalizeStrictDisc(fm.discipline || fm.plan) : '';
             const fmPlanKey = isStrictNorthside ? fmStrictDisc : String(fm.plan || planKey || 'Mensualidad').trim();
             const fmDefaultFee = Number(fmFeeGroup?.['Ilimitado'] ?? fmFeeGroup?.['2'] ?? fees.adults?.['Ilimitado'] ?? defaultSingleFee);
+            const fmBothPromoFee = Number(fmFeeGroup?.['BJJ + MMA'] ?? fees.adults?.['BJJ + MMA'] ?? 60000);
             const fmMonthlyFee = isStrictNorthside
-                ? (fmStrictDisc === 'BJJ + MMA' ? fmDefaultFee * 2 : fmDefaultFee)
+                ? (fmStrictDisc === 'BJJ + MMA' ? fmBothPromoFee : fmDefaultFee)
                 : Number(fmFeeGroup?.[fmPlanKey] ?? fmFeeGroup?.[planKey] ?? fmDefaultFee);
             const fmBelt = allowedBelts.has(String(fm.belt || '').toUpperCase()) ? String(fm.belt).toUpperCase() : 'WHITE';
             const fmGender = fm.gender === 'FEMALE' ? 'FEMALE' : (fm.gender === 'MALE' ? 'MALE' : null);

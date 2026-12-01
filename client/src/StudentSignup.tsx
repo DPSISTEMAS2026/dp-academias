@@ -199,8 +199,9 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
   const strictDisciplineValue = selectedDisciplines.length === 2
     ? 'BJJ + MMA'
     : (selectedDisciplines[0] || '');
+  const bothPromoPrice = 60000;
   const strictMonthlyTotal = selectedDisciplines.length === 2
-    ? singleMonthlyPrice * 2
+    ? bothPromoPrice
     : (selectedDisciplines.length === 1 ? singleMonthlyPrice : 0);
 
   const toggleStrictDiscipline = (id: 'BJJ' | 'MMA') => {
@@ -540,7 +541,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
             {isStrictNorthside ? (
               <>
                 <p style={{ margin: '0 0 1rem', fontSize: '0.86rem', color: '#475569', lineHeight: 1.5 }}>
-                  Selecciona <strong>BJJ</strong>, <strong>MMA</strong> o <strong>ambas</strong>. Cada disciplina tiene una mensualidad de <strong>${clp.format(singleMonthlyPrice)} / mes</strong> (si marcas ambas, la mensualidad es de <strong>${clp.format(singleMonthlyPrice * 2)} / mes</strong>).
+                  Selecciona <strong>BJJ</strong> (<strong>${clp.format(singleMonthlyPrice)} / mes</strong>), <strong>MMA</strong> (<strong>${clp.format(singleMonthlyPrice)} / mes</strong>) o <strong>ambas disciplinas en promoción por ${clp.format(bothPromoPrice)} / mes</strong>.
                 </p>
                 <div className="ss-disciplines">
                   {NORTHSIDE_DISCIPLINES.map((disc) => {
@@ -583,7 +584,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                     <div>
                       <div className="ss-single-fee-label">Resumen mensual titular</div>
                       <div className="ss-single-fee-title">
-                        {selectedDisciplines.length === 2 ? 'Ambas disciplinas (BJJ + MMA)' : `Disciplina: ${strictDisciplineValue}`}
+                        {selectedDisciplines.length === 2 ? 'Promoción Ambas Disciplinas (BJJ + MMA)' : `Disciplina: ${strictDisciplineValue}`}
                       </div>
                     </div>
                     <div className="ss-single-fee-price">
@@ -740,7 +741,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                               <option value="">Seleccionar disciplina…</option>
                               <option value="BJJ">BJJ — Brazilian Jiu-Jitsu (${clp.format(singleMonthlyPrice)} / mes)</option>
                               <option value="MMA">MMA (${clp.format(singleMonthlyPrice)} / mes)</option>
-                              <option value="BJJ + MMA">Ambas — BJJ + MMA (${clp.format(singleMonthlyPrice * 2)} / mes)</option>
+                              <option value="BJJ + MMA">Ambas — BJJ + MMA (Promoción ${clp.format(bothPromoPrice)} / mes)</option>
                             </select>
                           </div>
                         )}

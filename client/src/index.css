@@ -801,10 +801,9 @@ body.modal-open {
 }
 
 .dp-morph-curtain-logo {
-  width: 132px;
-  height: 132px;
+  width: 128px;
+  height: 128px;
   object-fit: contain;
-  filter: drop-shadow(0 20px 45px rgba(0, 0, 0, 0.65));
   animation: dp-curtain-logo 0.92s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 

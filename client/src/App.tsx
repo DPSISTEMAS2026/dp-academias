@@ -1911,11 +1911,18 @@ const App: React.FC = () => {
           background: authPageBg,
           transition: authTransition,
         }}>
-        {/* Decorative Ambient Glow */}
-        <div style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none', opacity: isDarkAuth ? 0.24 : 0.16, transition: 'opacity 0.6s ease' }}>
-          <div style={{ position: 'absolute', top: '18%', left: '8%', width: '320px', height: '320px', background: authAccent, filter: 'blur(120px)', borderRadius: '50%', transition: 'background 0.6s ease' }} />
-          <div style={{ position: 'absolute', bottom: '12%', right: '10%', width: '360px', height: '360px', background: authAccent, filter: 'blur(130px)', borderRadius: '50%', opacity: 0.65, transition: 'background 0.6s ease' }} />
-        </div>
+        {/* Decorative Ambient Glow (radial-gradient puro, cero filter:blur para no saturar GPU móvil) */}
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            zIndex: 0,
+            pointerEvents: 'none',
+            background: isDarkAuth
+              ? 'radial-gradient(circle at 15% 22%, rgba(184, 38, 38, 0.18) 0%, transparent 45%), radial-gradient(circle at 85% 82%, rgba(184, 38, 38, 0.12) 0%, transparent 48%)'
+              : 'radial-gradient(circle at 15% 22%, rgba(0, 105, 112, 0.10) 0%, transparent 45%), radial-gradient(circle at 85% 82%, rgba(0, 105, 112, 0.08) 0%, transparent 48%)',
+          }}
+        />
 
         {/* Cortina cinemática de transición DP → Academia (Portal + CSS @keyframes 100% GPU, imposible de trabar en móvil) */}
         {morphAcademy && typeof document !== 'undefined' && createPortal(
@@ -1966,7 +1973,7 @@ const App: React.FC = () => {
                 : { opacity: 1, y: 0, x: 0, scale: 1, rotate: 0 }
             }
             transition={{ type: 'spring', stiffness: 200, damping: 21, delay: morphPhase === 'assemble' ? 0.06 : 0 }}
-            style={{ position: 'relative', display: 'inline-flex', marginBottom: window.innerWidth < 1024 ? '0.6rem' : '2.2rem', willChange: 'transform, opacity' }}
+            style={{ position: 'relative', display: 'inline-flex', marginBottom: window.innerWidth < 1024 ? '0.6rem' : '2.2rem' }}
           >
             <img src={appBrandLogo} alt={appBrandName} style={{ width: window.innerWidth < 1024 ? '128px' : '124px', height: window.innerWidth < 1024 ? '120px' : '116px', objectFit: 'contain', display: 'block' }} />
           </motion.div>
@@ -2020,7 +2027,7 @@ const App: React.FC = () => {
               : { opacity: 1, x: 0, scale: 1, rotate: 0 }
           }
           transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
-          style={{ width: window.innerWidth < 1024 ? '100%' : '55%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: window.innerWidth < 1024 ? '1rem 1rem 2rem' : '2rem', position: 'relative', zIndex: 1, willChange: 'transform, opacity' }}
+          style={{ width: window.innerWidth < 1024 ? '100%' : '55%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: window.innerWidth < 1024 ? '1rem 1rem 2rem' : '2rem', position: 'relative', zIndex: 1 }}
         >
           {_isAppMode && appAuthStep === 'email' && (
             <motion.div
@@ -2028,7 +2035,6 @@ const App: React.FC = () => {
               initial={{ opacity: 0, x: 32, scale: 0.95 }}
               animate={{ opacity: 1, x: 0, scale: 1 }}
               transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
-                className="glass"
                 style={{
                   width: '100%',
                   maxWidth: '450px',
@@ -2104,7 +2110,6 @@ const App: React.FC = () => {
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -16, scale: 0.98 }}
                 transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-                className="glass"
                 style={{
                   width: '100%',
                   maxWidth: '450px',
@@ -2164,7 +2169,6 @@ const App: React.FC = () => {
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.96, y: -12 }}
                 transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-                className="glass"
                 style={{ 
                   width: '100%', 
                   maxWidth: '450px', 
@@ -2172,7 +2176,6 @@ const App: React.FC = () => {
                   borderRadius: '3rem', 
                   background: authCardBg, 
                   border: authCardBorder,
-                  backdropFilter: 'blur(40px)',
                   boxShadow: authCardShadow,
                   transition: authTransition,
                 }}

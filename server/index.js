@@ -1706,6 +1706,25 @@ app.post('/api/students/:id/accept-terms', async (req, res) => {
 const MP_COMMISSION_RATE = 0.03212;
 const MP_IVA_ON_COMMISSION = 0.19;
 
+function getBackendPublicUrl(req) {
+    if (process.env.BACKEND_URL) return process.env.BACKEND_URL.replace(/\/$/, '');
+    if (process.env.RENDER_EXTERNAL_URL) return process.env.RENDER_EXTERNAL_URL.replace(/\/$/, '');
+    const host = req?.get?.('x-forwarded-host') || req?.get?.('host') || '';
+    if (host && !host.includes('localhost') && !host.includes('127.0.0.1')) {
+        const proto = (req?.get?.('x-forwarded-proto') || req?.protocol || 'https').split(',')[0].trim();
+        return `${proto}://${host}`.replace(/\/$/, '');
+    }
+    return `http://localhost:${PORT}`;
+}
+
+function getReturnSiteUrl(req, brand) {
+    const reqOrigin = req?.get?.('origin');
+    if (reqOrigin && /^https?:\/\//i.test(reqOrigin)) {
+        return reqOrigin.replace(/\/+$/, '');
+    }
+    return String(brand?.siteUrl || BRAND.url).replace(/\/+$/, '');
+}
+
 function calculateSurcharge(baseAmount) {
     // To ensure dojo receives exactly baseAmount after MP deducts commission:
     // chargeAmount = baseAmount / (1 - commissionRate * (1 + IVA))
@@ -1819,7 +1838,8 @@ app.post('/api/checkout', async (req, res) => {
         console.log(`[CHECKOUT] Academia: ${academiaId} Sede: ${targetSedeId}, Amount: $${amount}, WithSurcharge: ${!!withSurcharge}, Total charged: $${totalCharged}`);
 
         const preference = new Preference(mpClient);
-        const webhookUrl = (process.env.BACKEND_URL || `http://localhost:${PORT}`) + `/api/webhooks?sede_id=${targetSedeId || ''}`;
+        const webhookUrl = `${getBackendPublicUrl(req)}/api/webhooks?sede_id=${targetSedeId || ''}`;
+        const returnOrigin = getReturnSiteUrl(req, brand);
         const result = await preference.create({
             body: {
                 items: items,
@@ -1829,9 +1849,9 @@ app.post('/api/checkout', async (req, res) => {
                 external_reference: isGroup ? students.map(s => s.id).join(',') : student.id.toString(),
                 metadata: { academia_id: academiaId, sede_id: targetSedeId },
                 back_urls: {
-                    success: `${brand.siteUrl}?payment=success`,
-                    failure: `${brand.siteUrl}?payment=failure`,
-                    pending: `${brand.siteUrl}?payment=pending`
+                    success: `${returnOrigin}/?payment=success`,
+                    failure: `${returnOrigin}/?payment=failure`,
+                    pending: `${returnOrigin}/?payment=pending`
                 },
                 auto_return: "approved",
                 notification_url: webhookUrl
@@ -1863,7 +1883,7 @@ app.post('/api/students/:id/send-payment-reminder', async (req, res) => {
         const mpClient = await getMPClientForSede(student.sede_id, academiaId);
         if (!mpClient) return res.status(400).json({ error: 'Mercado Pago no está configurado para la sede de este alumno.' });
         const preference = new Preference(mpClient);
-        const webhookUrl = (process.env.BACKEND_URL || `http://localhost:${PORT}`) + `/api/webhooks?sede_id=${student.sede_id || ''}`;
+        const webhookUrl = `${getBackendPublicUrl(req)}/api/webhooks?sede_id=${student.sede_id || ''}`;
         const result = await preference.create({
             body: {
                 items: [
@@ -2329,6 +2349,83 @@ app.post('/api/webhooks', async (req, res) => {
         }
     } catch (error) {
         console.error('Webhook processing error:', error);
+    }
+});
+
+// Confirmación inmediata al volver de Mercado Pago (?payment=success&payment_id=...)
+app.post('/api/payments/confirm-return', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const paymentId = String(req.body?.paymentId || req.body?.collectionId || '').trim();
+        if (!paymentId) return res.status(400).json({ error: 'paymentId requerido' });
+
+        const requestedSede = req.body?.sedeId ? Number(req.body.sedeId) : null;
+        const targetSedeId = requestedSede || await resolveSedeForAcademy(req, academiaId);
+        if (!targetSedeId) return res.status(403).json({ error: 'Sede no pertenece a esta academia.' });
+
+        const mpClient = await getMPClientForSede(targetSedeId, academiaId);
+        if (!mpClient) return res.status(400).json({ error: 'Mercado Pago no configurado para esta sede.' });
+
+        const mpPayment = new Payment(mpClient);
+        const payDetails = await mpPayment.get({ id: paymentId });
+        if (payDetails.status !== 'approved') {
+            return res.json({ confirmed: false, status: payDetails.status || 'pending' });
+        }
+
+        const metaAcademy = Number(payDetails.metadata?.academia_id || 0);
+        if (metaAcademy && metaAcademy !== academiaId) {
+            return res.status(403).json({ error: 'Pago no pertenece a esta academia.' });
+        }
+
+        const externalRef = String(payDetails.external_reference || '');
+        const studentIds = externalRef ? externalRef.split(',').map((s) => s.trim()).filter(Boolean) : [];
+        const amount = Number(payDetails.transaction_amount || 0);
+        const payDate = (payDetails.date_approved || payDetails.date_created || new Date().toISOString()).split('T')[0];
+        const historyAmount = studentIds.length > 1 ? (amount / studentIds.length) : amount;
+        const updatedStudents = [];
+
+        for (const sid of studentIds) {
+            const { data: student } = await supabase
+                .from('students')
+                .select(STUDENT_LIST_COLS)
+                .eq('id', sid)
+                .eq('academia_id', academiaId)
+                .maybeSingle();
+            if (!student) continue;
+            const history = Array.isArray(student.history) ? [...student.history] : [];
+            if (!history.some((h) => String(h.transaction_id) === String(paymentId))) {
+                history.push({
+                    date: payDate,
+                    status: 'Completado',
+                    amount: historyAmount,
+                    method: studentIds.length > 1 ? 'Mercado Pago (Familiar)' : 'Mercado Pago',
+                    transaction_id: String(paymentId),
+                });
+            }
+            const nextFicha = student.ficha && typeof student.ficha === 'object'
+                ? { ...student.ficha, enrollmentPaid: true }
+                : { enrollmentPaid: true };
+            const { data: upd } = await supabase
+                .from('students')
+                .update({
+                    history,
+                    ispaid: true,
+                    lastpaymentdate: payDate,
+                    lastpaymentmonth: payDate.substring(0, 7),
+                    ficha: nextFicha,
+                })
+                .eq('id', student.id)
+                .eq('academia_id', academiaId)
+                .select(STUDENT_LIST_COLS)
+                .single();
+            if (upd) updatedStudents.push(formatStudent(upd));
+        }
+
+        res.json({ confirmed: true, status: 'approved', students: updatedStudents });
+    } catch (error) {
+        console.error('[CONFIRM-RETURN ERROR]:', error.message);
+        res.status(500).json({ error: error.message });
     }
 });
 
@@ -4501,9 +4598,8 @@ async function createEventCheckoutPreference(event, registration, brand, req) {
             .maybeSingle();
         const unitPrice = acRow?.mp_pass_fee !== false ? calculateSurcharge(amount).chargeAmount : amount;
 
-        const baseOrigin = (brand.origin || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
-        const returnBase = `${baseOrigin}/evento/${encodeURIComponent(event.slug)}`;
-        const webhookUrl = `${process.env.BACKEND_URL || `http://localhost:${PORT}`}/api/webhooks?sede_id=${targetSedeId}`;
+        const returnBase = `${getReturnSiteUrl(req, brand)}/evento/${encodeURIComponent(event.slug)}`;
+        const webhookUrl = `${getBackendPublicUrl(req)}/api/webhooks?sede_id=${targetSedeId}`;
 
         const preference = new Preference(mpClient);
         const result = await preference.create({

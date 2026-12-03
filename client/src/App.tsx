@@ -240,9 +240,11 @@ const VIDEO_CATEGORIES = [
 
 const App: React.FC = () => {
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    const hasSession = Boolean(localStorage.getItem('authToken')) && localStorage.getItem('role') !== 'guest';
+    const isPaymentReturn = typeof window !== 'undefined' && Boolean(new URLSearchParams(window.location.search).get('payment'));
+    if (isPaymentReturn && hasSession) return 'app';
     if (typeof window !== 'undefined' && isAuthRoute()) return 'auth';
     const savedMode = localStorage.getItem('viewMode') as ViewMode;
-    const hasSession = Boolean(localStorage.getItem('authToken')) && localStorage.getItem('role') !== 'guest';
     if (_isAppMode) return savedMode === 'app' && hasSession ? 'app' : 'auth';
     if (savedMode === 'app' && hasSession) return 'app';
     return 'landing';
@@ -445,6 +447,41 @@ const App: React.FC = () => {
     if (viewMode === 'landing') goHomeUrl();
     if (viewMode === 'app' && isAuthRoute()) goHomeUrl();
   }, [viewMode]);
+
+  // Confirmación inmediata al volver desde Mercado Pago (?payment=success&payment_id=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const paymentStatus = params.get('payment');
+    if (!paymentStatus) return;
+    const paymentId = params.get('payment_id') || params.get('collection_id') || '';
+    const token = localStorage.getItem('authToken');
+    // Limpiar parámetros de la URL sin cerrar sesión ni recargar
+    window.history.replaceState({}, '', window.location.pathname || '/');
+    if (paymentStatus === 'success' && token && paymentId) {
+      fetch(`${API_URL}/api/payments/confirm-return`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          paymentId,
+          sedeId: currentUser?.sedeId || currentUser?.sede_id || activeSedeId || undefined,
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.confirmed && Array.isArray(data.students) && data.students.length > 0) {
+            const byId = new Map<string, Student>(data.students.map((s: Student) => [String(s.id), s]));
+            setStudents((prev) => prev.map((s) => byId.get(String(s.id)) || s));
+            if (currentUser && byId.has(String(currentUser.id))) {
+              const updatedMe = byId.get(String(currentUser.id))!;
+              setCurrentUser(updatedMe);
+              localStorage.setItem('currentUser', JSON.stringify(updatedMe));
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  }, []);
 
   useEffect(() => {
     const onPop = () => {

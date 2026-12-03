@@ -281,6 +281,8 @@ const App: React.FC = () => {
   const [discoveredAcademies, setDiscoveredAcademies] = useState<PublicAcademy[]>([]);
   const [isDiscovering, setIsDiscovering] = useState(false);
   const [discoverError, setDiscoverError] = useState('');
+  const [morphAcademy, setMorphAcademy] = useState<PublicAcademy | null>(null);
+  const [morphPhase, setMorphPhase] = useState<'idle' | 'dismantle' | 'assemble'>('idle');
 
   useEffect(() => {
     if (_isAppMode && !readSavedMobileAcademy()) {
@@ -1438,9 +1440,18 @@ const App: React.FC = () => {
   const selectAppAcademy = (academy: PublicAcademy) => {
     saveMobileAcademy(academy);
     clearPublicCache();
-    setPublicAcademy(academy);
     setDiscoverError('');
-    setAppAuthStep('password');
+    setMorphAcademy(academy);
+    setMorphPhase('dismantle');
+    window.setTimeout(() => {
+      setPublicAcademy(academy);
+      setAppAuthStep('password');
+      setMorphPhase('assemble');
+    }, 460);
+    window.setTimeout(() => {
+      setMorphPhase('idle');
+      setMorphAcademy(null);
+    }, 1050);
   };
 
   const resetAppAcademy = () => {
@@ -1886,14 +1897,58 @@ const App: React.FC = () => {
           <div style={{ position: 'absolute', bottom: '12%', right: '10%', width: '360px', height: '360px', background: authAccent, filter: 'blur(130px)', borderRadius: '50%', opacity: 0.65, transition: 'background 0.6s ease' }} />
         </div>
 
-        {/* Left Side: Branding */}
+        {/* Cortina cinemática de transición DP → Academia */}
+        <AnimatePresence>
+          {morphAcademy && (
+            <motion.div
+              key={`curtain-${morphAcademy.slug}`}
+              initial={{ clipPath: 'polygon(100% 0, 100% 0, 100% 100%, 100% 100%)' }}
+              animate={
+                morphPhase === 'dismantle'
+                  ? { clipPath: 'polygon(0% 0, 100% 0, 100% 100%, 0% 100%)' }
+                  : { clipPath: 'polygon(0% 0, 0% 0, 0% 100%, 0% 100%)' }
+              }
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.44, ease: [0.76, 0, 0.24, 1] }}
+              style={{
+                position: 'fixed',
+                inset: 0,
+                zIndex: 99999,
+                background: morphAcademy.slug === 'northsidefightclub'
+                  ? 'linear-gradient(135deg, #050507 0%, #17090b 65%, #B82626 100%)'
+                  : `linear-gradient(135deg, #050811 0%, ${morphAcademy.color || '#006970'} 100%)`,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '1rem',
+                pointerEvents: 'none',
+              }}
+            >
+              <motion.img
+                src={academyLogoSrc(morphAcademy, API_URL)}
+                alt={morphAcademy.name || ''}
+                initial={{ scale: 0.68, opacity: 0, y: 18 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                style={{ width: '132px', height: '132px', objectFit: 'contain', filter: 'drop-shadow(0 20px 45px rgba(0,0,0,0.65))' }}
+              />
+              <motion.span
+                initial={{ opacity: 0, letterSpacing: '0.45em', y: 10 }}
+                animate={{ opacity: 1, letterSpacing: '0.24em', y: 0 }}
+                transition={{ duration: 0.35, delay: 0.06 }}
+                style={{ color: '#ffffff', fontWeight: 900, fontSize: '0.9rem', textTransform: 'uppercase' }}
+              >
+                {morphAcademy.name}
+              </motion.span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Left Side: Branding (desarme y armado pieza por pieza) */}
         <AnimatePresence mode="wait">
           <motion.div
             key={isAppDiscover ? 'brand-dp' : `brand-${publicAcademy?.slug || 'demo'}`}
-            initial={{ opacity: 0, x: -38, scale: 0.92, filter: 'blur(10px)' }}
-            animate={{ opacity: 1, x: 0, scale: 1, filter: 'blur(0px)' }}
-            exit={{ opacity: 0, x: -48, scale: 0.88, filter: 'blur(12px)' }}
-            transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
             style={{ 
               width: window.innerWidth < 1024 ? '100%' : '45%', 
               padding: window.innerWidth < 1024 ? '3rem 2rem 1rem' : '6rem 8rem', 
@@ -1909,32 +1964,71 @@ const App: React.FC = () => {
               transition: authTransition,
             }}
           >
-            <div style={{ position: 'relative', display: 'inline-flex', marginBottom: window.innerWidth < 1024 ? '0.6rem' : '2.2rem' }}>
+            <motion.div
+              initial={{ opacity: 0, y: -44, scale: 0.72, rotate: -6, filter: 'blur(8px)' }}
+              animate={
+                morphPhase === 'dismantle'
+                  ? { opacity: 0, y: -56, x: -30, scale: 0.7, rotate: -10, filter: 'blur(10px)' }
+                  : { opacity: 1, y: 0, x: 0, scale: 1, rotate: 0, filter: 'blur(0px)' }
+              }
+              transition={{ type: 'spring', stiffness: 190, damping: 20, delay: morphPhase === 'assemble' ? 0.08 : 0 }}
+              style={{ position: 'relative', display: 'inline-flex', marginBottom: window.innerWidth < 1024 ? '0.6rem' : '2.2rem' }}
+            >
               <img src={appBrandLogo} alt={appBrandName} style={{ width: window.innerWidth < 1024 ? '128px' : '124px', height: window.innerWidth < 1024 ? '120px' : '116px', objectFit: 'contain', display: 'block' }} />
-            </div>
+            </motion.div>
             {window.innerWidth < 1024 && _isAppMode && (
-              <span style={{ color: authAccent, fontWeight: 900, letterSpacing: '0.18em', fontSize: '0.74rem', textTransform: 'uppercase', marginBottom: '0.25rem', textAlign: 'center' }}>
+              <motion.span
+                initial={{ opacity: 0, y: 14 }}
+                animate={morphPhase === 'dismantle' ? { opacity: 0, x: -40 } : { opacity: 1, y: 0, x: 0 }}
+                transition={{ duration: 0.35, delay: morphPhase === 'assemble' ? 0.14 : 0 }}
+                style={{ color: authAccent, fontWeight: 900, letterSpacing: '0.18em', fontSize: '0.74rem', textTransform: 'uppercase', marginBottom: '0.25rem', textAlign: 'center' }}
+              >
                 {appBrandName}
-              </span>
+              </motion.span>
             )}
             <div className="desktop-only" style={{ width: '100%', textAlign: 'inherit', display: 'flex', flexDirection: 'column' }}>
-              <span style={{ color: authAccent, fontWeight: 900, letterSpacing: '0.4em', fontSize: '0.8rem', textTransform: 'uppercase', marginBottom: '1.5rem', display: 'block', marginTop: '2rem', transition: 'color 0.5s ease' }}>{appBrandName}</span>
-              <h1 style={{ fontSize: 'clamp(2.5rem, 5vw, 4.5rem)', color: authText, marginBottom: '2rem', lineHeight: 1, letterSpacing: '-2px', transition: 'color 0.5s ease' }}>
+              <motion.span
+                initial={{ opacity: 0, x: -42 }}
+                animate={morphPhase === 'dismantle' ? { opacity: 0, x: -72 } : { opacity: 1, x: 0 }}
+                transition={{ duration: 0.36, delay: morphPhase === 'dismantle' ? 0.05 : 0.14, ease: [0.22, 1, 0.36, 1] }}
+                style={{ color: authAccent, fontWeight: 900, letterSpacing: '0.4em', fontSize: '0.8rem', textTransform: 'uppercase', marginBottom: '1.5rem', display: 'block', marginTop: '2rem', transition: 'color 0.5s ease' }}
+              >
+                {appBrandName}
+              </motion.span>
+              <motion.h1
+                initial={{ opacity: 0, x: -64, skewX: 5 }}
+                animate={morphPhase === 'dismantle' ? { opacity: 0, x: -95, skewX: -6, filter: 'blur(6px)' } : { opacity: 1, x: 0, skewX: 0, filter: 'blur(0px)' }}
+                transition={{ duration: 0.42, delay: morphPhase === 'dismantle' ? 0.1 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+                style={{ fontSize: 'clamp(2.5rem, 5vw, 4.5rem)', color: authText, marginBottom: '2rem', lineHeight: 1, letterSpacing: '-2px', transition: 'color 0.5s ease' }}
+              >
                 {isAppDiscover
                   ? <>Tu academia,<br /><span style={{ color: authAccent }}>en un toque.</span></>
                   : (isTenantAcademy(publicAcademy) ? <>Entra a tu<br /><span style={{ color: authAccent }}>academia.</span></> : <>Entra a la<br /><span style={{ color: authAccent }}>demo.</span></>)}
-              </h1>
-              <p style={{ fontSize: '1.1rem', color: authMuted, maxWidth: '400px', lineHeight: 1.6, fontWeight: 500, transition: 'color 0.5s ease' }}>
+              </motion.h1>
+              <motion.p
+                initial={{ opacity: 0, y: 28 }}
+                animate={morphPhase === 'dismantle' ? { opacity: 0, y: 38 } : { opacity: 1, y: 0 }}
+                transition={{ duration: 0.38, delay: morphPhase === 'dismantle' ? 0.14 : 0.3, ease: [0.22, 1, 0.36, 1] }}
+                style={{ fontSize: '1.1rem', color: authMuted, maxWidth: '400px', lineHeight: 1.6, fontWeight: 500, transition: 'color 0.5s ease' }}
+              >
                 {isAppDiscover
                   ? 'Ingresa tu correo para conectar automáticamente con el portal de tu academia.'
                   : (isTenantAcademy(publicAcademy) ? 'Admin y alumnos de esta academia. Todo tu portal en un mismo lugar.' : 'Acceso habilitado por 24 horas a un correo específico, después de la reunión.')}
-              </p>
+              </motion.p>
             </div>
           </motion.div>
         </AnimatePresence>
 
         {/* Right Side: Login Form / App Discovery */}
-        <div style={{ width: window.innerWidth < 1024 ? '100%' : '55%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: window.innerWidth < 1024 ? '1rem 1rem 2rem' : '2rem', position: 'relative', zIndex: 1 }}>
+        <motion.div
+          animate={
+            morphPhase === 'dismantle'
+              ? { opacity: 0, x: 96, scale: 0.9, rotate: 2.5, filter: 'blur(8px)' }
+              : { opacity: 1, x: 0, scale: 1, rotate: 0, filter: 'blur(0px)' }
+          }
+          transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+          style={{ width: window.innerWidth < 1024 ? '100%' : '55%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: window.innerWidth < 1024 ? '1rem 1rem 2rem' : '2rem', position: 'relative', zIndex: 1 }}
+        >
           <AnimatePresence mode="wait">
             {_isAppMode && appAuthStep === 'email' && (
               <motion.div
@@ -2350,7 +2444,7 @@ const App: React.FC = () => {
                 </motion.div>
               )}
             </AnimatePresence>
-        </div>
+        </motion.div>
       </motion.div>
     );
   }

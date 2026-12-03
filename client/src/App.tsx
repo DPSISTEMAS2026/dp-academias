@@ -465,6 +465,39 @@ const App: React.FC = () => {
   }, [viewMode, role, currentUser, activeTab, activeSedeId]);
   const [liveNews, setLiveNews] = useState(newsItems);
   const [liveHeroVideos, setLiveHeroVideos] = useState<string[]>([]);
+  const [liveProducts, setLiveProducts] = useState<{
+    enabled: boolean;
+    whatsapp: string;
+    items: Array<{ id: string; name: string; description: string; price?: string; img: string }>;
+  }>({ enabled: false, whatsapp: '', items: [] });
+  const [newProductDraft, setNewProductDraft] = useState({ name: '', description: '', price: '', img: '' });
+  const [liveSiteConfig, setLiveSiteConfig] = useState<{
+    instagram: string;
+    motto: string;
+    aboutTitle: string;
+    aboutBody: string;
+    heroSlides: Array<{
+      id: string;
+      tabTitle: string;
+      kicker: string;
+      titleTop: string;
+      titleAccent: string;
+      desc: string;
+      bg: string;
+      igUrl: string;
+      igLabel: string;
+    }>;
+  }>({ instagram: '', motto: '', aboutTitle: '', aboutBody: '', heroSlides: [] });
+  const [newSlideDraft, setNewSlideDraft] = useState({
+    tabTitle: '',
+    kicker: '',
+    titleTop: '',
+    titleAccent: '',
+    desc: '',
+    bg: '',
+    igUrl: '',
+    igLabel: '',
+  });
   const [studentSearchTerm, setStudentSearchTerm] = useState('');
   const [studentFilterAge, setStudentFilterAge] = useState<'ALL' | 'KIDS' | 'ADULTS'>('ALL');
   const [studentFilterPayment, setStudentFilterPayment] = useState<'ALL' | 'PAID' | 'PENDING'>('ALL');
@@ -665,7 +698,7 @@ const App: React.FC = () => {
   const [isSendingBirthdays, setIsSendingBirthdays] = useState(false);
   const [categorySavedSuccess, setCategorySavedSuccess] = useState(false);
   const [commTab, setCommTab] = useState<'aviso' | 'cumple' | 'preview'>('aviso');
-  const [webTab, setWebTab] = useState<'hero' | 'news' | 'gallery'>('hero');
+  const [webTab, setWebTab] = useState<'hero' | 'news' | 'gallery' | 'products'>('hero');
   const [settingsTab, setSettingsTab] = useState<'ninos' | 'adultos' | 'claves'>('claves');
 
   useEffect(() => {
@@ -720,11 +753,13 @@ const App: React.FC = () => {
 
     // Carga paralela de resto de datos del sistema
     try {
-      const [studentsRes, newsRes, galleryRes, heroVideosRes, feesRes, automationRes, discountCatRes, sedesRes] = await Promise.all([
+      const [studentsRes, newsRes, galleryRes, heroVideosRes, productsRes, siteConfigRes, feesRes, automationRes, discountCatRes, sedesRes] = await Promise.all([
         fetch(`${API_URL}/api/students${queryParams}`),
         fetch(`${API_URL}/api/news${queryParams}`),
         fetch(`${API_URL}/api/gallery${queryParams}`),
         fetch(`${API_URL}/api/hero-videos`),
+        fetch(`${API_URL}/api/products`),
+        fetch(`${API_URL}/api/site-config`),
         fetch(`${API_URL}/api/fees${queryParams}`),
         fetch(`${API_URL}/api/automation${queryParams}`),
         fetch(`${API_URL}/api/discount-categories${queryParams}`),
@@ -735,6 +770,8 @@ const App: React.FC = () => {
       const newsData = await newsRes.json().catch(() => null);
       const galleryData = await galleryRes.json().catch(() => null);
       const heroVideosData = await heroVideosRes.json().catch(() => null);
+      const productsData = await productsRes.json().catch(() => null);
+      const siteConfigData = await siteConfigRes.json().catch(() => null);
       const feesData = await feesRes.json().catch(() => null);
       const automationData = await automationRes.json().catch(() => null);
       const discountCatData = await discountCatRes.json().catch(() => null);
@@ -747,6 +784,16 @@ const App: React.FC = () => {
       if (newsData !== null) setLiveNews(newsData);
       if (galleryData !== null) setLiveGallery(galleryData);
       if (heroVideosData !== null) setLiveHeroVideos(heroVideosData);
+      if (productsData !== null) setLiveProducts({ enabled: Boolean(productsData.enabled), whatsapp: productsData.whatsapp || '', items: Array.isArray(productsData.items) ? productsData.items : [] });
+      if (siteConfigData && typeof siteConfigData === 'object') {
+        setLiveSiteConfig({
+          instagram: siteConfigData.instagram || '',
+          motto: siteConfigData.motto || '',
+          aboutTitle: siteConfigData.aboutTitle || '',
+          aboutBody: siteConfigData.aboutBody || '',
+          heroSlides: Array.isArray(siteConfigData.heroSlides) ? siteConfigData.heroSlides : [],
+        });
+      }
       if (feesData !== null) setFees(feesData);
       if (automationData !== null) setAutomation(automationData);
       if (discountCatData !== null) setDiscountCategories(discountCatData);
@@ -852,10 +899,10 @@ const App: React.FC = () => {
     }
   };
 
-  const syncWebsite = async (type: 'news' | 'gallery' | 'hero-videos', data: any) => {
+  const syncWebsite = async (type: 'news' | 'gallery' | 'hero-videos' | 'products' | 'site-config', data: any) => {
     try {
       const endpoint = type === 'hero-videos' ? 'hero-videos' : type;
-      const queryParams = (type !== 'hero-videos' && activeSedeId) ? `?sedeId=${activeSedeId}` : '';
+      const queryParams = (type !== 'hero-videos' && type !== 'products' && type !== 'site-config' && activeSedeId) ? `?sedeId=${activeSedeId}` : '';
       const response = await fetch(`${API_URL}/api/${endpoint}${queryParams}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1730,6 +1777,28 @@ const App: React.FC = () => {
       ? window.location.hostname.toLowerCase().replace(/^www\./, '')
       : '';
     const isDpMarketing = currentHost === 'academias.dpsistemas.cl' || currentHost === 'localhost' || currentHost === '127.0.0.1';
+    const previewSlug = typeof window !== 'undefined' && (currentHost === 'localhost' || currentHost === '127.0.0.1')
+      ? (new URLSearchParams(window.location.search).get('preview') || '').trim().toLowerCase()
+      : '';
+    if (previewSlug) {
+      const PreviewSite = getCustomAcademySite(previewSlug === 'northside' ? 'northsidefightclub' : previewSlug);
+      if (PreviewSite) {
+        const previewAcademy: PublicAcademy = {
+          id: 3,
+          slug: previewSlug === 'northside' ? 'northsidefightclub' : previewSlug,
+          name: previewSlug.includes('northside') ? 'Northside Fight Club' : previewSlug,
+          logoUrl: previewSlug.includes('northside') ? '/academies/northsidefightclub/logo.png' : '',
+          color: previewSlug.includes('northside') ? '#B82626' : '#006970',
+          siteMode: 'custom',
+          tagline: previewSlug.includes('northside') ? 'Brazilian Jiu-Jitsu & MMA' : '',
+        };
+        return (
+          <Suspense fallback={<div style={{ minHeight: '100vh', background: '#050507', color: '#fff', padding: '2rem', fontFamily: 'Outfit, system-ui' }}>Cargando vista previa…</div>}>
+            <PreviewSite academy={previewAcademy} apiUrl={API_URL} onLogin={() => { goAuthUrl(); setViewMode('auth'); }} />
+          </Suspense>
+        );
+      }
+    }
     const waitingTenant = !isDpMarketing && publicAcademy === null;
     if (waitingTenant) {
       return (
@@ -4013,7 +4082,7 @@ const App: React.FC = () => {
                 <div className="dp-head">
                   <div>
                     <div className="dp-kicker">Sitio web</div>
-                    <h2>{webTab === 'hero' ? 'Portada' : webTab === 'news' ? 'Noticias' : 'Galería'}</h2>
+                    <h2>{webTab === 'hero' ? 'Portada' : webTab === 'news' ? 'Noticias' : webTab === 'gallery' ? 'Galería' : 'Productos'}</h2>
                     <p className="dp-lead">Diseñado a medida de tu academia. Mostramos todo lo que necesites, manteniendo tu identidad.</p>
                   </div>
                 </div>
@@ -4025,38 +4094,214 @@ const App: React.FC = () => {
                     { id: 'hero', label: 'Portada' },
                     { id: 'news', label: 'Noticias' },
                     { id: 'gallery', label: 'Galería' },
+                    { id: 'products', label: 'Productos' },
                   ]}
                 />
                 <div className="dp-body">
               {webTab === 'hero' && (
-              <div className="glass" style={{ padding: '2.5rem', borderRadius: '2.5rem', background: 'var(--panel-card)', border: '1px solid var(--panel-border)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-                  <h3 style={{ fontSize: '1.2rem', fontWeight: 900 }}>Hero Videos <br/><span style={{ fontSize: '0.7rem', opacity: 0.5 }}>(Slider Principal)</span></h3>
-                  <button className="btn-primary" style={{ padding: '0.5rem 1rem', fontSize: '0.7rem' }} onClick={() => {
-                    const url = window.prompt('Pega el enlace de YouTube. No subas el archivo al servidor.');
-                    if (!url) return;
-                    if (!/youtu\.?be/i.test(url)) {
-                      alert('Usa un enlace de YouTube. Los videos no se alojan en el servidor.');
-                      return;
-                    }
-                    const updated = [...liveHeroVideos, url.trim()];
-                    setLiveHeroVideos(updated);
-                    syncWebsite('hero-videos', updated);
-                  }}><Plus size={14}/> Añadir</button>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.8rem' }}>
+                <div className="glass" style={{ padding: '1.8rem', borderRadius: '1.6rem', background: 'var(--panel-card)', border: '1px solid var(--panel-border)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <h3 style={{ fontSize: '1.15rem', fontWeight: 900, margin: 0 }}>Identidad y Redes del Sitio</h3>
+                    <p style={{ margin: '0.25rem 0 0', fontSize: '0.82rem', color: 'var(--panel-muted)' }}>
+                      Personaliza el lema, la presentación de tu academia y el enlace de Instagram oficial.
+                    </p>
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.72rem', fontWeight: 800, color: 'var(--panel-muted)', textTransform: 'uppercase' }}>Instagram oficial</label>
+                    <input
+                      placeholder="https://www.instagram.com/tu_academia/"
+                      value={liveSiteConfig.instagram}
+                      onChange={(e) => setLiveSiteConfig({ ...liveSiteConfig, instagram: e.target.value })}
+                      style={{ width: '100%', padding: '0.75rem 1rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)', fontWeight: 600 }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.72rem', fontWeight: 800, color: 'var(--panel-muted)', textTransform: 'uppercase' }}>Lema / Frase del club</label>
+                    <input
+                      placeholder="Ej: «La obsesión vence al talento»"
+                      value={liveSiteConfig.motto}
+                      onChange={(e) => setLiveSiteConfig({ ...liveSiteConfig, motto: e.target.value })}
+                      style={{ width: '100%', padding: '0.75rem 1rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)', fontWeight: 600 }}
+                    />
+                  </div>
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.72rem', fontWeight: 800, color: 'var(--panel-muted)', textTransform: 'uppercase' }}>Título de sección La Academia</label>
+                    <input
+                      placeholder="Ej: Disciplina, respeto y superación en cada round."
+                      value={liveSiteConfig.aboutTitle}
+                      onChange={(e) => setLiveSiteConfig({ ...liveSiteConfig, aboutTitle: e.target.value })}
+                      style={{ width: '100%', padding: '0.75rem 1rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)', fontWeight: 600 }}
+                    />
+                  </div>
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.72rem', fontWeight: 800, color: 'var(--panel-muted)', textTransform: 'uppercase' }}>Descripción de la academia</label>
+                    <textarea
+                      rows={3}
+                      placeholder="Cuenta brevemente sobre las disciplinas, ambiente y profesores de tu academia..."
+                      value={liveSiteConfig.aboutBody}
+                      onChange={(e) => setLiveSiteConfig({ ...liveSiteConfig, aboutBody: e.target.value })}
+                      style={{ width: '100%', padding: '0.75rem 1rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)', fontWeight: 500, resize: 'vertical' }}
+                    />
+                  </div>
+                  <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      style={{ padding: '0.75rem 1.4rem', fontSize: '0.8rem', background: 'var(--logo-green)' }}
+                      onClick={async () => {
+                        if (await syncWebsite('site-config', liveSiteConfig)) {
+                          alert('Identidad y portada guardadas correctamente.');
+                        }
+                      }}
+                    >
+                      Guardar identidad del sitio
+                    </button>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                  {liveHeroVideos.map((url, i) => (
-                    <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '1rem', background: 'rgba(255,255,255,0.03)', padding: '1rem', borderRadius: '1.2rem', border: '1px solid var(--panel-border)' }}>
-                      <div style={{ width: '60px', height: '40px', background: '#000', borderRadius: '0.6rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Play size={14} /></div>
-                      <div style={{ flex: 1, fontSize: '0.75rem', color: 'var(--panel-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{url.split('/').pop()}</div>
-                      <button style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '0.5rem' }} onClick={async () => {
-                        if (DEMO_LOCK) { demoAlert('website'); return; }
-                        if (!window.confirm('¿Quitar este video de la portada?')) return;
-                        const updated = liveHeroVideos.filter((_, idx) => idx !== i);
-                        if (await syncWebsite('hero-videos', updated)) setLiveHeroVideos(updated);
-                      }}><X size={16} /></button>
+
+                <div className="glass" style={{ padding: '1.8rem', borderRadius: '1.6rem', background: 'var(--panel-card)', border: '1px solid var(--panel-border)', display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
+                  <div>
+                    <h3 style={{ fontSize: '1.15rem', fontWeight: 900, margin: 0 }}>Slider Principal (Fotos y Titulares)</h3>
+                    <p style={{ margin: '0.25rem 0 0', fontSize: '0.82rem', color: 'var(--panel-muted)' }}>
+                      Agrega fotos panorámicas con titular y enlace opcional (Instagram/video) para la portada principal.
+                    </p>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
+                    <input
+                      placeholder="Titular línea 1 (ej: NORTHSIDE)"
+                      value={newSlideDraft.titleTop}
+                      onChange={(e) => setNewSlideDraft({ ...newSlideDraft, titleTop: e.target.value })}
+                      style={{ padding: '0.7rem 0.9rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)', fontWeight: 700 }}
+                    />
+                    <input
+                      placeholder="Titular línea 2 (ej: FIGHT CLUB)"
+                      value={newSlideDraft.titleAccent}
+                      onChange={(e) => setNewSlideDraft({ ...newSlideDraft, titleAccent: e.target.value })}
+                      style={{ padding: '0.7rem 0.9rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)', fontWeight: 700 }}
+                    />
+                    <input
+                      placeholder="Pestaña (ej: El Dojo)"
+                      value={newSlideDraft.tabTitle}
+                      onChange={(e) => setNewSlideDraft({ ...newSlideDraft, tabTitle: e.target.value })}
+                      style={{ padding: '0.7rem 0.9rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)' }}
+                    />
+                    <input
+                      placeholder="Link Instagram / Video (opcional)"
+                      value={newSlideDraft.igUrl}
+                      onChange={(e) => setNewSlideDraft({ ...newSlideDraft, igUrl: e.target.value })}
+                      style={{ padding: '0.7rem 0.9rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)' }}
+                    />
+                    <input
+                      placeholder="Descripción corta del slide"
+                      value={newSlideDraft.desc}
+                      onChange={(e) => setNewSlideDraft({ ...newSlideDraft, desc: e.target.value })}
+                      style={{ gridColumn: '1 / -1', padding: '0.7rem 0.9rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)' }}
+                    />
+                    <div style={{ gridColumn: '1 / -1', display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                      <input
+                        placeholder="URL de foto o sube una imagen panorámica..."
+                        value={newSlideDraft.bg}
+                        onChange={(e) => setNewSlideDraft({ ...newSlideDraft, bg: e.target.value })}
+                        style={{ flex: 1, minWidth: '200px', padding: '0.7rem 0.9rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)' }}
+                      />
+                      <label className="btn-primary" style={{ padding: '0.7rem 1.1rem', cursor: 'pointer', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                        <Camera size={16} /> Subir foto
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={(e) => handleGenericImageUpload(e, (b64) => setNewSlideDraft((prev) => ({ ...prev, bg: b64 })))}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        style={{ padding: '0.7rem 1.2rem', fontSize: '0.78rem', background: 'var(--logo-green)' }}
+                        onClick={async () => {
+                          if (!newSlideDraft.bg.trim() || !newSlideDraft.titleTop.trim()) {
+                            alert('Sube una foto y escribe al menos el titular línea 1.');
+                            return;
+                          }
+                          const slide = {
+                            id: `slide-${Date.now()}`,
+                            tabTitle: newSlideDraft.tabTitle.trim() || newSlideDraft.titleTop.trim(),
+                            kicker: newSlideDraft.kicker.trim(),
+                            titleTop: newSlideDraft.titleTop.trim(),
+                            titleAccent: newSlideDraft.titleAccent.trim(),
+                            desc: newSlideDraft.desc.trim(),
+                            bg: newSlideDraft.bg.trim(),
+                            igUrl: newSlideDraft.igUrl.trim(),
+                            igLabel: newSlideDraft.igLabel.trim() || 'Ver publicación en Instagram',
+                          };
+                          const next = { ...liveSiteConfig, heroSlides: [...liveSiteConfig.heroSlides, slide] };
+                          if (await syncWebsite('site-config', next)) {
+                            setLiveSiteConfig(next);
+                            setNewSlideDraft({ tabTitle: '', kicker: '', titleTop: '', titleAccent: '', desc: '', bg: '', igUrl: '', igLabel: '' });
+                          }
+                        }}
+                      >
+                        <Plus size={15} /> Agregar slide
+                      </button>
                     </div>
-                  ))}
+                  </div>
+
+                  {liveSiteConfig.heroSlides.length > 0 && (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 240px), 1fr))', gap: '1rem' }}>
+                      {liveSiteConfig.heroSlides.map((s) => (
+                        <div key={s.id} style={{ position: 'relative', borderRadius: '1rem', overflow: 'hidden', border: '1px solid var(--panel-border)', background: '#050507' }}>
+                          <img src={s.bg} alt={s.titleTop} style={{ width: '100%', height: '130px', objectFit: 'cover' }} />
+                          <div style={{ padding: '0.8rem' }}>
+                            <strong style={{ display: 'block', fontSize: '0.85rem' }}>{s.titleTop} {s.titleAccent}</strong>
+                            <span style={{ fontSize: '0.74rem', color: 'var(--panel-muted)' }}>{s.desc}</span>
+                          </div>
+                          <button
+                            type="button"
+                            style={{ position: 'absolute', top: '0.5rem', right: '0.5rem', background: 'rgba(0,0,0,0.7)', border: 'none', color: '#fff', borderRadius: '0.45rem', padding: '0.35rem', cursor: 'pointer', display: 'flex' }}
+                            onClick={async () => {
+                              if (!window.confirm(`¿Eliminar el slide «${s.titleTop}»?`)) return;
+                              const next = { ...liveSiteConfig, heroSlides: liveSiteConfig.heroSlides.filter((x) => x.id !== s.id) };
+                              if (await syncWebsite('site-config', next)) setLiveSiteConfig(next);
+                            }}
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="glass" style={{ padding: '1.8rem', borderRadius: '1.6rem', background: 'var(--panel-card)', border: '1px solid var(--panel-border)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.4rem' }}>
+                    <h3 style={{ fontSize: '1.15rem', fontWeight: 900, margin: 0 }}>Videos de YouTube</h3>
+                    <button className="btn-primary" style={{ padding: '0.5rem 1rem', fontSize: '0.7rem' }} onClick={() => {
+                      const url = window.prompt('Pega el enlace de YouTube. No subas el archivo al servidor.');
+                      if (!url) return;
+                      if (!/youtu\.?be/i.test(url)) {
+                        alert('Usa un enlace de YouTube. Los videos no se alojan en el servidor.');
+                        return;
+                      }
+                      const updated = [...liveHeroVideos, url.trim()];
+                      setLiveHeroVideos(updated);
+                      syncWebsite('hero-videos', updated);
+                    }}><Plus size={14}/> Añadir video</button>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+                    {liveHeroVideos.map((url, i) => (
+                      <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '1rem', background: 'rgba(255,255,255,0.03)', padding: '0.85rem 1rem', borderRadius: '1rem', border: '1px solid var(--panel-border)' }}>
+                        <div style={{ width: '52px', height: '36px', background: '#000', borderRadius: '0.5rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Play size={14} /></div>
+                        <div style={{ flex: 1, fontSize: '0.78rem', color: 'var(--panel-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{url}</div>
+                        <button style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '0.4rem' }} onClick={async () => {
+                          if (DEMO_LOCK) { demoAlert('website'); return; }
+                          if (!window.confirm('¿Quitar este video?')) return;
+                          const updated = liveHeroVideos.filter((_, idx) => idx !== i);
+                          if (await syncWebsite('hero-videos', updated)) setLiveHeroVideos(updated);
+                        }}><X size={16} /></button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
               )}
@@ -4123,6 +4368,162 @@ const App: React.FC = () => {
                       </div>
                     </div>
                   ))}
+                </div>
+              </div>
+              )}
+
+              {webTab === 'products' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.8rem' }}>
+                <div className="glass" style={{ padding: '1.8rem', borderRadius: '1.6rem', background: 'var(--panel-card)', border: '1px solid var(--panel-border)', display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+                    <div>
+                      <h3 style={{ fontSize: '1.15rem', fontWeight: 900, margin: 0 }}>¿Vendes productos en tu academia?</h3>
+                      <p style={{ margin: '0.25rem 0 0', fontSize: '0.82rem', color: 'var(--panel-muted)' }}>
+                        Sube fotos de rashguards, kimonos, poleras o equipamiento para mostrarlos en un carrusel con consulta directa por WhatsApp.
+                      </p>
+                    </div>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', fontWeight: 800, fontSize: '0.85rem' }}>
+                      <input
+                        type="checkbox"
+                        checked={liveProducts.enabled}
+                        onChange={async (e) => {
+                          const next = { ...liveProducts, enabled: e.target.checked };
+                          setLiveProducts(next);
+                          await syncWebsite('products', next);
+                        }}
+                      />
+                      {liveProducts.enabled ? 'Visible en el sitio' : 'Oculto'}
+                    </label>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                    <div style={{ flex: 1, minWidth: '220px' }}>
+                      <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.72rem', fontWeight: 800, color: 'var(--panel-muted)', textTransform: 'uppercase' }}>
+                        WhatsApp para consultas de productos
+                      </label>
+                      <input
+                        type="tel"
+                        placeholder="+56 9 1234 5678"
+                        value={liveProducts.whatsapp}
+                        onChange={(e) => setLiveProducts({ ...liveProducts, whatsapp: e.target.value })}
+                        style={{ width: '100%', padding: '0.75rem 1rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)', fontWeight: 700 }}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      style={{ padding: '0.75rem 1.2rem', fontSize: '0.78rem' }}
+                      onClick={async () => {
+                        if (await syncWebsite('products', liveProducts)) {
+                          alert('Configuración de WhatsApp guardada.');
+                        }
+                      }}
+                    >
+                      Guardar WhatsApp
+                    </button>
+                  </div>
+                </div>
+
+                <div className="glass" style={{ padding: '1.8rem', borderRadius: '1.6rem', background: 'var(--panel-card)', border: '1px solid var(--panel-border)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', alignItems: 'end' }}>
+                  <div>
+                    <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.72rem', fontWeight: 800, color: 'var(--panel-muted)', textTransform: 'uppercase' }}>Nombre del producto</label>
+                    <input
+                      placeholder="Ej: Rashguard Oficial Northside"
+                      value={newProductDraft.name}
+                      onChange={(e) => setNewProductDraft({ ...newProductDraft, name: e.target.value })}
+                      style={{ width: '100%', padding: '0.75rem 1rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)', fontWeight: 700 }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.72rem', fontWeight: 800, color: 'var(--panel-muted)', textTransform: 'uppercase' }}>Precio (opcional)</label>
+                    <input
+                      placeholder="Ej: $28.000 o Por encargo"
+                      value={newProductDraft.price}
+                      onChange={(e) => setNewProductDraft({ ...newProductDraft, price: e.target.value })}
+                      style={{ width: '100%', padding: '0.75rem 1rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)', fontWeight: 700 }}
+                    />
+                  </div>
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.72rem', fontWeight: 800, color: 'var(--panel-muted)', textTransform: 'uppercase' }}>Descripción</label>
+                    <input
+                      placeholder="Tallas disponibles, tela, stock o encargos..."
+                      value={newProductDraft.description}
+                      onChange={(e) => setNewProductDraft({ ...newProductDraft, description: e.target.value })}
+                      style={{ width: '100%', padding: '0.75rem 1rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)', fontWeight: 600 }}
+                    />
+                  </div>
+                  <div style={{ gridColumn: '1 / -1', display: 'flex', gap: '0.8rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <input
+                      placeholder="URL de foto o sube una imagen..."
+                      value={newProductDraft.img}
+                      onChange={(e) => setNewProductDraft({ ...newProductDraft, img: e.target.value })}
+                      style={{ flex: 1, minWidth: '200px', padding: '0.75rem 1rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)', fontWeight: 600 }}
+                    />
+                    <label className="btn-primary" style={{ padding: '0.75rem 1.1rem', cursor: 'pointer', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <Camera size={16} /> Subir foto
+                      <input
+                        type="file"
+                        accept="image/*"
+                        style={{ display: 'none' }}
+                        onChange={(e) => handleGenericImageUpload(e, (b64) => setNewProductDraft((prev) => ({ ...prev, img: b64 })))}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      style={{ padding: '0.75rem 1.3rem', fontSize: '0.78rem', background: 'var(--logo-green)' }}
+                      onClick={async () => {
+                        if (!newProductDraft.name.trim() || !newProductDraft.img.trim()) {
+                          alert('Agrega al menos el nombre y una foto del producto.');
+                          return;
+                        }
+                        const item = {
+                          id: `prod-${Date.now()}`,
+                          name: newProductDraft.name.trim(),
+                          description: newProductDraft.description.trim(),
+                          price: newProductDraft.price.trim(),
+                          img: newProductDraft.img.trim(),
+                        };
+                        const next = { ...liveProducts, enabled: true, items: [item, ...liveProducts.items] };
+                        if (await syncWebsite('products', next)) {
+                          setLiveProducts(next);
+                          setNewProductDraft({ name: '', description: '', price: '', img: '' });
+                        }
+                      }}
+                    >
+                      <Plus size={15} /> Agregar producto
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 240px), 1fr))', gap: '1.2rem' }}>
+                  {liveProducts.items.map((prod) => (
+                    <div key={prod.id} style={{ position: 'relative', borderRadius: '1.3rem', overflow: 'hidden', border: '1px solid var(--panel-border)', background: 'var(--panel-card)', display: 'flex', flexDirection: 'column' }}>
+                      <img src={prod.img} alt={prod.name} style={{ width: '100%', height: '190px', objectFit: 'cover', background: '#050507' }} />
+                      <div style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                        <strong style={{ fontSize: '0.95rem' }}>{prod.name}</strong>
+                        {prod.price && <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--logo-green)' }}>{prod.price}</span>}
+                        {prod.description && <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--panel-muted)', lineHeight: 1.45 }}>{prod.description}</p>}
+                      </div>
+                      <button
+                        type="button"
+                        style={{ position: 'absolute', top: '0.6rem', right: '0.6rem', background: 'rgba(0,0,0,0.65)', border: 'none', color: '#fff', cursor: 'pointer', padding: '0.4rem', borderRadius: '0.5rem', display: 'flex' }}
+                        onClick={async () => {
+                          if (DEMO_LOCK) { demoAlert('website'); return; }
+                          if (!window.confirm(`¿Eliminar el producto «${prod.name}»?`)) return;
+                          const next = { ...liveProducts, items: liveProducts.items.filter((p) => p.id !== prod.id) };
+                          if (await syncWebsite('products', next)) setLiveProducts(next);
+                        }}
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  ))}
+                  {liveProducts.items.length === 0 && (
+                    <p style={{ gridColumn: '1 / -1', margin: 0, fontSize: '0.85rem', color: 'var(--panel-muted)' }}>
+                      Todavía no has cargado productos. Agrega el primero arriba para activar el carrusel en tu sitio web.
+                    </p>
+                  )}
                 </div>
               </div>
               )}
@@ -4516,19 +4917,19 @@ const App: React.FC = () => {
                     </div>
                   </div>
                   <div>
-                    <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 800, fontSize: '0.7rem', color: '#64748b' }}>LINK A ARTÍCULO COMPLETO (OPCIONAL)</label>
-                    <input style={{ width: '100%', padding: '1.2rem', borderRadius: '1rem', border: '1px solid #e2e8f0', background: '#f8fafc', color: '#111', fontWeight: 700, fontSize: '0.9rem', outline: 'none' }} placeholder="https://..." value={newNewsData.link} onChange={e => setNewNewsData({ ...newNewsData, link: e.target.value })} />
+                    <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 800, fontSize: '0.7rem', color: '#64748b' }}>LINK A NOTICIA O INSTAGRAM (OPCIONAL)</label>
+                    <input style={{ width: '100%', padding: '1.2rem', borderRadius: '1rem', border: '1px solid #e2e8f0', background: '#f8fafc', color: '#111', fontWeight: 700, fontSize: '0.9rem', outline: 'none' }} placeholder="https://www.instagram.com/..." value={newNewsData.link} onChange={e => setNewNewsData({ ...newNewsData, link: e.target.value })} />
                   </div>
                   <button className="btn-primary" style={{ marginTop: '1rem', width: '100%', justifyContent: 'center', padding: '1.5rem', borderRadius: '2rem', background: 'var(--logo-green)', color: '#fff', fontWeight: 900, fontSize: '1rem', letterSpacing: '0.05em' }} onClick={() => {
-                    if (newNewsData.title && newNewsData.body && newNewsData.img) {
+                    if (newNewsData.title && newNewsData.img) {
                       const updated = [newNewsData, ...liveNews];
                       setLiveNews(updated);
                       syncWebsite('news', updated);
                       setIsAddingNews(false);
                     } else {
-                      alert('Por favor, completa al menos el título, imagen y cuerpo.');
+                      alert('Por favor, completa al menos el título y la foto.');
                     }
-                  }}>PUBLICAR NOTICIA EN EL SLIDER</button>
+                  }}>PUBLICAR EN GALERÍA Y NOTICIAS</button>
                 </div>
               </motion.div>
             </motion.div>

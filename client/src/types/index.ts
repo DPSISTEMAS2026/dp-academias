@@ -162,6 +162,7 @@ export interface AcademyEvent {
     ticketPrice: number;
     ticketCapacity: number | null;
     status: EventStatus;
+    requireCategory?: boolean;
     categories: EventCategory[];
     createdAt?: string;
     registered?: number;

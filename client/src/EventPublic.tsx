@@ -42,8 +42,13 @@ export default function EventPublic({ slug, apiUrl }: Props) {
     belt: student?.belt || 'WHITE',
     academy: '',
   }));
-  const [done, setDone] = useState<EventRegistration | null>(null);
+  const [done, setDone] = useState<(EventRegistration & { checkoutUrl?: string | null; mpConfigured?: boolean }) | null>(null);
   const [sending, setSending] = useState(false);
+  const [showIbjjf, setShowIbjjf] = useState(false);
+  const paymentReturnStatus = useMemo(() => {
+    if (typeof window === 'undefined') return '';
+    return new URLSearchParams(window.location.search).get('pago') || '';
+  }, []);
 
   const fillFromStudent = (s: Student) => ({
     name: s.name || '',
@@ -68,11 +73,13 @@ export default function EventPublic({ slug, apiUrl }: Props) {
   }, [student?.id]);
 
   const goAsStudent = () => {
+    setKind('student');
     if (student) {
-      setKind('student');
       setForm(fillFromStudent(student));
-      return;
     }
+  };
+
+  const loginAsStudent = () => {
     const next = appPath(`/evento/${slug}`);
     sessionStorage.setItem('eventLoginNext', next);
     window.location.assign(`${appPath('/acceso')}?next=${encodeURIComponent(next)}`);
@@ -112,6 +119,10 @@ export default function EventPublic({ slug, apiUrl }: Props) {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'No se pudo inscribir');
+      if (data.checkoutUrl) {
+        window.location.assign(data.checkoutUrl);
+        return;
+      }
       setDone(data);
     } catch (e: any) {
       setError(e.message);
@@ -145,22 +156,39 @@ export default function EventPublic({ slug, apiUrl }: Props) {
       </header>
 
       <main className="ep-main">
+        {paymentReturnStatus === 'ok' && (
+          <section className="ep-card" style={{ borderColor: '#16a34a', background: '#f0fdf4' }}>
+            <div className="ep-kicker" style={{ color: '#15803d' }}>Pago confirmado</div>
+            <h2 style={{ color: '#14532d' }}>¡Tu inscripción está confirmada!</h2>
+            <p style={{ color: '#166534' }}>Mercado Pago aprobó tu pago y tu cupo ya quedó confirmado en el panel de la academia.</p>
+          </section>
+        )}
+        {paymentReturnStatus === 'pendiente' && (
+          <section className="ep-card" style={{ borderColor: '#d97706', background: '#fffbeb' }}>
+            <div className="ep-kicker" style={{ color: '#b45309' }}>Pago en proceso</div>
+            <h2>Tu inscripción está registrada</h2>
+            <p>Apenas Mercado Pago acredite el cobro, tu cupo quedará confirmado automáticamente.</p>
+          </section>
+        )}
+        {paymentReturnStatus === 'error' && (
+          <section className="ep-card" style={{ borderColor: '#dc2626', background: '#fef2f2' }}>
+            <div className="ep-kicker" style={{ color: '#b91c1c' }}>Pago no completado</div>
+            <h2>No se pudo procesar el pago</h2>
+            <p>Tu intento no se completó. Puedes intentar nuevamente o coordinar con la academia.</p>
+          </section>
+        )}
+
         <section className="ep-card">
           <h2>Inscripción</h2>
-          <p>Competidores se anotan con categoría IBJJF. El público compra una entrada nominativa (nombre y RUT).</p>
+          <p>{event.description || 'Abierto a alumnos de la academia e invitados de otras academias.'}</p>
           {event.paid ? (
             <div className="ep-pay">
               <div className="ep-mp">
                 <MpLogo height={40} />
               </div>
-              <p>El pago entra por Mercado Pago. La pasarela confirma el cobro y deja inscrito a quien pagó: sin revisar transferencias a mano.</p>
+              <p>El pago entra directo por Mercado Pago y confirma tu cupo automáticamente en el panel del organizador.</p>
             </div>
           ) : null}
-        </section>
-
-        <section className="ep-card">
-          <h2>Categoría automática</h2>
-          <p>No eliges categoría a mano. Con fecha de nacimiento, peso, género y cinturón se calcula la división, igual que en la ficha del alumno.</p>
         </section>
 
         {event.rulesUrl && (
@@ -183,12 +211,14 @@ export default function EventPublic({ slug, apiUrl }: Props) {
               <p>
                 {done.kind === 'spectator'
                   ? `Asistente · RUT ${done.documentId || '—'}`
-                  : `${done.kind === 'student' ? 'Alumno de la academia' : 'Invitado'} · ${done.categoryName} · ${done.age ?? '—'} años`}
+                  : `${done.kind === 'student' ? 'Alumno de la academia' : `Academia externa (${done.academy || 'Invitado'})`}${done.categoryName ? ` · ${done.categoryName}` : ''}`}
               </p>
               <p style={{ marginTop: 12 }}>
                 {done.status === 'paid'
-                  ? 'Mercado Pago confirmó el pago. Quedas inscrito.'
-                  : `Pendiente de pago ${formatCLP(done.amount)}. Cuando Mercado Pago confirme el cobro, quedas inscrito.`}
+                  ? 'Tu inscripción quedó confirmada.'
+                  : done.mpConfigured === false
+                    ? `Inscripción registrada (${formatCLP(done.amount)}). La pasarela online se habilitará en cuanto la academia active sus credenciales de Mercado Pago; mientras tanto puedes coordinar el pago directo con el organizador.`
+                    : `Pendiente de pago ${formatCLP(done.amount)}. Cuando Mercado Pago confirme el cobro, quedas inscrito.`}
               </p>
             </div>
           ) : (
@@ -197,61 +227,91 @@ export default function EventPublic({ slug, apiUrl }: Props) {
               <p style={{ marginBottom: 14 }}>
                 {kind === 'spectator'
                   ? 'La entrada es nominativa: nombre y RUT. No se transfiere a otra persona.'
-                  : 'Completa tus datos. Si hay costo, Mercado Pago confirma el pago y quedas inscrito.'}
+                  : 'Indica si entrenas en esta academia o vienes de otra academia y completa tus datos.'}
               </p>
               <div className="ep-tabs">
-                <button type="button" className={kind === 'student' ? 'is-on' : ''} onClick={goAsStudent}>Soy alumno</button>
-                <button type="button" className={kind === 'guest' ? 'is-on' : ''} onClick={() => setKind('guest')}>Vengo de otra academia</button>
-                <button type="button" className={kind === 'spectator' ? 'is-on' : ''} onClick={() => setKind('spectator')}>Soy asistente</button>
+                <button type="button" className={kind === 'student' ? 'is-on' : ''} onClick={goAsStudent}>
+                  Soy alumno de {isTenantAcademy(academy) ? academy.name : BRAND.academy}
+                </button>
+                <button type="button" className={kind === 'guest' ? 'is-on' : ''} onClick={() => setKind('guest')}>
+                  Vengo de otra academia
+                </button>
+                <button type="button" className={kind === 'spectator' ? 'is-on' : ''} onClick={() => setKind('spectator')}>
+                  Soy asistente
+                </button>
               </div>
               {kind === 'student' && student && (
                 <p style={{ marginBottom: 10, fontWeight: 700, color: '#006970' }}>Inscripción con la ficha de {student.name}.</p>
               )}
               {kind === 'student' && !student && (
-                <p className="ep-err" style={{ marginBottom: 10 }}>Inicia sesión para usar tu ficha, o completa los datos como invitado.</p>
+                <p style={{ marginBottom: 12, fontSize: 13, color: '#475569' }}>
+                  Escribe el correo con el que entrenas en la academia (se vincula solo) o{' '}
+                  <button type="button" onClick={loginAsStudent} style={{ background: 'none', border: 0, padding: 0, color: '#006970', fontWeight: 800, textDecoration: 'underline', cursor: 'pointer' }}>
+                    inicia sesión aquí
+                  </button>.
+                </p>
               )}
               <div className="ep-form">
-                <label>Nombre<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+                <label>Nombre completo *<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Tu nombre y apellido" /></label>
                 {kind === 'spectator' ? (
-                  <label>RUT<input value={form.documentId} onChange={(e) => setForm({ ...form, documentId: e.target.value })} placeholder="12.345.678-9" /></label>
+                  <label>RUT *<input value={form.documentId} onChange={(e) => setForm({ ...form, documentId: e.target.value })} placeholder="12.345.678-9" /></label>
                 ) : (
-                  <label>Correo<input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
+                  <label>Correo electrónico *<input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="correo@ejemplo.cl" /></label>
                 )}
                 {kind !== 'spectator' && (
                   <>
-                    <label>Teléfono<input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></label>
-                    <label>RUT / documento<input value={form.documentId} onChange={(e) => setForm({ ...form, documentId: e.target.value })} /></label>
-                    <label>Fecha de nacimiento<input type="date" value={form.birthDate} onChange={(e) => setForm({ ...form, birthDate: e.target.value })} /></label>
-                    <label>Peso (kg)<input type="number" value={form.weight} onChange={(e) => setForm({ ...form, weight: e.target.value })} /></label>
-                    <label>Género
-                      <select value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })}>
-                        <option value="">—</option>
-                        <option value="MALE">Masculino</option>
-                        <option value="FEMALE">Femenino</option>
-                      </select>
-                    </label>
-                    <label>Cinturón
-                      <select value={form.belt} onChange={(e) => setForm({ ...form, belt: e.target.value as Belt })}>
-                        {BELTS.map((b) => <option key={b} value={b}>{b === 'WHITE' ? 'Blanco' : b === 'BLUE' ? 'Azul' : b === 'PURPLE' ? 'Morado' : b === 'BROWN' ? 'Marrón' : b === 'BLACK' ? 'Negro' : 'Gris'}</option>)}
-                      </select>
-                    </label>
+                    <label>Teléfono / WhatsApp<input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+56 9 ..." /></label>
+                    <label>RUT / documento<input value={form.documentId} onChange={(e) => setForm({ ...form, documentId: e.target.value })} placeholder="12.345.678-9" /></label>
+                    {kind === 'guest' && (
+                      <label className="span2">Academia de origen *<input value={form.academy} onChange={(e) => setForm({ ...form, academy: e.target.value })} placeholder="Nombre de tu academia o equipo" /></label>
+                    )}
+                    {!event.requireCategory && (
+                      <div className="span2">
+                        <button
+                          type="button"
+                          onClick={() => setShowIbjjf((prev) => !prev)}
+                          style={{ background: 'none', border: 0, padding: 0, color: '#006970', fontWeight: 800, fontSize: 13, cursor: 'pointer', textDecoration: 'underline' }}
+                        >
+                          {showIbjjf ? 'Ocultar datos de categoría IBJJF' : '+ Agregar peso y cinturón (opcional)'}
+                        </button>
+                      </div>
+                    )}
+                    {(event.requireCategory || showIbjjf) && (
+                      <>
+                        <label>Fecha de nacimiento{event.requireCategory ? ' *' : ''}<input type="date" value={form.birthDate} onChange={(e) => setForm({ ...form, birthDate: e.target.value })} /></label>
+                        <label>Peso (kg){event.requireCategory ? ' *' : ''}<input type="number" value={form.weight} onChange={(e) => setForm({ ...form, weight: e.target.value })} /></label>
+                        <label>Género{event.requireCategory ? ' *' : ''}
+                          <select value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value })}>
+                            <option value="">—</option>
+                            <option value="MALE">Masculino</option>
+                            <option value="FEMALE">Femenino</option>
+                          </select>
+                        </label>
+                        <label>Cinturón{event.requireCategory ? ' *' : ''}
+                          <select value={form.belt} onChange={(e) => setForm({ ...form, belt: e.target.value as Belt })}>
+                            {BELTS.map((b) => <option key={b} value={b}>{b === 'WHITE' ? 'Blanco' : b === 'BLUE' ? 'Azul' : b === 'PURPLE' ? 'Morado' : b === 'BROWN' ? 'Marrón' : b === 'BLACK' ? 'Negro' : 'Gris'}</option>)}
+                          </select>
+                        </label>
+                        {(event.requireCategory || cat.ready) && (
+                          <div className="span2" style={{ padding: '0.9rem 1rem', borderRadius: 14, background: cat.ready ? 'rgba(0,105,112,0.08)' : '#fafaf8', border: '1px solid rgba(22,22,22,0.08)' }}>
+                            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#006970', marginBottom: 6 }}>Tu categoría IBJJF</div>
+                            <div style={{ fontWeight: 800, fontSize: 15 }}>{cat.fullCategoryString}</div>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </>
-                )}
-                {kind === 'guest' && (
-                  <label className="span2">Academia de origen<input value={form.academy} onChange={(e) => setForm({ ...form, academy: e.target.value })} placeholder="Nombre de tu academia" /></label>
-                )}
-                {kind !== 'spectator' && (
-                  <div className="span2" style={{ padding: '0.9rem 1rem', borderRadius: 14, background: cat.ready ? 'rgba(0,105,112,0.08)' : '#fafaf8', border: '1px solid rgba(22,22,22,0.08)' }}>
-                    <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#006970', marginBottom: 6 }}>Tu categoría</div>
-                    <div style={{ fontWeight: 800, fontSize: 15 }}>{cat.fullCategoryString}</div>
-                    {cat.age > 0 && <div style={{ marginTop: 4, fontSize: 13, fontWeight: 700, color: '#64748b' }}>{cat.age} años · {cat.ageCategory}</div>}
-                  </div>
                 )}
                 {error && <p className="ep-err span2">{error}</p>}
                 <button
                   type="button"
                   className={`ep-submit${(kind === 'spectator' ? (event.ticketPrice || 0) > 0 : event.paid) ? ' ep-submit-mp' : ''}`}
-                  disabled={sending || (kind === 'spectator' ? (!form.name.trim() || form.documentId.replace(/[^0-9kK]/gi, '').length < 7) : !cat.ready)}
+                  disabled={
+                    sending ||
+                    (kind === 'spectator'
+                      ? (!form.name.trim() || form.documentId.replace(/[^0-9kK]/gi, '').length < 7)
+                      : (!form.name.trim() || !form.email.trim() || (kind === 'guest' && !form.academy.trim()) || (Boolean(event.requireCategory) && !cat.ready)))
+                  }
                   onClick={submit}
                 >
                   {kind === 'spectator' ? (

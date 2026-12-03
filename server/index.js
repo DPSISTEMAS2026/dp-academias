@@ -963,6 +963,144 @@ app.post('/api/hero-videos', async (req, res) => {
     }
 });
 
+// Productos / Indumentaria de la academia (multi-tenant por academia_id)
+app.get('/api/products', async (req, res) => {
+    try {
+        const academiaId = await publicAcademyId(req);
+        if (!academiaId) return sendPublicJson(req, res, { enabled: false, whatsapp: '', items: [] });
+        const { data } = await supabase
+            .from('news')
+            .select('body')
+            .eq('title', 'SYSTEM_PRODUCTS')
+            .eq('academia_id', academiaId)
+            .maybeSingle();
+        if (data?.body) {
+            try {
+                const parsed = JSON.parse(data.body);
+                const items = Array.isArray(parsed?.items)
+                    ? parsed.items.map((item) => ({ ...item, img: slimMedia(item.img) }))
+                    : [];
+                return sendPublicJson(req, res, {
+                    enabled: Boolean(parsed?.enabled),
+                    whatsapp: String(parsed?.whatsapp || ''),
+                    items,
+                });
+            } catch { /* fallback */ }
+        }
+        sendPublicJson(req, res, { enabled: false, whatsapp: '', items: [] });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/products', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const sedeId = await resolveSedeForAcademy(req, academiaId);
+        if (!sedeId) return res.status(403).json({ error: 'Sede no pertenece a esta academia.' });
+        const payload = req.body && typeof req.body === 'object' ? req.body : {};
+        const rawItems = Array.isArray(payload.items) ? payload.items : [];
+        const sanitized = {
+            enabled: Boolean(payload.enabled),
+            whatsapp: String(payload.whatsapp || '').trim(),
+            items: rawItems.map((item, idx) => ({
+                id: String(item?.id || `prod-${Date.now()}-${idx}`),
+                name: String(item?.name || '').trim(),
+                description: String(item?.description || '').trim(),
+                price: String(item?.price || '').trim(),
+                img: persistMedia(item?.img) || '',
+            })),
+        };
+        if (await demoLockedFor(academiaId)) {
+            const { data: prevRow } = await supabase
+                .from('news')
+                .select('body')
+                .eq('title', 'SYSTEM_PRODUCTS')
+                .eq('academia_id', academiaId)
+                .maybeSingle();
+            const prev = prevRow?.body ? JSON.parse(prevRow.body) : { items: [] };
+            if (Array.isArray(prev?.items) && sanitized.items.length < prev.items.length) {
+                return demoForbidden(res, 'website');
+            }
+        }
+        await saveSystemNews('SYSTEM_PRODUCTS', academiaId, sedeId, sanitized);
+        res.status(200).json({
+            ...sanitized,
+            items: sanitized.items.map((item) => ({ ...item, img: slimMedia(item.img) })),
+        });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// Configuración general del sitio web por academia (slider, identidad, redes)
+app.get('/api/site-config', async (req, res) => {
+    try {
+        const academiaId = await publicAcademyId(req);
+        if (!academiaId) return sendPublicJson(req, res, {});
+        const { data } = await supabase
+            .from('news')
+            .select('body')
+            .eq('title', 'SYSTEM_SITE_CONFIG')
+            .eq('academia_id', academiaId)
+            .maybeSingle();
+        if (data?.body) {
+            try {
+                const parsed = JSON.parse(data.body);
+                const heroSlides = Array.isArray(parsed?.heroSlides)
+                    ? parsed.heroSlides.map((s) => ({ ...s, bg: slimMedia(s.bg) }))
+                    : [];
+                return sendPublicJson(req, res, {
+                    instagram: String(parsed?.instagram || ''),
+                    motto: String(parsed?.motto || ''),
+                    aboutTitle: String(parsed?.aboutTitle || ''),
+                    aboutBody: String(parsed?.aboutBody || ''),
+                    heroSlides,
+                });
+            } catch { /* fallback */ }
+        }
+        sendPublicJson(req, res, {});
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/site-config', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const sedeId = await resolveSedeForAcademy(req, academiaId);
+        if (!sedeId) return res.status(403).json({ error: 'Sede no pertenece a esta academia.' });
+        const payload = req.body && typeof req.body === 'object' ? req.body : {};
+        const rawSlides = Array.isArray(payload.heroSlides) ? payload.heroSlides : [];
+        const sanitized = {
+            instagram: String(payload.instagram || '').trim(),
+            motto: String(payload.motto || '').trim(),
+            aboutTitle: String(payload.aboutTitle || '').trim(),
+            aboutBody: String(payload.aboutBody || '').trim(),
+            heroSlides: rawSlides.map((s, idx) => ({
+                id: String(s?.id || `slide-${Date.now()}-${idx}`),
+                tabTitle: String(s?.tabTitle || `Slide ${idx + 1}`).trim(),
+                kicker: String(s?.kicker || '').trim(),
+                titleTop: String(s?.titleTop || '').trim(),
+                titleAccent: String(s?.titleAccent || '').trim(),
+                desc: String(s?.desc || '').trim(),
+                bg: persistMedia(s?.bg) || '',
+                igUrl: String(s?.igUrl || '').trim(),
+                igLabel: String(s?.igLabel || '').trim(),
+            })),
+        };
+        await saveSystemNews('SYSTEM_SITE_CONFIG', academiaId, sedeId, sanitized);
+        res.status(200).json({
+            ...sanitized,
+            heroSlides: sanitized.heroSlides.map((s) => ({ ...s, bg: slimMedia(s.bg) })),
+        });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
 // Students with automatic background sync
 app.get('/api/students', async (req, res) => {
     try {
@@ -1935,6 +2073,27 @@ app.post('/api/webhooks', async (req, res) => {
             }
             if (metaSede && metaSede !== sedeId) {
                 console.warn(`Webhook ${paymentId}: metadata sede ${metaSede} != query sede ${sedeId}`);
+                return;
+            }
+
+            // Confirmación automática de inscripciones a EVENTOS (externos y alumnos de la academia)
+            if ((externalRef && externalRef.startsWith('event:')) || payDetails.metadata?.type === 'event') {
+                const parts = String(externalRef || '').split(':');
+                const evId = payDetails.metadata?.event_id || parts[1];
+                const regId = payDetails.metadata?.registration_id || parts[2];
+                if (evId && regId) {
+                    const { error: evUpdErr } = await supabase
+                        .from('event_registrations')
+                        .update({ status: 'paid', method: 'Mercado Pago' })
+                        .eq('id', regId)
+                        .eq('event_id', evId)
+                        .eq('academia_id', academiaId);
+                    if (evUpdErr) {
+                        console.error(`[WEBHOOK EVENT ERROR] reg=${regId}:`, evUpdErr.message);
+                    } else {
+                        console.log(`[WEBHOOK EVENT] Inscripción ${regId} (evento ${evId}, academia ${academiaId}) confirmada como pagada vía Mercado Pago (${paymentId}).`);
+                    }
+                }
                 return;
             }
 
@@ -3869,6 +4028,9 @@ function ageFromBirth(iso) {
 }
 
 function mapEvent(row, registered = 0) {
+    const rawCats = Array.isArray(row.categories) ? row.categories : [];
+    const cfg = rawCats.find((c) => c && typeof c === 'object' && c._config);
+    const categories = rawCats.filter((c) => !(c && typeof c === 'object' && c._config));
     return {
         id: row.id,
         slug: row.slug,
@@ -3887,7 +4049,8 @@ function mapEvent(row, registered = 0) {
         ticketPrice: Number(row.ticket_price) || 0,
         ticketCapacity: row.ticket_capacity == null ? null : Number(row.ticket_capacity),
         status: row.status || 'draft',
-        categories: Array.isArray(row.categories) ? row.categories : [],
+        requireCategory: cfg ? Boolean(cfg.requireCategory) : false,
+        categories,
         createdAt: row.created_at,
         registered,
     };
@@ -3944,7 +4107,16 @@ function eventPayload(body, existing) {
             ? (existing?.ticket_capacity ?? null)
             : (body.ticketCapacity === '' || body.ticket_capacity === '' || body.ticketCapacity == null && body.ticket_capacity == null ? null : Number(body.ticketCapacity ?? body.ticket_capacity)),
         status: body.status === 'published' || body.status === 'draft' ? body.status : (existing?.status || 'draft'),
-        categories: Array.isArray(body.categories) ? body.categories : (existing?.categories || []),
+        categories: (() => {
+            const existingRaw = Array.isArray(existing?.categories) ? existing.categories : [];
+            const existingCfg = existingRaw.find((c) => c && typeof c === 'object' && c._config);
+            const baseCats = (Array.isArray(body.categories) ? body.categories : existingRaw)
+                .filter((c) => !(c && typeof c === 'object' && c._config));
+            const requireCategory = body.requireCategory === undefined
+                ? Boolean(existingCfg?.requireCategory)
+                : Boolean(body.requireCategory);
+            return [{ _config: true, requireCategory }, ...baseCats];
+        })(),
     };
 }
 
@@ -4077,6 +4249,71 @@ function normalizeDocument(raw) {
     return String(raw || '').replace(/[^0-9kK]/g, '').toUpperCase();
 }
 
+async function createEventCheckoutPreference(event, registration, brand, req) {
+    const amount = Number(registration.amount || 0);
+    if (amount <= 0) return { checkoutUrl: null, mpConfigured: false };
+    try {
+        const { data: sedes } = await supabase
+            .from('sedes')
+            .select('id')
+            .eq('academia_id', event.academia_id)
+            .order('id', { ascending: true })
+            .limit(1);
+        const targetSedeId = sedes?.[0]?.id || null;
+        if (!targetSedeId) return { checkoutUrl: null, mpConfigured: false };
+
+        const mpClient = await getMPClientForSede(targetSedeId, event.academia_id);
+        if (!mpClient) return { checkoutUrl: null, mpConfigured: false };
+
+        const { data: acRow } = await supabase
+            .from('academias')
+            .select('mp_pass_fee')
+            .eq('id', event.academia_id)
+            .maybeSingle();
+        const unitPrice = acRow?.mp_pass_fee !== false ? calculateSurcharge(amount).chargeAmount : amount;
+
+        const baseOrigin = (brand.origin || process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
+        const returnBase = `${baseOrigin}/evento/${encodeURIComponent(event.slug)}`;
+        const webhookUrl = `${process.env.BACKEND_URL || `http://localhost:${PORT}`}/api/webhooks?sede_id=${targetSedeId}`;
+
+        const preference = new Preference(mpClient);
+        const result = await preference.create({
+            body: {
+                items: [
+                    {
+                        id: registration.id,
+                        title: `${event.title} · ${brand.name} (${registration.name})`,
+                        quantity: 1,
+                        currency_id: 'CLP',
+                        unit_price: unitPrice,
+                    },
+                ],
+                payer: registration.email ? { email: registration.email } : undefined,
+                external_reference: `event:${event.id}:${registration.id}`,
+                metadata: {
+                    type: 'event',
+                    event_id: event.id,
+                    registration_id: registration.id,
+                    academia_id: event.academia_id,
+                    sede_id: targetSedeId,
+                    kind: registration.kind,
+                },
+                back_urls: {
+                    success: `${returnBase}?pago=ok&reg=${encodeURIComponent(registration.id)}`,
+                    failure: `${returnBase}?pago=error&reg=${encodeURIComponent(registration.id)}`,
+                    pending: `${returnBase}?pago=pendiente&reg=${encodeURIComponent(registration.id)}`,
+                },
+                auto_return: 'approved',
+                notification_url: webhookUrl,
+            },
+        });
+        return { checkoutUrl: result.init_point || null, mpConfigured: true, chargedAmount: unitPrice };
+    } catch (err) {
+        console.error('[EVENT CHECKOUT MP ERROR]', err.message);
+        return { checkoutUrl: null, mpConfigured: false };
+    }
+}
+
 app.post('/api/events/:id/register', async (req, res) => {
     try {
         const academiaId = await publicAcademyId(req);
@@ -4088,19 +4325,19 @@ app.post('/api/events/:id/register', async (req, res) => {
         if (event.status !== 'published') return res.status(400).json({ error: 'El evento aún no está publicado.' });
         const brand = await getAcademyBrand(event.academia_id, req);
 
-        const kind = req.body.kind === 'student' ? 'student' : (req.body.kind === 'spectator' ? 'spectator' : 'guest');
+        let kind = req.body.kind === 'student' ? 'student' : (req.body.kind === 'spectator' ? 'spectator' : 'guest');
         const { data: existingRegs } = await supabase.from('event_registrations').select('id, kind, document_id').eq('event_id', event.id);
         const athleteCount = (existingRegs || []).filter((r) => r.kind !== 'spectator').length;
         const ticketCount = (existingRegs || []).filter((r) => r.kind === 'spectator').length;
 
         if (kind !== 'spectator' && event.capacity && athleteCount >= event.capacity) {
-            return res.status(400).json({ error: 'Cupos de competencia agotados.' });
+            return res.status(400).json({ error: 'Cupos agotados.' });
         }
         if (kind === 'spectator' && event.ticket_capacity && ticketCount >= Number(event.ticket_capacity)) {
             return res.status(400).json({ error: 'Entradas de asistente agotadas.' });
         }
 
-        const studentId = kind === 'student' ? String(req.body.studentId || '') : '';
+        let studentId = kind === 'student' ? String(req.body.studentId || '') : '';
         const email = String(req.body.email || '').trim().toLowerCase();
         const name = String(req.body.name || '').trim();
         const documentId = String(req.body.documentId || '').trim();
@@ -4137,7 +4374,23 @@ app.post('/api/events/:id/register', async (req, res) => {
             };
             const { data, error } = await supabase.from('event_registrations').insert(row).select('*').single();
             if (error) throw error;
-            return res.status(201).json(mapRegistration(data));
+            const mp = paidEvent ? await createEventCheckoutPreference(event, data, brand, req) : { checkoutUrl: null, mpConfigured: false };
+            return res.status(201).json({ ...mapRegistration(data), ...mp });
+        }
+
+        // Auto-vincular si el correo corresponde a un alumno activo de esta academia
+        if (!studentId && email) {
+            const { data: matchedStudent } = await supabase
+                .from('students')
+                .select('id')
+                .eq('academia_id', event.academia_id)
+                .ilike('email', email)
+                .limit(1)
+                .maybeSingle();
+            if (matchedStudent?.id) {
+                studentId = String(matchedStudent.id);
+                kind = 'student';
+            }
         }
 
         if (studentId) {
@@ -4148,12 +4401,16 @@ app.post('/api/events/:id/register', async (req, res) => {
             if (dup) return res.status(400).json({ error: 'Este correo ya está inscrito.' });
         }
 
+        const evCfg = mapEvent(event, 0);
         const birthDate = req.body.birthDate || '';
         const ibjjf = calculateIBJJFCategory(birthDate, req.body.weight, req.body.gender, req.body.belt || 'WHITE');
-        if (!ibjjf.ready) {
-            return res.status(400).json({ error: 'Para calcular la categoría hacen falta fecha de nacimiento, peso, género y cinturón.' });
+        if (evCfg.requireCategory && !ibjjf.ready) {
+            return res.status(400).json({ error: 'Este evento requiere fecha de nacimiento, peso, género y cinturón para calcular tu categoría.' });
         }
+        const categoryName = ibjjf.ready ? ibjjf.fullCategoryString : 'Participante';
         const amount = Number(event.price || 0);
+        const paidEvent = event.paid !== false && amount > 0;
+        const externalAcademy = String(req.body.academy || '').trim();
         const row = {
             id: `er${Date.now()}`,
             academia_id: event.academia_id,
@@ -4165,20 +4422,21 @@ app.post('/api/events/:id/register', async (req, res) => {
             phone: String(req.body.phone || '').trim(),
             document_id: documentId,
             birth_date: birthDate,
-            age: ibjjf.age,
+            age: ibjjf.age || null,
             weight: req.body.weight ? Number(req.body.weight) : null,
             gender: req.body.gender || '',
             belt: req.body.belt || '',
-            academy: kind === 'guest' ? String(req.body.academy || '').trim() : brand.name,
-            category_id: ibjjf.fullCategoryString,
-            category_name: ibjjf.fullCategoryString,
+            academy: kind === 'guest' ? (externalAcademy || 'Academia externa') : brand.name,
+            category_id: ibjjf.ready ? ibjjf.fullCategoryString : 'participante',
+            category_name: categoryName,
             amount,
-            status: event.paid === false ? 'paid' : 'pending',
-            method: req.body.method || (event.paid === false ? 'Gratis' : 'Transferencia'),
+            status: paidEvent ? 'pending' : 'paid',
+            method: req.body.method || (paidEvent ? 'Mercado Pago' : 'Gratis'),
         };
         const { data, error } = await supabase.from('event_registrations').insert(row).select('*').single();
         if (error) throw error;
-        res.status(201).json(mapRegistration(data));
+        const mp = paidEvent ? await createEventCheckoutPreference(event, data, brand, req) : { checkoutUrl: null, mpConfigured: false };
+        res.status(201).json({ ...mapRegistration(data), ...mp });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }

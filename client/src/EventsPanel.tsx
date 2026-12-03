@@ -231,6 +231,12 @@ export default function EventsPanel({ apiUrl }: Props) {
                   <option value="0">Gratis</option>
                 </select>
               </label>
+              <label className="span-all">Categoría de competencia (peso, cinturón, edad)
+                <select value={draft.requireCategory ? '1' : '0'} onChange={(e) => setField('requireCategory', e.target.value === '1')}>
+                  <option value="0">Opcional (seminarios, clínicas o eventos abiertos)</option>
+                  <option value="1">Obligatoria (torneos y competencias por categoría IBJJF)</option>
+                </select>
+              </label>
             </div>
             {draft.date && <p className="ev-when">{formatEventWhen(draft)}</p>}
           </div>
@@ -239,58 +245,82 @@ export default function EventsPanel({ apiUrl }: Props) {
         {tab === 'inscritos' && draft.id && (
           <div className="ev-body">
             <div className="ev-stats">
-              <div className="ev-stat"><b>{regs.length}</b><span>Total</span></div>
-              <div className="ev-stat"><b>{grouped.students.length}</b><span>Alumnos</span></div>
-              <div className="ev-stat"><b>{grouped.guests.length}</b><span>Invitados</span></div>
-              <div className="ev-stat"><b>{grouped.spectators.length}</b><span>Asistentes</span></div>
+              <div className="ev-stat"><b>{regs.length}</b><span>Total inscritos</span></div>
+              <div className="ev-stat"><b>{grouped.students.length}</b><span>De la academia</span></div>
+              <div className="ev-stat"><b>{grouped.guests.length}</b><span>Otras academias</span></div>
+              <div className="ev-stat"><b>{regs.filter((r) => r.status === 'paid').length}</b><span>Confirmados</span></div>
+              <div className="ev-stat">
+                <b>{formatCLP(regs.filter((r) => r.status === 'paid').reduce((sum, r) => sum + (Number(r.amount) || 0), 0))}</b>
+                <span>Recaudado</span>
+              </div>
             </div>
-            <p className="ev-when">La categoría IBJJF se calcula sola al inscribirse (edad, peso, género y cinturón).</p>
             <div className="ev-filters">
               {(['all', 'student', 'guest', 'spectator', 'paid', 'pending'] as const).map((f) => (
                 <button key={f} type="button" className={filter === f ? 'is-on' : ''} onClick={() => setFilter(f)}>
-                  {f === 'all' ? 'Todos' : f === 'student' ? 'Alumnos' : f === 'guest' ? 'Invitados' : f === 'spectator' ? 'Asistentes' : f === 'paid' ? 'Pagados' : 'Pendientes'}
+                  {f === 'all'
+                    ? 'Todos'
+                    : f === 'student'
+                      ? 'Alumnos de la academia'
+                      : f === 'guest'
+                        ? 'Otras academias'
+                        : f === 'spectator'
+                          ? 'Asistentes'
+                          : f === 'paid'
+                            ? 'Confirmados'
+                            : 'Pendientes'}
                 </button>
               ))}
             </div>
-            <div className="ev-cats">
-              {Object.entries(grouped.byCategory).sort((a, b) => b[1].length - a[1].length).map(([name, list]) => (
-                <button key={name} type="button" className={catFilter === name ? 'is-on' : ''} onClick={() => setCatFilter(catFilter === name ? '' : name)}>
-                  <b>{list.length}</b>
-                  <span>{name}</span>
-                </button>
-              ))}
-            </div>
+            {Object.keys(grouped.byCategory).length > 1 && (
+              <div className="ev-cats">
+                {Object.entries(grouped.byCategory).sort((a, b) => b[1].length - a[1].length).map(([name, list]) => (
+                  <button key={name} type="button" className={catFilter === name ? 'is-on' : ''} onClick={() => setCatFilter(catFilter === name ? '' : name)}>
+                    <b>{list.length}</b>
+                    <span>{name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="ev-table-wrap">
               <table className="ev-table">
                 <thead>
                   <tr>
-                    <th>Nombre</th>
-                    <th>Tipo</th>
-                    <th>Categoría / RUT</th>
-                    <th>Edad</th>
-                    <th>Estado</th>
+                    <th>Participante</th>
+                    <th>Origen / Academia</th>
+                    <th>Contacto</th>
+                    <th>Estado y pago</th>
                     <th></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {shown.length === 0 && <tr><td colSpan={6}>Sin inscritos en este filtro.</td></tr>}
+                  {shown.length === 0 && <tr><td colSpan={5}>Sin inscritos en este filtro.</td></tr>}
                   {shown.map((r) => (
                     <tr key={r.id}>
                       <td>
                         <strong>{r.name}</strong>
-                        <div className="ev-sub">{r.academy || r.email}</div>
+                        <div className="ev-sub">{r.kind === 'spectator' ? `RUT ${r.documentId || '—'}` : (r.categoryName || 'Participante')}</div>
                       </td>
-                      <td>{r.kind === 'student' ? 'Alumno' : r.kind === 'spectator' ? 'Asistente' : 'Invitado'}</td>
-                      <td>{r.kind === 'spectator' ? (r.documentId || '—') : r.categoryName}</td>
-                      <td>{r.age ?? '—'}</td>
+                      <td>
+                        <span className={`ev-pill${r.kind === 'student' ? '' : ' warn'}`} style={{ marginBottom: 4, display: 'inline-block' }}>
+                          {r.kind === 'student' ? 'Alumno academia' : r.kind === 'spectator' ? 'Asistente' : 'Externo'}
+                        </span>
+                        <div className="ev-sub">{r.academy || (r.kind === 'student' ? 'Miembro del club' : 'Otra academia')}</div>
+                      </td>
+                      <td>
+                        <div className="ev-sub">{r.email || '—'}</div>
+                        <div className="ev-sub">{r.phone || r.documentId || '—'}</div>
+                      </td>
                       <td>
                         <span className={`ev-pill${r.status === 'paid' ? '' : ' warn'}`}>
-                          {r.status === 'paid' ? `Pagado · ${formatCLP(r.amount)}` : `Pendiente · ${formatCLP(r.amount)}`}
+                          {r.status === 'paid'
+                            ? `Confirmado · ${formatCLP(r.amount)}`
+                            : `Pendiente · ${formatCLP(r.amount)}`}
                         </span>
+                        <div className="ev-sub">{r.method || 'Mercado Pago'}</div>
                       </td>
                       <td>
                         {r.status !== 'paid' && (
-                          <button type="button" className="ev-btn ghost" onClick={() => markPaid(r)}>Marcar pagado</button>
+                          <button type="button" className="ev-btn ghost" onClick={() => markPaid(r)}>Confirmar pago</button>
                         )}
                       </td>
                     </tr>

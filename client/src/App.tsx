@@ -1890,10 +1890,10 @@ const App: React.FC = () => {
         <AnimatePresence mode="wait">
           <motion.div
             key={isAppDiscover ? 'brand-dp' : `brand-${publicAcademy?.slug || 'demo'}`}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -12 }}
-            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+            initial={{ opacity: 0, x: -38, scale: 0.92, filter: 'blur(10px)' }}
+            animate={{ opacity: 1, x: 0, scale: 1, filter: 'blur(0px)' }}
+            exit={{ opacity: 0, x: -48, scale: 0.88, filter: 'blur(12px)' }}
+            transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
             style={{ 
               width: window.innerWidth < 1024 ? '100%' : '45%', 
               padding: window.innerWidth < 1024 ? '3rem 2rem 1rem' : '6rem 8rem', 
@@ -1939,10 +1939,10 @@ const App: React.FC = () => {
             {_isAppMode && appAuthStep === 'email' && (
               <motion.div
                 key="app-step-email"
-                initial={{ opacity: 0, y: 16, scale: 0.98 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -16, scale: 0.98 }}
-                transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                initial={{ opacity: 0, x: 42, scale: 0.92, filter: 'blur(8px)' }}
+                animate={{ opacity: 1, x: 0, scale: 1, filter: 'blur(0px)' }}
+                exit={{ opacity: 0, x: 48, scale: 0.88, filter: 'blur(10px)' }}
+                transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
                 className="glass"
                 style={{
                   width: '100%',

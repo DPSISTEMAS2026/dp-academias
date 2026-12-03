@@ -14,6 +14,7 @@ import {
     attachAuth,
     requireAcademyAuth,
     signToken,
+    verifyToken,
     academyByHostOrSlug,
     academyForLogin,
     demoAcademySlug,
@@ -1840,6 +1841,17 @@ app.post('/api/checkout', async (req, res) => {
         const preference = new Preference(mpClient);
         const webhookUrl = `${getBackendPublicUrl(req)}/api/webhooks?sede_id=${targetSedeId || ''}`;
         const returnOrigin = getReturnSiteUrl(req, brand);
+        const primaryStudentId = isGroup ? String(students[0].id) : String(student.id);
+        const returnToken = signToken(
+            {
+                purpose: 'mp_return',
+                academia_id: academiaId,
+                sede_id: targetSedeId,
+                student_id: primaryStudentId,
+            },
+            2
+        );
+        const rtParam = encodeURIComponent(returnToken);
         const result = await preference.create({
             body: {
                 items: items,
@@ -1849,9 +1861,9 @@ app.post('/api/checkout', async (req, res) => {
                 external_reference: isGroup ? students.map(s => s.id).join(',') : student.id.toString(),
                 metadata: { academia_id: academiaId, sede_id: targetSedeId },
                 back_urls: {
-                    success: `${returnOrigin}/?payment=success`,
-                    failure: `${returnOrigin}/?payment=failure`,
-                    pending: `${returnOrigin}/?payment=pending`
+                    success: `${returnOrigin}/?payment=success&rt=${rtParam}`,
+                    failure: `${returnOrigin}/?payment=failure&rt=${rtParam}`,
+                    pending: `${returnOrigin}/?payment=pending&rt=${rtParam}`
                 },
                 auto_return: "approved",
                 notification_url: webhookUrl
@@ -2352,77 +2364,122 @@ app.post('/api/webhooks', async (req, res) => {
     }
 });
 
-// Confirmación inmediata al volver de Mercado Pago (?payment=success&payment_id=...)
+// Confirmación inmediata + restauración de sesión al volver de Mercado Pago (?payment=success&payment_id=...&rt=...)
 app.post('/api/payments/confirm-return', async (req, res) => {
     try {
-        const academiaId = academyIdOr401(req, res);
-        if (!academiaId) return;
-        const paymentId = String(req.body?.paymentId || req.body?.collectionId || '').trim();
-        if (!paymentId) return res.status(400).json({ error: 'paymentId requerido' });
+        let academiaId = req.auth?.academiaId || null;
+        let returnStudentId = null;
+        let returnSedeId = req.body?.sedeId ? Number(req.body.sedeId) : null;
 
-        const requestedSede = req.body?.sedeId ? Number(req.body.sedeId) : null;
-        const targetSedeId = requestedSede || await resolveSedeForAcademy(req, academiaId);
-        if (!targetSedeId) return res.status(403).json({ error: 'Sede no pertenece a esta academia.' });
-
-        const mpClient = await getMPClientForSede(targetSedeId, academiaId);
-        if (!mpClient) return res.status(400).json({ error: 'Mercado Pago no configurado para esta sede.' });
-
-        const mpPayment = new Payment(mpClient);
-        const payDetails = await mpPayment.get({ id: paymentId });
-        if (payDetails.status !== 'approved') {
-            return res.json({ confirmed: false, status: payDetails.status || 'pending' });
-        }
-
-        const metaAcademy = Number(payDetails.metadata?.academia_id || 0);
-        if (metaAcademy && metaAcademy !== academiaId) {
-            return res.status(403).json({ error: 'Pago no pertenece a esta academia.' });
-        }
-
-        const externalRef = String(payDetails.external_reference || '');
-        const studentIds = externalRef ? externalRef.split(',').map((s) => s.trim()).filter(Boolean) : [];
-        const amount = Number(payDetails.transaction_amount || 0);
-        const payDate = (payDetails.date_approved || payDetails.date_created || new Date().toISOString()).split('T')[0];
-        const historyAmount = studentIds.length > 1 ? (amount / studentIds.length) : amount;
-        const updatedStudents = [];
-
-        for (const sid of studentIds) {
-            const { data: student } = await supabase
-                .from('students')
-                .select(STUDENT_LIST_COLS)
-                .eq('id', sid)
-                .eq('academia_id', academiaId)
-                .maybeSingle();
-            if (!student) continue;
-            const history = Array.isArray(student.history) ? [...student.history] : [];
-            if (!history.some((h) => String(h.transaction_id) === String(paymentId))) {
-                history.push({
-                    date: payDate,
-                    status: 'Completado',
-                    amount: historyAmount,
-                    method: studentIds.length > 1 ? 'Mercado Pago (Familiar)' : 'Mercado Pago',
-                    transaction_id: String(paymentId),
-                });
+        const rawRt = String(req.body?.returnToken || '').trim();
+        if (rawRt) {
+            const decoded = verifyToken(rawRt);
+            if (decoded && decoded.purpose === 'mp_return' && decoded.academia_id) {
+                academiaId = Number(decoded.academia_id);
+                returnStudentId = decoded.student_id ? String(decoded.student_id) : null;
+                if (!returnSedeId && decoded.sede_id) returnSedeId = Number(decoded.sede_id);
             }
-            const nextFicha = student.ficha && typeof student.ficha === 'object'
-                ? { ...student.ficha, enrollmentPaid: true }
-                : { enrollmentPaid: true };
-            const { data: upd } = await supabase
-                .from('students')
-                .update({
-                    history,
-                    ispaid: true,
-                    lastpaymentdate: payDate,
-                    lastpaymentmonth: payDate.substring(0, 7),
-                    ficha: nextFicha,
-                })
-                .eq('id', student.id)
-                .eq('academia_id', academiaId)
-                .select(STUDENT_LIST_COLS)
-                .single();
-            if (upd) updatedStudents.push(formatStudent(upd));
+        }
+        if (!academiaId) return res.status(401).json({ error: 'Sesión requerida' });
+
+        const paymentId = String(req.body?.paymentId || req.body?.collectionId || '').trim();
+        const targetSedeId = returnSedeId || await resolveSedeForAcademy(req, academiaId);
+        const updatedStudents = [];
+        let confirmed = false;
+
+        if (paymentId && targetSedeId) {
+            const mpClient = await getMPClientForSede(targetSedeId, academiaId);
+            if (mpClient) {
+                try {
+                    const mpPayment = new Payment(mpClient);
+                    const payDetails = await mpPayment.get({ id: paymentId });
+                    if (payDetails.status === 'approved') {
+                        const metaAcademy = Number(payDetails.metadata?.academia_id || 0);
+                        if (!metaAcademy || metaAcademy === academiaId) {
+                            const externalRef = String(payDetails.external_reference || '');
+                            const studentIds = externalRef ? externalRef.split(',').map((s) => s.trim()).filter(Boolean) : [];
+                            const amount = Number(payDetails.transaction_amount || 0);
+                            const payDate = (payDetails.date_approved || payDetails.date_created || new Date().toISOString()).split('T')[0];
+                            const historyAmount = studentIds.length > 1 ? (amount / studentIds.length) : amount;
+
+                            for (const sid of studentIds) {
+                                const { data: student } = await supabase
+                                    .from('students')
+                                    .select(STUDENT_LIST_COLS)
+                                    .eq('id', sid)
+                                    .eq('academia_id', academiaId)
+                                    .maybeSingle();
+                                if (!student) continue;
+                                const history = Array.isArray(student.history) ? [...student.history] : [];
+                                if (!history.some((h) => String(h.transaction_id) === String(paymentId))) {
+                                    history.push({
+                                        date: payDate,
+                                        status: 'Completado',
+                                        amount: historyAmount,
+                                        method: studentIds.length > 1 ? 'Mercado Pago (Familiar)' : 'Mercado Pago',
+                                        transaction_id: String(paymentId),
+                                    });
+                                }
+                                const nextFicha = student.ficha && typeof student.ficha === 'object'
+                                    ? { ...student.ficha, enrollmentPaid: true }
+                                    : { enrollmentPaid: true };
+                                const { data: upd } = await supabase
+                                    .from('students')
+                                    .update({
+                                        history,
+                                        ispaid: true,
+                                        lastpaymentdate: payDate,
+                                        lastpaymentmonth: payDate.substring(0, 7),
+                                        ficha: nextFicha,
+                                    })
+                                    .eq('id', student.id)
+                                    .eq('academia_id', academiaId)
+                                    .select(STUDENT_LIST_COLS)
+                                    .single();
+                                if (upd) updatedStudents.push(formatStudent(upd));
+                            }
+                            confirmed = true;
+                        }
+                    }
+                } catch (mpErr) {
+                    console.warn('[CONFIRM-RETURN MP FETCH]:', mpErr.message);
+                }
+            }
         }
 
-        res.json({ confirmed: true, status: 'approved', students: updatedStudents });
+        // Restaurar sesión del alumno si viene con returnToken (ej. al volver desde la app de Mercado Pago en móvil)
+        let restoredSession = null;
+        if (returnStudentId) {
+            const existing = updatedStudents.find((s) => String(s.id) === returnStudentId);
+            let stFormatted = existing || null;
+            if (!stFormatted) {
+                const { data: stRow } = await supabase
+                    .from('students')
+                    .select(STUDENT_LIST_COLS)
+                    .eq('id', returnStudentId)
+                    .eq('academia_id', academiaId)
+                    .maybeSingle();
+                if (stRow) stFormatted = formatStudent(stRow);
+            }
+            if (stFormatted) {
+                const freshToken = signToken({
+                    role: 'student',
+                    academia_id: academiaId,
+                    sede_id: stFormatted.sedeId || targetSedeId || null,
+                    student_id: stFormatted.id,
+                    email: stFormatted.email,
+                });
+                restoredSession = { token: freshToken, student: stFormatted };
+                if (stFormatted.isPaid) confirmed = true;
+            }
+        }
+
+        res.json({
+            confirmed,
+            status: confirmed ? 'approved' : 'pending',
+            students: updatedStudents,
+            ...(restoredSession ? { token: restoredSession.token, student: restoredSession.student } : {}),
+        });
     } catch (error) {
         console.error('[CONFIRM-RETURN ERROR]:', error.message);
         res.status(500).json({ error: error.message });

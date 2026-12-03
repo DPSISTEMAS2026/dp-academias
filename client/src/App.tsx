@@ -1,5 +1,6 @@
 // Version: 1.0.1 - Automatic Sync Implemented
 import React, { Suspense, useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Users,
   CreditCard,
@@ -1481,6 +1482,7 @@ const App: React.FC = () => {
   };
 
   const handleDiscoverAcademy = async () => {
+    if (isDiscovering) return;
     const cleanEmail = authEmail.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) {
       setDiscoverError('Ingresa un correo electrónico válido.');
@@ -1872,11 +1874,13 @@ const App: React.FC = () => {
       : (isTenantAcademy(publicAcademy) ? publicAcademy.name : 'DP Sistemas y Automatizaciones');
     const rawTenantColor = (isTenantAcademy(publicAcademy) ? publicAcademy.color : '') || '';
     const isDarkAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && (
-      ['#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#09090b', '#000000', '#111111'].includes(rawTenantColor.toLowerCase())
+      ['#b82626', '#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#09090b', '#000000', '#111111'].includes(rawTenantColor.toLowerCase())
       || publicAcademy.slug.toLowerCase().includes('northside')
     );
-    const authAccent = isDarkAuth && ['#dc2626', '#d91e18'].includes(rawTenantColor.toLowerCase())
-      ? '#B82626'
+    const authAccent = isDarkAuth
+      ? (['#b82626', '#dc2626', '#b91c1c', '#d91e18'].includes(rawTenantColor.toLowerCase()) || publicAcademy?.slug?.toLowerCase().includes('northside')
+          ? '#B82626'
+          : (rawTenantColor || '#B82626'))
       : 'var(--logo-green)';
     const authTransition = 'background 0.65s cubic-bezier(0.22, 1, 0.36, 1), color 0.5s ease, border-color 0.5s ease, box-shadow 0.5s ease';
     const authPageBg = isDarkAuth ? '#040406' : '#ffffff';
@@ -1913,56 +1917,27 @@ const App: React.FC = () => {
           <div style={{ position: 'absolute', bottom: '12%', right: '10%', width: '360px', height: '360px', background: authAccent, filter: 'blur(130px)', borderRadius: '50%', opacity: 0.65, transition: 'background 0.6s ease' }} />
         </div>
 
-        {/* Cortina cinemática de transición DP → Academia (100% GPU transform, sin clip-path para evitar freeze en iOS/móvil) */}
-        {morphAcademy && (
-          <motion.div
+        {/* Cortina cinemática de transición DP → Academia (Portal + CSS @keyframes 100% GPU, imposible de trabar en móvil) */}
+        {morphAcademy && typeof document !== 'undefined' && createPortal(
+          <div
             key={`curtain-${morphAcademy.slug}`}
-            initial={{ x: '105%', opacity: 1 }}
-            animate={
-              morphPhase === 'dismantle'
-                ? { x: '0%', opacity: 1 }
-                : { x: '-105%', opacity: 0.98 }
-            }
-            transition={{ duration: 0.4, ease: [0.76, 0, 0.24, 1] }}
+            className="dp-morph-curtain"
             style={{
-              position: 'fixed',
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              width: '100vw',
-              height: '100dvh',
-              zIndex: 99999,
               background: morphAcademy.slug === 'northsidefightclub'
                 ? 'linear-gradient(135deg, #050507 0%, #17090b 65%, #B82626 100%)'
                 : `linear-gradient(135deg, #050811 0%, ${morphAcademy.color || '#006970'} 100%)`,
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '1rem',
-              pointerEvents: 'none',
-              willChange: 'transform',
-              WebkitTransform: 'translateZ(0)',
             }}
           >
-            <motion.img
+            <img
               src={academyLogoSrc(morphAcademy, API_URL)}
               alt={morphAcademy.name || ''}
-              initial={{ scale: 0.72, opacity: 0, y: 16 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-              style={{ width: '132px', height: '132px', objectFit: 'contain', filter: 'drop-shadow(0 20px 45px rgba(0,0,0,0.65))' }}
+              className="dp-morph-curtain-logo"
             />
-            <motion.span
-              initial={{ opacity: 0, letterSpacing: '0.4em', y: 10 }}
-              animate={{ opacity: 1, letterSpacing: '0.22em', y: 0 }}
-              transition={{ duration: 0.32, delay: 0.05 }}
-              style={{ color: '#ffffff', fontWeight: 900, fontSize: '0.9rem', textTransform: 'uppercase', textAlign: 'center', padding: '0 1.5rem' }}
-            >
+            <span className="dp-morph-curtain-name">
               {morphAcademy.name}
-            </motion.span>
-          </motion.div>
+            </span>
+          </div>,
+          document.body
         )}
 
         {/* Left Side: Branding (desarme y armado pieza por pieza) */}

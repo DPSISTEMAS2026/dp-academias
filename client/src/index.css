@@ -779,3 +779,87 @@ body.modal-open {
   overflow: hidden !important;
 }
 
+/* Pure CSS GPU-composited curtain sweep for DP -> Academy login morph (never stalls on iOS/Android) */
+.dp-morph-curtain {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  z-index: 2147483000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  pointer-events: none;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  animation: dp-curtain-sweep 0.92s cubic-bezier(0.76, 0, 0.24, 1) forwards;
+}
+
+.dp-morph-curtain-logo {
+  width: 132px;
+  height: 132px;
+  object-fit: contain;
+  filter: drop-shadow(0 20px 45px rgba(0, 0, 0, 0.65));
+  animation: dp-curtain-logo 0.92s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.dp-morph-curtain-name {
+  color: #ffffff;
+  font-weight: 900;
+  font-size: 0.9rem;
+  text-transform: uppercase;
+  text-align: center;
+  padding: 0 1.5rem;
+  letter-spacing: 0.22em;
+  animation: dp-curtain-logo 0.92s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes dp-curtain-sweep {
+  0% {
+    transform: translate3d(105%, 0, 0);
+    opacity: 1;
+  }
+  38% {
+    transform: translate3d(0%, 0, 0);
+    opacity: 1;
+  }
+  56% {
+    transform: translate3d(0%, 0, 0);
+    opacity: 1;
+  }
+  98% {
+    transform: translate3d(-105%, 0, 0);
+    opacity: 0.98;
+  }
+  100% {
+    transform: translate3d(-110%, 0, 0);
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+@keyframes dp-curtain-logo {
+  0% {
+    transform: translate3d(0, 18px, 0) scale(0.74);
+    opacity: 0;
+  }
+  34% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  64% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, -14px, 0) scale(0.92);
+    opacity: 0;
+  }
+}
+
+

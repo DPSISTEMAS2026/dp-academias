@@ -207,6 +207,10 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
   const [cmsProducts, setCmsProducts] = useState<CmsProductsPayload>({ enabled: false, whatsapp: '', items: [] });
   const [cmsSiteConfig, setCmsSiteConfig] = useState<CmsSiteConfig>({});
   const [productIdx, setProductIdx] = useState(0);
+  const [mobileDayIdx, setMobileDayIdx] = useState(() => {
+    const jsDay = new Date().getDay(); // 0=Dom, 1=Lun .. 6=Sab
+    return jsDay >= 1 && jsDay <= 6 ? jsDay - 1 : 0;
+  });
 
   const rawAccent = academy.color || '#B82626';
   const accent = ['#dc2626', '#d91e18'].includes(rawAccent.toLowerCase()) ? '#B82626' : rawAccent;
@@ -733,9 +737,25 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
             </a>
           </div>
 
+          {/* Selector compacto por día en móvil (evita scroll largo) */}
+          <div className="ns-mobile-days" role="tablist" aria-label="Días de la semana">
+            {WEEKLY_SCHEDULE.map((d, idx) => (
+              <button
+                key={d.day}
+                type="button"
+                role="tab"
+                aria-selected={idx === mobileDayIdx}
+                className={`ns-mobile-day-btn${idx === mobileDayIdx ? ' is-active' : ''}`}
+                onClick={() => setMobileDayIdx(idx)}
+              >
+                {d.day.slice(0, 3)}
+              </button>
+            ))}
+          </div>
+
           <div className="ns-schedule-board">
-            {WEEKLY_SCHEDULE.map((d) => (
-              <div key={d.day} className="ns-day-col">
+            {WEEKLY_SCHEDULE.map((d, idx) => (
+              <div key={d.day} className={`ns-day-col${idx === mobileDayIdx ? ' is-mobile-active' : ''}`}>
                 <div className="ns-day-head">{d.day}</div>
                 <div className="ns-day-body">
                   {d.classes.map((c) => (

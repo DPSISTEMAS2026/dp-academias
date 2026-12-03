@@ -5168,6 +5168,7 @@ const App: React.FC = () => {
           selectedStudent && (
             <StudentFile
               student={selectedStudent}
+              academySlug={publicAcademy?.slug}
               isMobile={isMobile}
               role={role}
               sedes={sedes}

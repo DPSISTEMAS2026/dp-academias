@@ -32,6 +32,7 @@ type Props = {
   onDelete: () => void;
   allowDelete?: boolean;
   onManualPay: (student: Student) => void;
+  academySlug?: string;
 };
 
 const TABS: { id: Tab; label: string }[] = [
@@ -46,6 +47,19 @@ const DEMO_PLANS = [
   { value: '3', label: 'Plan 3 clases' },
   { value: 'Ilimitado', label: 'Plan Libre' },
 ];
+
+const NORTHSIDE_PLANS = [
+  { value: 'BJJ', label: 'Brazilian Jiu-Jitsu (BJJ) — $40.000', fee: 40000 },
+  { value: 'MMA', label: 'Artes Marciales Mixtas (MMA) — $40.000', fee: 40000 },
+  { value: 'BJJ + MMA', label: 'Ambas Disciplinas (BJJ + MMA) — $60.000', fee: 60000 },
+];
+
+function normalizeNorthsidePlan(raw?: string | number | null): string {
+  const s = String(raw || '').toLowerCase();
+  if ((s.includes('bjj') && s.includes('mma')) || s.includes('ambas')) return 'BJJ + MMA';
+  if (s.includes('mma')) return 'MMA';
+  return 'BJJ';
+}
 
 export default function StudentFile({
   student,
@@ -70,7 +84,9 @@ export default function StudentFile({
   onDelete,
   allowDelete = false,
   onManualPay,
+  academySlug,
 }: Props) {
+  const isNorthside = String(academySlug || '').toLowerCase() === 'northsidefightclub';
   const [tab, setTab] = useState<Tab>('datos');
   const [draft, setDraft] = useState<Student>(student);
   const [saving, setSaving] = useState(false);
@@ -302,14 +318,37 @@ export default function StudentFile({
               </div>
               {isAdmin && (
                 <div className="sf-grid">
-                  <label>
-                    Plan
-                    <select value={String(draft.plan || '3')} onChange={(e) => setField('plan', e.target.value)}>
-                      {DEMO_PLANS.map((p) => (
-                        <option key={p.value} value={p.value}>{p.label}</option>
-                      ))}
-                    </select>
-                  </label>
+                  {isNorthside ? (
+                    <label>
+                      Disciplina
+                      <select
+                        value={normalizeNorthsidePlan(draft.plan || draft.discipline)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const matched = NORTHSIDE_PLANS.find((p) => p.value === val);
+                          setDraft((prev) => ({
+                            ...prev,
+                            plan: val,
+                            discipline: val,
+                            monthlyFee: matched ? matched.fee : prev.monthlyFee,
+                          }));
+                        }}
+                      >
+                        {NORTHSIDE_PLANS.map((p) => (
+                          <option key={p.value} value={p.value}>{p.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <label>
+                      Plan
+                      <select value={String(draft.plan || '3')} onChange={(e) => setField('plan', e.target.value)}>
+                        {DEMO_PLANS.map((p) => (
+                          <option key={p.value} value={p.value}>{p.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                   <label>
                     Mensualidad
                     <input type="number" value={draft.monthlyFee || 0} onChange={(e) => setField('monthlyFee', parseInt(e.target.value, 10) || 0)} />
@@ -325,10 +364,10 @@ export default function StudentFile({
                   </tr>
                 </thead>
                 <tbody>
-                  {(draft.history || []).filter((record: any) => record && !record._ficha && !record._competition_info).length === 0 && (
+                  {(draft.history || []).filter((record: any) => record && !record._ficha && !record._progress && !record._competition_info).length === 0 && (
                     <tr><td colSpan={3}>Sin pagos registrados.</td></tr>
                   )}
-                  {(draft.history || []).filter((record: any) => record && !record._ficha && !record._competition_info).map((record, idx) => (
+                  {(draft.history || []).filter((record: any) => record && !record._ficha && !record._progress && !record._competition_info).map((record, idx) => (
                     <tr key={`${record.date}-${idx}`}>
                       <td>{formatDate(record.date)}</td>
                       <td>{formatCLP(record.amount)}</td>

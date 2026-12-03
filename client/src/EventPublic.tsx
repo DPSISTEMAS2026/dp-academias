@@ -371,38 +371,88 @@ export default function EventPublic({ slug, apiUrl }: Props) {
                     )}
                   </>
                 )}
-                {error && <p className="ep-err span2">{error}</p>}
-                <button
-                  type="button"
-                  className={`ep-submit${(kind === 'spectator' ? (event.ticketPrice || 0) > 0 : event.paid) ? ' ep-submit-mp' : ''}`}
-                  disabled={
-                    sending ||
-                    (kind === 'spectator'
-                      ? (!form.name.trim() || form.documentId.replace(/[^0-9kK]/gi, '').length < 7)
-                      : event.minimalFields
-                        ? (!form.name.trim() || !form.email.trim() || !form.phone.trim() || form.documentId.replace(/[^0-9kK]/gi, '').length < 7)
-                        : (!form.name.trim() || !form.email.trim() || (kind === 'guest' && !form.academy.trim()) || (Boolean(event.requireCategory) && !cat.ready)))
+                {(() => {
+                  const missingFields: string[] = [];
+                  if (!form.name.trim()) missingFields.push('Nombre y apellido');
+                  if ((kind === 'spectator' || event.minimalFields) && form.documentId.replace(/[^0-9kK]/gi, '').length < 7) {
+                    missingFields.push('RUT válido');
                   }
-                  onClick={submit}
-                >
-                  {kind === 'spectator' ? (
-                    (event.ticketPrice || 0) > 0 ? (
-                      <>
-                        <span>Pagar entrada · {formatCLP(event.ticketPrice)}</span>
-                        <MpLogo variant="white" height={28} />
-                      </>
-                    ) : (
-                      'Reservar entrada'
-                    )
-                  ) : event.paid ? (
+                  if (kind !== 'spectator' && !form.email.trim()) missingFields.push('Correo electrónico');
+                  if (event.minimalFields && kind !== 'spectator' && !form.phone.trim()) missingFields.push('Celular / WhatsApp');
+                  if (!event.minimalFields && kind === 'guest' && !form.academy.trim()) missingFields.push('Academia de origen');
+                  if (!event.minimalFields && kind !== 'spectator' && Boolean(event.requireCategory) && !cat.ready) {
+                    missingFields.push('datos de categoría IBJJF');
+                  }
+                  const isFormIncomplete = missingFields.length > 0;
+                  const isPaidAction = kind === 'spectator' ? (event.ticketPrice || 0) > 0 : event.paid;
+                  return (
                     <>
-                      <span>Pagar e inscribirme · {formatCLP(event.price)}</span>
-                      <MpLogo variant="white" height={28} />
+                      {isFormIncomplete && (
+                        <div
+                          className="span2"
+                          style={{
+                            padding: '0.75rem 0.95rem',
+                            borderRadius: 12,
+                            background: '#fffbeb',
+                            border: '1px solid #fcd34d',
+                            color: '#92400e',
+                            fontSize: 13,
+                            fontWeight: 700,
+                            lineHeight: 1.45,
+                          }}
+                        >
+                          Rellena los datos para habilitar el pago: <span style={{ fontWeight: 900 }}>{missingFields.join(', ')}</span>.
+                        </div>
+                      )}
+                      {error && <p className="ep-err span2">{error}</p>}
+                      <button
+                        type="button"
+                        className={`ep-submit${isPaidAction && !isFormIncomplete ? ' ep-submit-mp' : ''}`}
+                        disabled={sending}
+                        style={
+                          isFormIncomplete
+                            ? {
+                                background: '#e2e8f0',
+                                color: '#475569',
+                                border: '1px solid #cbd5e1',
+                                boxShadow: 'none',
+                                cursor: 'pointer',
+                              }
+                            : undefined
+                        }
+                        onClick={() => {
+                          if (isFormIncomplete) {
+                            setError(`Rellena los datos obligatorios para habilitar el pago: ${missingFields.join(', ')}.`);
+                            return;
+                          }
+                          submit();
+                        }}
+                      >
+                        {sending ? (
+                          'Procesando…'
+                        ) : isFormIncomplete ? (
+                          <span>Rellena los datos para habilitar el pago</span>
+                        ) : kind === 'spectator' ? (
+                          (event.ticketPrice || 0) > 0 ? (
+                            <>
+                              <span>Pagar entrada · {formatCLP(event.ticketPrice)}</span>
+                              <MpLogo variant="white" height={28} />
+                            </>
+                          ) : (
+                            'Reservar entrada'
+                          )
+                        ) : event.paid ? (
+                          <>
+                            <span>Pagar e inscribirme · {formatCLP(event.price)}</span>
+                            <MpLogo variant="white" height={28} />
+                          </>
+                        ) : (
+                          'Inscribirme'
+                        )}
+                      </button>
                     </>
-                  ) : (
-                    'Inscribirme'
-                  )}
-                </button>
+                  );
+                })()}
               </div>
             </>
           )}

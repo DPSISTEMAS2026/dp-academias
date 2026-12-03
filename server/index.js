@@ -3134,11 +3134,7 @@ app.post('/api/public/students/register', async (req, res) => {
         });
 
         const todayIso = new Date().toISOString().slice(0, 10);
-        // Northside Fight Club: usuarios que se registren antes del 1 de enero de 2027 quedan Al día este mes (expira el 2027-01-01)
-        const northsideDecCourtesy = isStrictNorthside && todayIso < '2027-01-01';
-        const initialPaidProps = northsideDecCourtesy
-            ? { ispaid: true, lastpaymentmonth: '2026-12', lastpaymentdate: '2026-12-03' }
-            : { ispaid: false };
+        const initialPaidProps = { ispaid: false };
         // Switch de cobro de inscripción única ($15.000): apagado por defecto durante el ingreso masivo;
         // al activar chargeEnrollmentFee=true en SYSTEM_SITE_CONFIG, los alumnos nuevos pagarán mensualidad + inscripción una sola vez.
         let chargeEnrollmentFee = false;

@@ -3287,17 +3287,22 @@ const App: React.FC = () => {
       </div>
 
       {/* Sidebar */}
+      {(() => {
+        const isDarkSidebar = publicAcademy?.slug === 'northsidefightclub';
+        const sbAccent = isDarkSidebar ? '#B82626' : '#006970';
+        const sbActiveBg = isDarkSidebar ? 'rgba(184, 38, 38, 0.22)' : 'rgba(0,105,112,0.1)';
+        return (
       <motion.nav
         initial={{ x: -350, opacity: 0 }}
         animate={{ x: isMobile ? (isMobileMenuOpen ? 0 : '-110%') : 0, opacity: 1 }}
         transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-        className={`sidebar ${isMobileMenuOpen ? 'sidebar-open' : ''}`}
+        className={`sidebar${isDarkSidebar ? ' sidebar-dark' : ''} ${isMobileMenuOpen ? 'sidebar-open' : ''}`}
         style={{
           position: 'fixed', left: 0, top: 0, bottom: 0,
           display: 'flex', flexDirection: 'column',
           zIndex: 9999,
-          background: '#fff',
-          borderRight: '1px solid rgba(22, 22, 22, 0.08)',
+          background: isDarkSidebar ? '#0a0b0f' : '#fff',
+          borderRight: isDarkSidebar ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid rgba(22, 22, 22, 0.08)',
           overflow: 'hidden',
           padding: 0,
           pointerEvents: isMobile && !isMobileMenuOpen ? 'none' : 'auto',
@@ -3308,7 +3313,7 @@ const App: React.FC = () => {
           {isMobile && (
             <button
               onClick={() => setIsMobileMenuOpen(false)}
-              style={{ position: 'absolute', top: '1rem', right: '1rem', background: '#f8fafc', border: '1px solid rgba(22,22,22,0.08)', borderRadius: '50%', width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#161616', cursor: 'pointer', zIndex: 10 }}
+              style={{ position: 'absolute', top: '1rem', right: '1rem', background: isDarkSidebar ? '#181a22' : '#f8fafc', border: isDarkSidebar ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(22,22,22,0.08)', borderRadius: '50%', width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: isDarkSidebar ? '#ffffff' : '#161616', cursor: 'pointer', zIndex: 10 }}
             >
               <X size={18} />
             </button>
@@ -3320,21 +3325,21 @@ const App: React.FC = () => {
               alt={publicAcademy?.name || 'Academia'}
               style={{ width: isMobile ? '120px' : '148px', height: isMobile ? '114px' : '140px', objectFit: 'contain', display: 'block' }}
             />
-            <div style={{ fontSize: '0.68rem', fontWeight: 700, color: '#64748b', letterSpacing: '0.12em', textTransform: 'uppercase', marginTop: '0.55rem' }}>
+            <div style={{ fontSize: '0.68rem', fontWeight: 700, color: isDarkSidebar ? '#ffffff' : '#64748b', letterSpacing: '0.12em', textTransform: 'uppercase', marginTop: '0.55rem' }}>
               {isTenantAcademy(publicAcademy) ? publicAcademy.name : 'Panel administración'}
             </div>
           </div>
 
           {role === 'superadmin' && sedes.length > 0 && (
-            <div style={{ marginTop: '0.95rem', padding: '0.55rem 0.7rem', background: '#f8fafc', border: '1px solid rgba(22,22,22,0.08)', borderRadius: '0.75rem' }}>
-              <span style={{ fontSize: '0.58rem', fontWeight: 800, color: '#006970', letterSpacing: '0.08em', textTransform: 'uppercase', display: 'block', marginBottom: '0.3rem' }}>SEDE ACTIVA</span>
+            <div style={{ marginTop: '0.95rem', padding: '0.55rem 0.7rem', background: isDarkSidebar ? '#14161e' : '#f8fafc', border: isDarkSidebar ? '1px solid rgba(255,255,255,0.12)' : '1px solid rgba(22,22,22,0.08)', borderRadius: '0.75rem' }}>
+              <span style={{ fontSize: '0.58rem', fontWeight: 800, color: sbAccent, letterSpacing: '0.08em', textTransform: 'uppercase', display: 'block', marginBottom: '0.3rem' }}>SEDE ACTIVA</span>
               <select
                 value={activeSedeId || ''}
                 onChange={e => {
                   const val = e.target.value;
                   setActiveSedeId(val ? Number(val) : null);
                 }}
-                style={{ width: '100%', padding: '0.4rem 0.5rem', borderRadius: '0.45rem', border: '1px solid rgba(22,22,22,0.12)', background: '#fff', color: '#161616', fontSize: '0.78rem', outline: 'none', fontWeight: 600, cursor: 'pointer' }}
+                style={{ width: '100%', padding: '0.4rem 0.5rem', borderRadius: '0.45rem', border: isDarkSidebar ? '1px solid rgba(255,255,255,0.16)' : '1px solid rgba(22,22,22,0.12)', background: isDarkSidebar ? '#0a0b0f' : '#fff', color: isDarkSidebar ? '#ffffff' : '#161616', fontSize: '0.78rem', outline: 'none', fontWeight: 600, cursor: 'pointer' }}
               >
                 <option value="">Todas las Sedes</option>
                 {sedes.map(s => (
@@ -3344,7 +3349,7 @@ const App: React.FC = () => {
             </div>
           )}
 
-          <div style={{ height: '1px', background: 'rgba(22,22,22,0.08)', marginTop: '0.95rem' }} />
+          <div style={{ height: '1px', background: isDarkSidebar ? 'rgba(255,255,255,0.1)' : 'rgba(22,22,22,0.08)', marginTop: '0.95rem' }} />
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', padding: '0.5rem 0.75rem', display: 'flex', flexDirection: 'column', gap: '0.15rem', minHeight: 0 }}>
@@ -3371,31 +3376,33 @@ const App: React.FC = () => {
               whileHover={{ x: 2 }}
               whileTap={{ scale: 0.98 }}
               onClick={() => { setActiveTab(item.id as any); setIsMobileMenuOpen(false); }}
-              style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.68rem 0.8rem', borderRadius: '0.7rem', border: 'none', background: activeTab === item.id ? 'rgba(0,105,112,0.1)' : 'transparent', color: activeTab === item.id ? '#006970' : '#334155', fontWeight: activeTab === item.id ? 800 : 600, fontSize: '0.84rem', cursor: 'pointer', textAlign: 'left', position: 'relative', overflow: 'hidden', width: '100%', flexShrink: 0, fontFamily: 'inherit' }}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.68rem 0.8rem', borderRadius: '0.7rem', border: 'none', background: activeTab === item.id ? sbActiveBg : 'transparent', color: activeTab === item.id ? (isDarkSidebar ? '#ffffff' : sbAccent) : (isDarkSidebar ? '#e2e8f0' : '#334155'), fontWeight: activeTab === item.id ? 800 : 600, fontSize: '0.84rem', cursor: 'pointer', textAlign: 'left', position: 'relative', overflow: 'hidden', width: '100%', flexShrink: 0, fontFamily: 'inherit' }}
             >
               {activeTab === item.id && (
                 <motion.div
                   layoutId="sidebar-active"
-                  style={{ position: 'absolute', left: 0, top: '18%', bottom: '18%', width: '3px', borderRadius: '2px', background: '#006970' }}
+                  style={{ position: 'absolute', left: 0, top: '18%', bottom: '18%', width: '3px', borderRadius: '2px', background: sbAccent }}
                 />
               )}
-              <span style={{ color: activeTab === item.id ? '#006970' : '#64748b', flexShrink: 0 }}>{item.icon}</span>
+              <span style={{ color: activeTab === item.id ? sbAccent : (isDarkSidebar ? '#ffffff' : '#64748b'), flexShrink: 0 }}>{item.icon}</span>
               {item.label}
             </motion.button>
           ))}
         </div>
 
-        <div style={{ flexShrink: 0, padding: '0.75rem 0.85rem 1.1rem', borderTop: '1px solid rgba(22,22,22,0.08)' }}>
+        <div style={{ flexShrink: 0, padding: '0.75rem 0.85rem 1.1rem', borderTop: isDarkSidebar ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(22,22,22,0.08)' }}>
           <motion.button
             whileHover={{ scale: 1.01 }}
             whileTap={{ scale: 0.97 }}
             onClick={handleLogout}
-            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.6rem', padding: '0.7rem 1rem', borderRadius: '0.7rem', border: '1px solid rgba(185,28,28,0.18)', background: '#fff', color: '#b91c1c', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer', width: '100%', fontFamily: 'inherit' }}
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.6rem', padding: '0.7rem 1rem', borderRadius: '0.7rem', border: isDarkSidebar ? '1px solid rgba(239,68,68,0.35)' : '1px solid rgba(185,28,28,0.18)', background: isDarkSidebar ? '#181a22' : '#fff', color: isDarkSidebar ? '#fca5a5' : '#b91c1c', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer', width: '100%', fontFamily: 'inherit' }}
           >
             <LogOut size={15} /> Cerrar sesión
           </motion.button>
         </div>
       </motion.nav>
+        );
+      })()}
 
       {/* Main content */}
       <main className="main-content" style={{ flex: 1, minHeight: 0, padding: isMobile ? '1.5rem 1rem' : '2.5rem 3rem', position: 'relative', zIndex: 1, overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}>

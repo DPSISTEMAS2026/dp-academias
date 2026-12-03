@@ -386,6 +386,11 @@ section {
     overflow: hidden !important;
   }
 
+  .sidebar.sidebar-dark {
+    background: #0a0b0f !important;
+    color: #ffffff !important;
+  }
+
   .main-content {
     margin-top: 0 !important;
     margin-left: 0 !important;

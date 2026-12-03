@@ -471,6 +471,9 @@ const App: React.FC = () => {
     items: Array<{ id: string; name: string; description: string; price?: string; img: string }>;
   }>({ enabled: false, whatsapp: '', items: [] });
   const [newProductDraft, setNewProductDraft] = useState({ name: '', description: '', price: '', img: '' });
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
+  const [editingSlideId, setEditingSlideId] = useState<string | null>(null);
+  const [editingNewsIdx, setEditingNewsIdx] = useState<number | null>(null);
   const [liveSiteConfig, setLiveSiteConfig] = useState<{
     instagram: string;
     motto: string;
@@ -4263,7 +4266,7 @@ const App: React.FC = () => {
                             return;
                           }
                           const slide = {
-                            id: `slide-${Date.now()}`,
+                            id: editingSlideId || `slide-${Date.now()}`,
                             tabTitle: newSlideDraft.tabTitle.trim() || newSlideDraft.titleTop.trim(),
                             kicker: newSlideDraft.kicker.trim(),
                             titleTop: newSlideDraft.titleTop.trim(),
@@ -4273,34 +4276,84 @@ const App: React.FC = () => {
                             igUrl: newSlideDraft.igUrl.trim(),
                             igLabel: newSlideDraft.igLabel.trim() || 'Ver publicación en Instagram',
                           };
-                          const next = { ...liveSiteConfig, heroSlides: [...liveSiteConfig.heroSlides, slide] };
+                          const updatedSlides = editingSlideId
+                            ? liveSiteConfig.heroSlides.map((x) => (x.id === editingSlideId ? slide : x))
+                            : [...liveSiteConfig.heroSlides, slide];
+                          const next = { ...liveSiteConfig, heroSlides: updatedSlides };
                           if (await syncWebsite('site-config', next)) {
                             setLiveSiteConfig(next);
+                            setEditingSlideId(null);
                             setNewSlideDraft({ tabTitle: '', kicker: '', titleTop: '', titleAccent: '', desc: '', bg: '', igUrl: '', igLabel: '' });
                           }
                         }}
                       >
-                        <Plus size={15} /> Agregar slide
+                        <Plus size={15} /> {editingSlideId ? 'Guardar cambios' : 'Agregar slide'}
                       </button>
+                      {editingSlideId && (
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          style={{ padding: '0.7rem 1rem', fontSize: '0.78rem', background: '#475569' }}
+                          onClick={() => {
+                            setEditingSlideId(null);
+                            setNewSlideDraft({ tabTitle: '', kicker: '', titleTop: '', titleAccent: '', desc: '', bg: '', igUrl: '', igLabel: '' });
+                          }}
+                        >
+                          Cancelar
+                        </button>
+                      )}
                     </div>
                   </div>
 
                   {liveSiteConfig.heroSlides.length > 0 && (
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 240px), 1fr))', gap: '1rem' }}>
                       {liveSiteConfig.heroSlides.map((s) => (
-                        <div key={s.id} style={{ position: 'relative', borderRadius: '1rem', overflow: 'hidden', border: '1px solid var(--panel-border)', background: '#050507' }}>
-                          <img src={s.bg} alt={s.titleTop} style={{ width: '100%', height: '130px', objectFit: 'cover' }} />
-                          <div style={{ padding: '0.8rem' }}>
-                            <strong style={{ display: 'block', fontSize: '0.85rem' }}>{s.titleTop} {s.titleAccent}</strong>
-                            <span style={{ fontSize: '0.74rem', color: 'var(--panel-muted)' }}>{s.desc}</span>
+                        <div
+                          key={s.id}
+                          onClick={() => {
+                            setEditingSlideId(s.id);
+                            setNewSlideDraft({
+                              tabTitle: s.tabTitle || '',
+                              kicker: s.kicker || '',
+                              titleTop: s.titleTop || '',
+                              titleAccent: s.titleAccent || '',
+                              desc: s.desc || '',
+                              bg: s.bg || '',
+                              igUrl: s.igUrl || '',
+                              igLabel: s.igLabel || '',
+                            });
+                          }}
+                          style={{
+                            position: 'relative',
+                            borderRadius: '1rem',
+                            overflow: 'hidden',
+                            border: editingSlideId === s.id ? '2px solid var(--logo-green)' : '1px solid var(--panel-border)',
+                            background: '#0b0c10',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <img src={s.bg} alt={s.titleTop} style={{ width: '100%', height: '140px', objectFit: 'cover', display: 'block' }} />
+                          <div style={{ padding: '0.85rem' }}>
+                            <strong style={{ display: 'block', fontSize: '0.88rem', color: '#ffffff' }}>{s.titleTop} {s.titleAccent}</strong>
+                            <span style={{ display: 'block', fontSize: '0.75rem', color: 'rgba(255,255,255,0.78)', marginTop: '0.25rem', lineHeight: 1.4 }}>{s.desc}</span>
+                            <span style={{ display: 'inline-block', marginTop: '0.5rem', fontSize: '0.68rem', fontWeight: 800, color: '#fca5a5', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                              {editingSlideId === s.id ? 'Editando arriba...' : 'Clic para editar'}
+                            </span>
                           </div>
                           <button
                             type="button"
-                            style={{ position: 'absolute', top: '0.5rem', right: '0.5rem', background: 'rgba(0,0,0,0.7)', border: 'none', color: '#fff', borderRadius: '0.45rem', padding: '0.35rem', cursor: 'pointer', display: 'flex' }}
-                            onClick={async () => {
+                            style={{ position: 'absolute', top: '0.5rem', right: '0.5rem', background: 'rgba(0,0,0,0.75)', border: 'none', color: '#fff', borderRadius: '0.45rem', padding: '0.35rem', cursor: 'pointer', display: 'flex' }}
+                            onClick={async (e) => {
+                              e.stopPropagation();
                               if (!window.confirm(`¿Eliminar el slide «${s.titleTop}»?`)) return;
                               const next = { ...liveSiteConfig, heroSlides: liveSiteConfig.heroSlides.filter((x) => x.id !== s.id) };
-                              if (await syncWebsite('site-config', next)) setLiveSiteConfig(next);
+                              if (await syncWebsite('site-config', next)) {
+                                setLiveSiteConfig(next);
+                                if (editingSlideId === s.id) {
+                                  setEditingSlideId(null);
+                                  setNewSlideDraft({ tabTitle: '', kicker: '', titleTop: '', titleAccent: '', desc: '', bg: '', igUrl: '', igLabel: '' });
+                                }
+                              }
                             }}
                           >
                             <X size={14} />
@@ -4349,6 +4402,7 @@ const App: React.FC = () => {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
                   <h3 style={{ fontSize: '1.2rem', fontWeight: 900 }}>Noticias <br/><span style={{ fontSize: '0.7rem', opacity: 0.5 }}>(Slider Diario)</span></h3>
                   <button className="btn-primary" style={{ padding: '0.5rem 1rem', fontSize: '0.7rem' }} onClick={() => {
+                    setEditingNewsIdx(null);
                     setNewNewsData({
                       title: '', 
                       body: '', 
@@ -4363,14 +4417,23 @@ const App: React.FC = () => {
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))', gap: '1.5rem' }}>
                   {liveNews.map((news, i) => (
-                    <div key={i} style={{ display: 'flex', gap: '1.2rem', background: 'rgba(255,255,255,0.03)', padding: '1.2rem', borderRadius: '1.5rem', border: '1px solid var(--panel-border)', position: 'relative' }}>
+                    <div
+                      key={i}
+                      onClick={() => {
+                        setEditingNewsIdx(i);
+                        setNewNewsData({ ...news });
+                        setIsAddingNews(true);
+                      }}
+                      style={{ display: 'flex', gap: '1.2rem', background: 'rgba(255,255,255,0.03)', padding: '1.2rem', borderRadius: '1.5rem', border: '1px solid var(--panel-border)', position: 'relative', cursor: 'pointer' }}
+                    >
                       <img src={news.img} style={{ width: '80px', height: '60px', objectFit: 'cover', borderRadius: '0.8rem' }} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: '0.85rem', fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginBottom: '0.3rem' }}>{news.title}</div>
                         <div style={{ fontSize: '0.7rem', color: 'var(--panel-muted)' }}>{news.date}</div>
-                        <div style={{ fontSize: '0.65rem', color: 'var(--logo-green)', fontWeight: 900, marginTop: '0.4rem' }}>{news.label}</div>
+                        <div style={{ fontSize: '0.65rem', color: 'var(--logo-green)', fontWeight: 900, marginTop: '0.4rem' }}>{news.label} · Clic para editar</div>
                       </div>
-                      <button style={{ position: 'absolute', top: '0.8rem', right: '0.8rem', background: 'rgba(148,163,184,0.15)', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '0.4rem', borderRadius: '0.5rem' }} onClick={async () => {
+                      <button style={{ position: 'absolute', top: '0.8rem', right: '0.8rem', background: 'rgba(148,163,184,0.15)', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '0.4rem', borderRadius: '0.5rem' }} onClick={async (e) => {
+                        e.stopPropagation();
                         if (DEMO_LOCK) { demoAlert('website'); return; }
                         if (!window.confirm(`¿Eliminar la noticia «${news.title || 'sin título'}»?`)) return;
                         const updated = liveNews.filter((_, idx) => idx !== i);
@@ -4516,41 +4579,80 @@ const App: React.FC = () => {
                           return;
                         }
                         const item = {
-                          id: `prod-${Date.now()}`,
+                          id: editingProductId || `prod-${Date.now()}`,
                           name: newProductDraft.name.trim(),
                           description: newProductDraft.description.trim(),
                           price: newProductDraft.price.trim(),
                           img: newProductDraft.img.trim(),
                         };
-                        const next = { ...liveProducts, enabled: true, items: [item, ...liveProducts.items] };
+                        const updatedItems = editingProductId
+                          ? liveProducts.items.map((p) => (p.id === editingProductId ? item : p))
+                          : [item, ...liveProducts.items];
+                        const next = { ...liveProducts, enabled: true, items: updatedItems };
                         if (await syncWebsite('products', next)) {
                           setLiveProducts(next);
+                          setEditingProductId(null);
                           setNewProductDraft({ name: '', description: '', price: '', img: '' });
                         }
                       }}
                     >
-                      <Plus size={15} /> Agregar producto
+                      <Plus size={15} /> {editingProductId ? 'Guardar producto' : 'Agregar producto'}
                     </button>
+                    {editingProductId && (
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        style={{ padding: '0.75rem 1rem', fontSize: '0.78rem', background: '#475569' }}
+                        onClick={() => {
+                          setEditingProductId(null);
+                          setNewProductDraft({ name: '', description: '', price: '', img: '' });
+                        }}
+                      >
+                        Cancelar
+                      </button>
+                    )}
                   </div>
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 240px), 1fr))', gap: '1.2rem' }}>
                   {liveProducts.items.map((prod) => (
-                    <div key={prod.id} style={{ position: 'relative', borderRadius: '1.3rem', overflow: 'hidden', border: '1px solid var(--panel-border)', background: 'var(--panel-card)', display: 'flex', flexDirection: 'column' }}>
+                    <div
+                      key={prod.id}
+                      onClick={() => {
+                        setEditingProductId(prod.id);
+                        setNewProductDraft({
+                          name: prod.name || '',
+                          description: prod.description || '',
+                          price: prod.price || '',
+                          img: prod.img || '',
+                        });
+                      }}
+                      style={{ position: 'relative', borderRadius: '1.3rem', overflow: 'hidden', border: editingProductId === prod.id ? '2px solid var(--logo-green)' : '1px solid var(--panel-border)', background: 'var(--panel-card)', display: 'flex', flexDirection: 'column', cursor: 'pointer' }}
+                    >
                       <img src={prod.img} alt={prod.name} style={{ width: '100%', height: '190px', objectFit: 'cover', background: '#050507' }} />
                       <div style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
                         <strong style={{ fontSize: '0.95rem' }}>{prod.name}</strong>
                         {prod.price && <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--logo-green)' }}>{prod.price}</span>}
                         {prod.description && <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--panel-muted)', lineHeight: 1.45 }}>{prod.description}</p>}
+                        <span style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--logo-green)', textTransform: 'uppercase', marginTop: '0.25rem' }}>
+                          {editingProductId === prod.id ? 'Editando arriba...' : 'Clic para editar'}
+                        </span>
                       </div>
                       <button
                         type="button"
                         style={{ position: 'absolute', top: '0.6rem', right: '0.6rem', background: 'rgba(0,0,0,0.65)', border: 'none', color: '#fff', cursor: 'pointer', padding: '0.4rem', borderRadius: '0.5rem', display: 'flex' }}
-                        onClick={async () => {
+                        onClick={async (e) => {
+                          e.stopPropagation();
                           if (DEMO_LOCK) { demoAlert('website'); return; }
                           if (!window.confirm(`¿Eliminar el producto «${prod.name}»?`)) return;
                           const next = { ...liveProducts, items: liveProducts.items.filter((p) => p.id !== prod.id) };
-                          if (await syncWebsite('products', next)) setLiveProducts(next);
+                          if (await syncWebsite('products', next)) {
+                            setLiveProducts(next);
+                            if (editingProductId === prod.id) {
+                              setEditingProductId(null);
+                              setNewProductDraft({ name: '', description: '', price: '', img: '' });
+                            }
+                          }
                         }}
                       >
                         <X size={14} />
@@ -4960,14 +5062,17 @@ const App: React.FC = () => {
                   </div>
                   <button className="btn-primary" style={{ marginTop: '1rem', width: '100%', justifyContent: 'center', padding: '1.5rem', borderRadius: '2rem', background: 'var(--logo-green)', color: '#fff', fontWeight: 900, fontSize: '1rem', letterSpacing: '0.05em' }} onClick={() => {
                     if (newNewsData.title && newNewsData.img) {
-                      const updated = [newNewsData, ...liveNews];
+                      const updated = editingNewsIdx !== null
+                        ? liveNews.map((n, idx) => (idx === editingNewsIdx ? newNewsData : n))
+                        : [newNewsData, ...liveNews];
                       setLiveNews(updated);
                       syncWebsite('news', updated);
+                      setEditingNewsIdx(null);
                       setIsAddingNews(false);
                     } else {
                       alert('Por favor, completa al menos el título y la foto.');
                     }
-                  }}>PUBLICAR EN GALERÍA Y NOTICIAS</button>
+                  }}>{editingNewsIdx !== null ? 'GUARDAR CAMBIOS' : 'PUBLICAR EN GALERÍA Y NOTICIAS'}</button>
                 </div>
               </motion.div>
             </motion.div>

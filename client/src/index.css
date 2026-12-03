@@ -385,9 +385,10 @@ section {
     top: 0 !important;
     left: 0;
     width: 100% !important;
-    height: 100dvh !important; /* respeta barra de navegación del SO en iOS/Android */
     height: 100vh !important;  /* fallback */
-    z-index: 999;
+    height: 100dvh !important; /* respeta barra de navegación del SO en iOS/Android */
+    padding-bottom: env(safe-area-inset-bottom, 0px) !important;
+    z-index: 9999;
     background: #fff !important;
     display: flex !important;
     flex-direction: column !important;

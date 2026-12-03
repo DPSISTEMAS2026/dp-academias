@@ -3400,7 +3400,6 @@ const App: React.FC = () => {
           ].filter(item => {
             const isSecondarySede = role === 'admin' && activeSedeId !== 1;
             if (isSecondarySede && ['videos', 'website'].includes(item.id)) return false;
-            if (isMobile) return ['dashboard', 'schedule', 'attendance', 'students', 'grades', 'events', 'payments', 'videos', 'communications'].includes(item.id);
             return true;
           }).map(item => (
             <motion.button

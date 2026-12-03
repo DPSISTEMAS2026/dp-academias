@@ -281,7 +281,7 @@ export default function EventPublic({ slug, apiUrl }: Props) {
                 {kind === 'spectator'
                   ? 'La entrada es nominativa: nombre y RUT. No se transfiere a otra persona.'
                   : event.minimalFields
-                    ? 'Inscripción directa para participar en el seminario: ingresa tu nombre, apellido, RUT y correo para recibir tu confirmación.'
+                    ? 'Inscripción directa para participar en el seminario: solo ingresa tu nombre, RUT, correo y celular.'
                     : 'Indica si entrenas en esta academia o vienes de otra academia y completa tus datos.'}
               </p>
               <div className="ep-tabs">
@@ -316,12 +316,13 @@ export default function EventPublic({ slug, apiUrl }: Props) {
               )}
               <div className="ep-form">
                 <label>Nombre y apellido *<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Tu nombre y apellido" /></label>
-                {kind === 'spectator' || event.minimalFields ? (
+                {kind === 'spectator' ? (
+                  <label>RUT *<input value={form.documentId} onChange={(e) => setForm({ ...form, documentId: e.target.value })} placeholder="12.345.678-9" /></label>
+                ) : event.minimalFields ? (
                   <>
                     <label>RUT *<input value={form.documentId} onChange={(e) => setForm({ ...form, documentId: e.target.value })} placeholder="12.345.678-9" /></label>
-                    {event.minimalFields && (
-                      <label className="span2">Correo electrónico * (para enviarte tu confirmación)<input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="correo@ejemplo.cl" /></label>
-                    )}
+                    <label>Correo electrónico *<input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="correo@ejemplo.cl" /></label>
+                    <label>Celular / WhatsApp *<input type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+56 9 1234 5678" /></label>
                   </>
                 ) : (
                   <label>Correo electrónico *<input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="correo@ejemplo.cl" /></label>
@@ -379,7 +380,7 @@ export default function EventPublic({ slug, apiUrl }: Props) {
                     (kind === 'spectator'
                       ? (!form.name.trim() || form.documentId.replace(/[^0-9kK]/gi, '').length < 7)
                       : event.minimalFields
-                        ? (!form.name.trim() || !form.email.trim() || form.documentId.replace(/[^0-9kK]/gi, '').length < 7)
+                        ? (!form.name.trim() || !form.email.trim() || !form.phone.trim() || form.documentId.replace(/[^0-9kK]/gi, '').length < 7)
                         : (!form.name.trim() || !form.email.trim() || (kind === 'guest' && !form.academy.trim()) || (Boolean(event.requireCategory) && !cat.ready)))
                   }
                   onClick={submit}

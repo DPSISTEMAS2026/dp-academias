@@ -156,8 +156,12 @@ const _isCapacitor = typeof window !== 'undefined' && (
   Capacitor.isNativePlatform() ||
   window.location.href.includes('capacitor://')
 );
+const _isDpHubAuth = typeof window !== 'undefined' && (
+  window.location.hostname.toLowerCase().replace(/^www\./, '') === 'academias.dpsistemas.cl'
+  && isAuthRoute()
+);
 const _isAppMode = _isCapacitor || (typeof window !== 'undefined' && (
-  isAppRoute() || new URLSearchParams(window.location.search).get('app') === '1'
+  isAppRoute() || _isDpHubAuth || new URLSearchParams(window.location.search).get('app') === '1'
 ));
 const DEFAULT_PROD_API = 'https://dp-academias.onrender.com';
 const _isLocalWebHost = typeof window !== 'undefined' && (

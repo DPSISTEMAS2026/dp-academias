@@ -4927,21 +4927,26 @@ const App: React.FC = () => {
       <AnimatePresence>
         {
           isAddingStudent && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', backdropFilter: 'blur(10px)' }}>
-              <motion.div style={{ width: '100%', maxWidth: '450px', padding: isMobile ? '2rem 1.5rem' : '3.5rem', borderRadius: isMobile ? '2rem' : '3rem', background: '#fff', color: '#111', border: '1px solid rgba(0,0,0,0.1)', boxShadow: '0 40px 100px -20px rgba(0,0,0,0.2)', maxHeight: '90vh', overflowY: 'auto' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '2rem' }}>
-                  <h2 style={{ fontSize: '2.2rem', fontWeight: 900, letterSpacing: '-1px', color: '#111', lineHeight: 1 }}>Nuevo <br /><span style={{ color: 'var(--logo-green)' }}>Alumno</span></h2>
-                  <button onClick={() => setIsAddingStudent(false)} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', color: '#111', width: '40px', height: '40px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}><X size={18} /></button>
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setIsAddingStudent(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.62)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', backdropFilter: 'blur(8px)' }}>
+              <motion.div onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: '520px', padding: isMobile ? '1.5rem 1.2rem' : '2.1rem 2rem', borderRadius: isMobile ? '1.5rem' : '1.8rem', background: '#fff', color: '#111', border: '1px solid rgba(15,23,42,0.08)', boxShadow: '0 32px 80px -20px rgba(0,0,0,0.3)', maxHeight: '90dvh', overflowY: 'auto', overflowX: 'hidden', boxSizing: 'border-box' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', gap: '0.75rem' }}>
+                  <div>
+                    <div style={{ fontSize: '0.7rem', fontWeight: 800, letterSpacing: '0.14em', textTransform: 'uppercase', color: 'var(--logo-green)', marginBottom: '0.2rem' }}>Ficha de ingreso</div>
+                    <h2 style={{ fontSize: isMobile ? '1.45rem' : '1.7rem', fontWeight: 900, letterSpacing: '-0.5px', color: '#111827', lineHeight: 1.1, margin: 0 }}>Nuevo Alumno</h2>
+                  </div>
+                  <button type="button" onClick={() => setIsAddingStudent(false)} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', color: '#111', width: '38px', height: '38px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}><X size={18} /></button>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                  <input style={{ padding: '1.2rem', borderRadius: '1rem', border: '1px solid var(--panel-border)', background: '#f8fafc', color: '#111', fontWeight: 700, fontSize: '1rem', outline: 'none' }} placeholder="Nombre completo" value={newStudentData.name} onChange={e => setNewStudentData({ ...newStudentData, name: e.target.value })} />
-                  <input style={{ padding: '1.2rem', borderRadius: '1rem', border: '1px solid var(--panel-border)', background: '#f8fafc', color: '#111', fontWeight: 700, fontSize: '1rem', outline: 'none' }} placeholder="Correo electrónico" value={newStudentData.email} onChange={e => setNewStudentData({ ...newStudentData, email: e.target.value })} />
-                  <input style={{ padding: '1.2rem', borderRadius: '1rem', border: '1px solid var(--panel-border)', background: '#f8fafc', color: '#111', fontWeight: 700, fontSize: '1rem', outline: 'none' }} placeholder="Teléfono" value={newStudentData.phone} onChange={e => setNewStudentData({ ...newStudentData, phone: e.target.value })} />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', width: '100%', minWidth: 0 }}>
+                  <input style={{ width: '100%', boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#f8fafc', color: '#111', fontWeight: 700, fontSize: '0.94rem', outline: 'none' }} placeholder="Nombre completo" value={newStudentData.name} onChange={e => setNewStudentData({ ...newStudentData, name: e.target.value })} />
+                  <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'minmax(0, 1.25fr) minmax(0, 1fr)', gap: '0.75rem', width: '100%' }}>
+                    <input style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#f8fafc', color: '#111', fontWeight: 700, fontSize: '0.94rem', outline: 'none' }} placeholder="Correo electrónico" value={newStudentData.email} onChange={e => setNewStudentData({ ...newStudentData, email: e.target.value })} />
+                    <input style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#f8fafc', color: '#111', fontWeight: 700, fontSize: '0.94rem', outline: 'none' }} placeholder="Teléfono" value={newStudentData.phone} onChange={e => setNewStudentData({ ...newStudentData, phone: e.target.value })} />
+                  </div>
 
                   {role === 'superadmin' && sedes.length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginTop: '0.5rem' }}>
-                      <label style={{ fontSize: '0.8rem', fontWeight: 900, color: 'var(--panel-muted)' }}>SEDE</label>
-                      <select style={{ padding: '1.2rem', borderRadius: '1rem', border: '1px solid var(--panel-border)', background: '#fff', color: '#111', fontWeight: 900, fontSize: '1rem', outline: 'none', cursor: 'pointer' }} 
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', width: '100%' }}>
+                      <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>SEDE</label>
+                      <select style={{ width: '100%', boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#fff', color: '#111', fontWeight: 800, fontSize: '0.94rem', outline: 'none', cursor: 'pointer' }} 
                         value={newStudentData.sedeId || ''} 
                         onChange={e => setNewStudentData({ ...newStudentData, sedeId: e.target.value })}
                       >
@@ -4953,10 +4958,10 @@ const App: React.FC = () => {
 
                   {publicAcademy?.slug === 'northsidefightclub' ? (
                     <>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginTop: '0.5rem' }}>
-                        <label style={{ fontSize: '0.8rem', fontWeight: 900, color: 'var(--panel-muted)' }}>DISCIPLINA Y MENSUALIDAD</label>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', width: '100%' }}>
+                        <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>DISCIPLINA Y MENSUALIDAD</label>
                         <select
-                          style={{ padding: '1.2rem', borderRadius: '1rem', border: '1px solid var(--panel-border)', background: '#fff', color: '#111', fontWeight: 900, fontSize: '1rem', outline: 'none', cursor: 'pointer' }}
+                          style={{ width: '100%', boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#fff', color: '#111', fontWeight: 800, fontSize: '0.94rem', outline: 'none', cursor: 'pointer' }}
                           value={newStudentData.plan}
                           onChange={e => {
                             const val = e.target.value;
@@ -4974,33 +4979,35 @@ const App: React.FC = () => {
                         type="button"
                         onClick={() => setNewStudentData({ ...newStudentData, chargeEnrollment: !newStudentData.chargeEnrollment })}
                         style={{
-                          marginTop: '0.35rem',
                           width: '100%',
-                          padding: '0.95rem 1.1rem',
-                          borderRadius: '1rem',
-                          border: newStudentData.chargeEnrollment ? '2px solid var(--logo-green)' : '1.5px dashed #cbd5e1',
+                          boxSizing: 'border-box',
+                          padding: '0.85rem 1rem',
+                          borderRadius: '0.85rem',
+                          border: newStudentData.chargeEnrollment ? '1.5px solid var(--logo-green)' : '1.5px dashed #cbd5e1',
                           background: newStudentData.chargeEnrollment ? 'rgba(184, 38, 38, 0.08)' : '#f8fafc',
                           color: '#111',
                           fontWeight: 800,
-                          fontSize: '0.88rem',
+                          fontSize: '0.86rem',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
+                          gap: '0.6rem',
                           cursor: 'pointer',
+                          textAlign: 'left',
                         }}
                       >
-                        <span>
-                          {newStudentData.chargeEnrollment ? '✓ Cobrar inscripción única ($15.000)' : '+ Cobrar costo de inscripción ($15.000)'}
+                        <span style={{ minWidth: 0 }}>
+                          {newStudentData.chargeEnrollment ? '✓ Inscripción única ($15.000) incluida' : '+ Cobrar inscripción única ($15.000)'}
                         </span>
-                        <span style={{ color: 'var(--logo-green)', fontWeight: 900 }}>
+                        <span style={{ color: 'var(--logo-green)', fontWeight: 900, fontSize: '0.78rem', flexShrink: 0 }}>
                           {newStudentData.chargeEnrollment ? 'ACTIVO' : 'NO'}
                         </span>
                       </button>
                     </>
                   ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginTop: '0.5rem' }}>
-                      <label style={{ fontSize: '0.8rem', fontWeight: 900, color: 'var(--panel-muted)' }}>DÍAS POR SEMANA (PLAN)</label>
-                      <select style={{ padding: '1.2rem', borderRadius: '1rem', border: '1px solid var(--panel-border)', background: '#fff', color: '#111', fontWeight: 900, fontSize: '1rem', outline: 'none', cursor: 'pointer' }} value={newStudentData.plan} onChange={e => {
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', width: '100%' }}>
+                      <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>DÍAS POR SEMANA (PLAN)</label>
+                      <select style={{ width: '100%', boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#fff', color: '#111', fontWeight: 800, fontSize: '0.94rem', outline: 'none', cursor: 'pointer' }} value={newStudentData.plan} onChange={e => {
                         const val = e.target.value;
                         const autoFee = fees.adults[val] || 0;
                         setNewStudentData({ ...newStudentData, plan: val, monthlyFee: autoFee });
@@ -5010,11 +5017,11 @@ const App: React.FC = () => {
                     </div>
                   )}
                   
-                  <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: '1rem', marginTop: '0.5rem' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', flex: isMobile ? 'none' : 2 }}>
-                        <label style={{ fontSize: '0.8rem', fontWeight: 900, color: 'var(--panel-muted)' }}>CATEGORÍA DESCUENTO</label>
+                  <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'minmax(0, 2fr) minmax(0, 1fr)', gap: '0.75rem', width: '100%' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', minWidth: 0 }}>
+                        <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>CATEGORÍA DESCUENTO</label>
                         <select 
-                            style={{ padding: '1.2rem', borderRadius: '1rem', border: '1px solid var(--panel-border)', background: '#fff', color: '#111', fontWeight: 900, fontSize: '1rem', outline: 'none', cursor: 'pointer' }}
+                            style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', padding: '0.88rem 0.9rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#fff', color: '#111', fontWeight: 800, fontSize: '0.92rem', outline: 'none', cursor: 'pointer' }}
                             value={newStudentData.discountCategory}
                             onChange={e => {
                                 if (e.target.value === 'NEW') {
@@ -5031,11 +5038,11 @@ const App: React.FC = () => {
                             <option value="NEW">+ Crear nueva categoría...</option>
                         </select>
                     </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', flex: isMobile ? 'none' : 1 }}>
-                        <label style={{ fontSize: '0.8rem', fontWeight: 900, color: 'var(--panel-muted)' }}>% DSCTO.</label>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', minWidth: 0 }}>
+                        <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>% DSCTO.</label>
                         <input 
                             type="number" min="0" max="100"
-                            style={{ padding: '1.2rem', borderRadius: '1rem', border: '1px solid var(--panel-border)', background: '#f8fafc', color: '#111', fontWeight: 900, fontSize: '1rem', outline: 'none' }}
+                            style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', padding: '0.88rem 0.9rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#f8fafc', color: '#111', fontWeight: 800, fontSize: '0.92rem', outline: 'none' }}
                             placeholder="0"
                             value={newStudentData.discountPercentage || ''}
                             onChange={e => setNewStudentData({ ...newStudentData, discountPercentage: Number(e.target.value) })}
@@ -5044,15 +5051,16 @@ const App: React.FC = () => {
                   </div>
 
                   {isAddingCategory && (
-                      <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+                      <div style={{ display: 'flex', gap: '0.5rem', width: '100%' }}>
                           <input 
-                              style={{ flex: 1, padding: '1rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', outline: 'none' }} 
+                              style={{ flex: 1, minWidth: 0, boxSizing: 'border-box', padding: '0.8rem 0.9rem', borderRadius: '0.8rem', border: '1px solid #e2e8f0', outline: 'none' }} 
                               placeholder="Nombre nueva categoría..."
                               value={newCategoryName}
                               onChange={e => setNewCategoryName(e.target.value)}
                           />
                           <button 
-                              style={{ padding: '0 1rem', background: 'var(--logo-green)', color: '#fff', border: 'none', borderRadius: '0.8rem', fontWeight: 800, cursor: 'pointer' }}
+                              type="button"
+                              style={{ padding: '0 1rem', background: 'var(--logo-green)', color: '#fff', border: 'none', borderRadius: '0.8rem', fontWeight: 800, cursor: 'pointer', flexShrink: 0 }}
                               onClick={async () => {
                                   if (!newCategoryName) return;
                                   const updatedCategories = [...discountCategories, newCategoryName];
@@ -5068,23 +5076,23 @@ const App: React.FC = () => {
                       </div>
                   )}
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', padding: '1.1rem 0', borderTop: '2px dashed var(--panel-border)', marginTop: '0.5rem' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', padding: '0.95rem 1rem', borderRadius: '0.95rem', background: '#f8fafc', border: '1px solid #e2e8f0', marginTop: '0.2rem', boxSizing: 'border-box' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontWeight: 800, color: '#111', fontSize: '0.9rem' }}>Mensualidad Final:</span>
-                      <span style={{ fontWeight: 900, color: 'var(--logo-green)', fontSize: '1.5rem', letterSpacing: '-1px' }}>
+                      <span style={{ fontWeight: 800, color: '#334155', fontSize: '0.88rem' }}>Mensualidad Final</span>
+                      <span style={{ fontWeight: 900, color: 'var(--logo-green)', fontSize: '1.35rem', letterSpacing: '-0.5px' }}>
                         {formatCLP(Math.round(newStudentData.monthlyFee * (1 - (newStudentData.discountPercentage || 0) / 100)))}
                       </span>
                     </div>
                     {publicAcademy?.slug === 'northsidefightclub' && newStudentData.chargeEnrollment && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.84rem', color: '#475569', fontWeight: 700 }}>
-                        <span>+ Inscripción única (1er pago):</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.82rem', color: '#475569', fontWeight: 700, paddingTop: '0.35rem', borderTop: '1px dashed #cbd5e1' }}>
+                        <span>+ Inscripción única (1er pago)</span>
                         <span style={{ color: '#111', fontWeight: 900 }}>
                           {formatCLP(Math.round(newStudentData.monthlyFee * (1 - (newStudentData.discountPercentage || 0) / 100)) + 15000)} total
                         </span>
                       </div>
                     )}
                   </div>
-                  <motion.button whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }} style={{ marginTop: '0.5rem', width: '100%', padding: '1.4rem', background: 'var(--logo-green)', color: '#fff', fontSize: '0.9rem', letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 900, borderRadius: '1.2rem', border: 'none', cursor: 'pointer', boxShadow: '0 15px 30px rgba(22,196,122,0.3)' }} onClick={handleAddStudent}>REGISTRAR EN EL DOJO</motion.button>
+                  <motion.button whileHover={{ scale: 1.01 }} whileTap={{ scale: 0.99 }} style={{ width: '100%', boxSizing: 'border-box', padding: '1rem', background: 'var(--logo-green)', color: '#fff', fontSize: '0.9rem', letterSpacing: '0.08em', textTransform: 'uppercase', fontWeight: 900, borderRadius: '0.95rem', border: 'none', cursor: 'pointer' }} onClick={handleAddStudent}>REGISTRAR EN LA ACADEMIA</motion.button>
                 </div>
               </motion.div>
             </motion.div>

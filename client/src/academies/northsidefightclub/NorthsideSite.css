@@ -810,7 +810,41 @@
   color: var(--ns-muted);
 }
 
-/* GALERÍA + REELS */
+/* GALERÍA + REELS — Carrusel horizontal editorial (deslizable en móvil y escritorio, sin scroll infinito) */
+.ns-gal-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+}
+
+.ns-gallery-rail {
+  display: flex;
+  gap: 1.1rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 0.75rem;
+  scrollbar-width: none;
+}
+
+.ns-gallery-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.ns-gallery-rail .ns-gal-item,
+.ns-gallery-rail .ns-gal-item.is-wide,
+.ns-gallery-rail .ns-gal-item.is-tall,
+.ns-gallery-rail .ns-gal-item.is-third {
+  flex: 0 0 clamp(275px, 31vw, 410px);
+  aspect-ratio: 4 / 5;
+  min-height: 360px;
+  max-height: 500px;
+  scroll-snap-align: start;
+  border-radius: 6px;
+}
+
 .ns-gallery-grid {
   display: grid;
   grid-template-columns: repeat(12, 1fr);
@@ -1860,6 +1894,15 @@
   .ns-final-cta p {
     margin-left: 0;
     margin-right: 0;
+  }
+
+  .ns-gallery-rail .ns-gal-item,
+  .ns-gallery-rail .ns-gal-item.is-wide,
+  .ns-gallery-rail .ns-gal-item.is-tall,
+  .ns-gallery-rail .ns-gal-item.is-third {
+    flex: 0 0 82vw;
+    min-height: 330px;
+    max-height: 430px;
   }
 
   .ns-gallery-grid {

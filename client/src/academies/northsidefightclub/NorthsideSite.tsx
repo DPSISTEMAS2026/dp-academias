@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -207,6 +207,13 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
   const [cmsProducts, setCmsProducts] = useState<CmsProductsPayload>({ enabled: false, whatsapp: '', items: [] });
   const [cmsSiteConfig, setCmsSiteConfig] = useState<CmsSiteConfig>({});
   const [productIdx, setProductIdx] = useState(0);
+  const galleryRailRef = useRef<HTMLDivElement | null>(null);
+  const scrollGallery = (dir: -1 | 1) => {
+    const el = galleryRailRef.current;
+    if (!el) return;
+    const step = Math.max(300, Math.round(el.clientWidth * 0.78));
+    el.scrollBy({ left: dir * step, behavior: 'smooth' });
+  };
   const [mobileDayIdx, setMobileDayIdx] = useState(() => {
     const jsDay = new Date().getDay(); // 0=Dom, 1=Lun .. 6=Sab
     return jsDay >= 1 && jsDay <= 6 ? jsDay - 1 : 0;
@@ -525,17 +532,37 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
 
           <div className="ns-sec-top">
             <h2 className="ns-editorial-h2">En el tatami y en competencia</h2>
-            <a
-              href="https://www.instagram.com/northside_fight_club/reel/C8R3DX9uQBP/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="ns-ig-subtle"
-            >
-              <Instagram size={14} /> Ver video del dojo <ArrowUpRight size={13} />
-            </a>
+            <div className="ns-gal-head-actions">
+              <a
+                href="https://www.instagram.com/northside_fight_club/reel/C8R3DX9uQBP/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ns-ig-subtle"
+              >
+                <Instagram size={14} /> Ver video del dojo <ArrowUpRight size={13} />
+              </a>
+              <div className="ns-slider-arrows">
+                <button
+                  type="button"
+                  className="ns-arrow-btn"
+                  onClick={() => scrollGallery(-1)}
+                  aria-label="Fotos anteriores"
+                >
+                  <ChevronLeft size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="ns-arrow-btn"
+                  onClick={() => scrollGallery(1)}
+                  aria-label="Siguientes fotos"
+                >
+                  <ChevronRight size={18} />
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div className="ns-gallery-grid">
+          <div ref={galleryRailRef} className="ns-gallery-rail" aria-label="Galería deslizable">
             {/* Si el administrador tiene noticias o fotos cargadas en el Panel de Gestión, se muestran 1:1 desde la BD */}
             {cmsNews.length === 0 && cmsGallery.length === 0 ? (
               <>

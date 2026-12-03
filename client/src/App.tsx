@@ -3193,7 +3193,13 @@ const App: React.FC = () => {
                         <span style={{ fontSize: '0.8rem', fontWeight: 900, color: '#166534' }}>{formatCLP(s.monthlyFee || 40000)}</span>
                       </div>
                     ))}
-                    {isGroup && (
+                    {enrollmentExtra > 0 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.3rem 0', borderTop: '1px dashed #bbf7d0', marginTop: '0.25rem' }}>
+                        <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#166534' }}>Inscripción única (primera vez)</span>
+                        <span style={{ fontSize: '0.8rem', fontWeight: 900, color: '#166534' }}>{formatCLP(enrollmentExtra)}</span>
+                      </div>
+                    )}
+                    {(isGroup || enrollmentExtra > 0) && (
                       <div style={{ borderTop: '1px solid #bbf7d0', marginTop: '0.5rem', paddingTop: '0.5rem', display: 'flex', justifyContent: 'space-between' }}>
                         <span style={{ fontSize: '0.85rem', fontWeight: 900, color: '#166534' }}>Total</span>
                         <span style={{ fontSize: '0.85rem', fontWeight: 900, color: '#166534' }}>{formatCLP(baseAmount)}</span>
@@ -5263,7 +5269,13 @@ const App: React.FC = () => {
                         <span style={{ fontSize: '0.8rem', fontWeight: 900, color: '#166534' }}>{formatCLP(s.monthlyFee || 40000)}</span>
                       </div>
                     ))}
-                    {isGroup && (
+                    {enrollmentExtra > 0 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.3rem 0', borderTop: '1px dashed #bbf7d0', marginTop: '0.25rem' }}>
+                        <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#166534' }}>Inscripción única (primera vez)</span>
+                        <span style={{ fontSize: '0.8rem', fontWeight: 900, color: '#166534' }}>{formatCLP(enrollmentExtra)}</span>
+                      </div>
+                    )}
+                    {(isGroup || enrollmentExtra > 0) && (
                       <div style={{ borderTop: '1px solid #bbf7d0', marginTop: '0.5rem', paddingTop: '0.5rem', display: 'flex', justifyContent: 'space-between' }}>
                         <span style={{ fontSize: '0.85rem', fontWeight: 900, color: '#166534' }}>Total</span>
                         <span style={{ fontSize: '0.85rem', fontWeight: 900, color: '#166534' }}>{formatCLP(baseAmount)}</span>

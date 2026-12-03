@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { ArrowUpRight, Instagram } from 'lucide-react';
 import type { AcademyEvent, Belt, EventRegistration, RegistrationKind, Student } from './types';
 import { formatCLP, formatEventWhen, mediaUrl } from './data/events';
 import { calculateIBJJFCategory } from './data/ibjjf';
@@ -167,6 +168,8 @@ export default function EventPublic({ slug, apiUrl }: Props) {
   const heroPhoto = event.photo
     ? mediaUrl(apiUrl, event.photo)
     : (academy?.slug === 'northsidefightclub' ? '/academies/northsidefightclub/media/ns-foto-a-3.jpg' : '');
+  const guestMatch = `${event.title || ''} ${event.description || ''}`.match(/@([a-zA-Z0-9._]{2,30})/);
+  const guestHandle = guestMatch ? guestMatch[1] : '';
 
   return (
     <div className="ep" style={{ ['--ep-accent' as string]: accentColor }}>
@@ -205,11 +208,46 @@ export default function EventPublic({ slug, apiUrl }: Props) {
           </section>
         )}
 
-        {(event.description || event.rulesUrl) && (
+        {(event.description || event.rulesUrl || guestHandle) && (
           <section className="ep-card">
             {event.description && <p>{event.description}</p>}
+            {guestHandle && (
+              <a
+                href={`https://www.instagram.com/${guestHandle}/`}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  marginTop: event.description ? 14 : 0,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.85rem',
+                  padding: '0.95rem 1.15rem',
+                  borderRadius: 14,
+                  background: '#0d0e13',
+                  color: '#ffffff',
+                  textDecoration: 'none',
+                  border: `1px solid ${accentColor}`,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                  <span style={{ width: 38, height: 38, borderRadius: '50%', background: accentColor, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <Instagram size={18} color="#fff" />
+                  </span>
+                  <div>
+                    <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'rgba(255,255,255,0.68)' }}>
+                      Invitado especial
+                    </div>
+                    <div style={{ fontWeight: 900, fontSize: 16 }}>@{guestHandle}</div>
+                  </div>
+                </div>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 13, fontWeight: 800, color: '#ffffff', whiteSpace: 'nowrap' }}>
+                  Ver Instagram <ArrowUpRight size={15} />
+                </span>
+              </a>
+            )}
             {event.rulesUrl && (
-              <p style={{ marginTop: event.description ? 12 : 0 }}>
+              <p style={{ marginTop: 12 }}>
                 <a href={mediaUrl(apiUrl, event.rulesUrl)} target="_blank" rel="noreferrer" style={{ color: accentColor, fontWeight: 800 }}>
                   {event.rulesName || 'Descargar bases del evento'}
                 </a>
@@ -243,7 +281,7 @@ export default function EventPublic({ slug, apiUrl }: Props) {
                 {kind === 'spectator'
                   ? 'La entrada es nominativa: nombre y RUT. No se transfiere a otra persona.'
                   : event.minimalFields
-                    ? 'Inscripción directa para participar en el seminario: solo ingresa tu nombre, apellido y RUT.'
+                    ? 'Inscripción directa para participar en el seminario: ingresa tu nombre, apellido, RUT y correo para recibir tu confirmación.'
                     : 'Indica si entrenas en esta academia o vienes de otra academia y completa tus datos.'}
               </p>
               <div className="ep-tabs">
@@ -279,7 +317,12 @@ export default function EventPublic({ slug, apiUrl }: Props) {
               <div className="ep-form">
                 <label>Nombre y apellido *<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Tu nombre y apellido" /></label>
                 {kind === 'spectator' || event.minimalFields ? (
-                  <label>RUT *<input value={form.documentId} onChange={(e) => setForm({ ...form, documentId: e.target.value })} placeholder="12.345.678-9" /></label>
+                  <>
+                    <label>RUT *<input value={form.documentId} onChange={(e) => setForm({ ...form, documentId: e.target.value })} placeholder="12.345.678-9" /></label>
+                    {event.minimalFields && (
+                      <label className="span2">Correo electrónico * (para enviarte tu confirmación)<input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="correo@ejemplo.cl" /></label>
+                    )}
+                  </>
                 ) : (
                   <label>Correo electrónico *<input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="correo@ejemplo.cl" /></label>
                 )}
@@ -333,9 +376,11 @@ export default function EventPublic({ slug, apiUrl }: Props) {
                   className={`ep-submit${(kind === 'spectator' ? (event.ticketPrice || 0) > 0 : event.paid) ? ' ep-submit-mp' : ''}`}
                   disabled={
                     sending ||
-                    (kind === 'spectator' || event.minimalFields
+                    (kind === 'spectator'
                       ? (!form.name.trim() || form.documentId.replace(/[^0-9kK]/gi, '').length < 7)
-                      : (!form.name.trim() || !form.email.trim() || (kind === 'guest' && !form.academy.trim()) || (Boolean(event.requireCategory) && !cat.ready)))
+                      : event.minimalFields
+                        ? (!form.name.trim() || !form.email.trim() || form.documentId.replace(/[^0-9kK]/gi, '').length < 7)
+                        : (!form.name.trim() || !form.email.trim() || (kind === 'guest' && !form.academy.trim()) || (Boolean(event.requireCategory) && !cat.ready)))
                   }
                   onClick={submit}
                 >

@@ -946,6 +946,8 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
                 const metaDetail = [ev.address, ev.paid && ev.price ? `$${Number(ev.price).toLocaleString('es-CL')}` : ev.paid === false ? 'Gratuito' : '']
                   .filter(Boolean)
                   .join(' · ');
+                const igMatch = `${ev.title || ''} ${ev.description || ''}`.match(/@([a-zA-Z0-9._]{2,30})/);
+                const guestHandle = igMatch ? igMatch[1] : '';
                 return (
                   <article key={`cms-ev-${ev.id}`} className="ns-event-row">
                     <div className="ns-event-idx">
@@ -955,6 +957,17 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
                       <h3>{ev.title}</h3>
                       {(ev.description || metaDetail) && (
                         <p>{ev.description || metaDetail}</p>
+                      )}
+                      {guestHandle && (
+                        <a
+                          href={`https://www.instagram.com/${guestHandle}/`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="ns-ig-subtle"
+                          style={{ marginTop: '0.65rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                        >
+                          <Instagram size={14} /> Invitado: @{guestHandle} <ArrowUpRight size={13} />
+                        </a>
                       )}
                     </div>
                     <a href={appPath(`/evento/${ev.slug}`)} className="ns-action-link">

@@ -194,6 +194,7 @@ function normalizeFicha(raw) {
         emergencyRelation: src.emergencyRelation || '',
         allergies: src.allergies || '',
         discipline: src.discipline || '',
+        ...(typeof src.enrollmentPaid === 'boolean' ? { enrollmentPaid: src.enrollmentPaid } : {}),
     };
 }
 
@@ -1378,6 +1379,56 @@ async function sendStudentWelcomeEmail(brand, newStudent) {
     return true;
 }
 
+async function sendEventWelcomeEmail(brand, event, registration) {
+    const recipient = String(registration?.email || '').trim().toLowerCase();
+    if (!recipient || !recipient.includes('@')) return false;
+    const mailer = await getMailerForAcademy(event.academia_id || brand.id);
+    if (!mailer) return false;
+    const { transporter, fromAddress } = mailer;
+    const accent = brand.color || '#B82626';
+    const rawText = `${event.title || ''} ${event.description || ''}`;
+    const igMatch = rawText.match(/@([a-zA-Z0-9._]{2,30})/);
+    const guestHandle = igMatch ? igMatch[1] : '';
+    const amountNum = Number(registration.amount || event.price || 0);
+    const amountLabel = amountNum > 0 ? `$${amountNum.toLocaleString('es-CL')} CLP` : 'Gratuito';
+    const dateLabel = [event.event_date || event.date, event.start_time || event.startTime].filter(Boolean).join(' · ') || 'Por confirmar';
+    const html = `
+        <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1e293b; background: #ffffff; padding: 2.2rem; border-radius: 1.5rem; border: 1px solid #e2e8f0;">
+            <div style="text-align: center; margin-bottom: 1.6rem;">
+                <span style="display: inline-block; background: ${accent}; color: #ffffff; padding: 4px 12px; border-radius: 999px; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase;">Inscripción confirmada</span>
+                <h2 style="color: #0f172a; margin: 0.9rem 0 0.4rem; font-size: 1.65rem;">¡Bienvenido al evento, ${registration.name}!</h2>
+                <p style="font-size: 1rem; color: #475569; margin: 0;">Tu cupo para <strong>${event.title}</strong> en <strong>${brand.name}</strong> ya está confirmado.</p>
+            </div>
+            <div style="background: #f8fafc; padding: 1.4rem 1.6rem; border-radius: 1rem; border: 1px solid #e2e8f0; margin-bottom: 1.5rem;">
+                <p style="margin: 0.35rem 0;"><strong>Participante:</strong> ${registration.name}</p>
+                ${registration.document_id ? `<p style="margin: 0.35rem 0;"><strong>RUT:</strong> ${registration.document_id}</p>` : ''}
+                <p style="margin: 0.35rem 0;"><strong>Fecha:</strong> ${dateLabel}</p>
+                ${event.address ? `<p style="margin: 0.35rem 0;"><strong>Lugar:</strong> ${event.address}</p>` : ''}
+                <p style="margin: 0.35rem 0;"><strong>Valor:</strong> ${amountLabel}</p>
+            </div>
+            ${guestHandle ? `
+            <div style="text-align: center; margin: 1.5rem 0;">
+                <a href="https://www.instagram.com/${guestHandle}/" target="_blank" rel="noopener noreferrer" style="display: inline-block; background: #111827; color: #ffffff; padding: 0.85rem 1.4rem; border-radius: 0.8rem; text-decoration: none; font-weight: 800; font-size: 0.92rem;">
+                    Ver perfil de @${guestHandle} en Instagram &rarr;
+                </a>
+            </div>` : ''}
+            <p style="font-size: 0.82rem; color: #64748b; text-align: center; margin-top: 1.8rem; border-top: 1px solid #f1f5f9; padding-top: 1.2rem;">
+                Presenta tu nombre y RUT al llegar al tatami.<br/>
+                <strong>${brand.name}</strong>
+            </p>
+        </div>
+    `;
+    await transporter.sendMail({
+        from: `"${brand.name}" <${fromAddress}>`,
+        replyTo: brand.contactEmail || undefined,
+        to: recipient,
+        subject: `¡Bienvenido a ${event.title}! - ${brand.name}`,
+        html,
+    });
+    console.log(`📧 Email de bienvenida al evento enviado a ${recipient} (${event.title})`);
+    return true;
+}
+
 app.post('/api/students', async (req, res) => {
     try {
         const academiaId = academyIdOr401(req, res);
@@ -1678,21 +1729,18 @@ app.post('/api/checkout', async (req, res) => {
             ? students.map(s => s.id)
             : (student ? [student.id] : []);
 
+        let ownedRows = [];
         if (idsToCheck.length > 0) {
             const { data: owned } = await supabase
                 .from('students')
-                .select('id')
+                .select('id, name, ispaid, lastpaymentmonth, ficha, history, monthlyfee')
                 .in('id', idsToCheck)
                 .eq('academia_id', academiaId);
             if (!owned || owned.length !== idsToCheck.length) {
                 return res.status(403).json({ error: 'Alumno no pertenece a esta academia.' });
             }
-            const { data: studentRecords } = await supabase
-                .from('students')
-                .select('id, name, ispaid, lastpaymentmonth')
-                .in('id', idsToCheck)
-                .eq('academia_id', academiaId)
-                .eq('ispaid', true);
+            ownedRows = owned;
+            const studentRecords = owned.filter((s) => s.ispaid === true);
 
             // Bloquear si lastpaymentmonth >= mes actual (cubre este mes Y pagos adelantados)
             const alreadyPaid = (studentRecords || []).filter(s =>
@@ -1715,27 +1763,46 @@ app.post('/api/checkout', async (req, res) => {
         const { data: acRow } = await supabase.from('academias').select('*').eq('id', academiaId).maybeSingle();
         const brand = await getAcademyBrand(academiaId, req);
         const applySurcharge = (acRow?.mp_pass_fee !== false) && Boolean(withSurcharge);
+        const isNorthsideCheckout = String(acRow?.slug || '').toLowerCase() === 'northsidefightclub';
+        const NORTHSIDE_ENROLLMENT_FEE = 15000;
+        const ownedById = new Map(ownedRows.map((r) => [String(r.id), r]));
+        const needsEnrollmentFor = (sid) => {
+            if (!isNorthsideCheckout) return false;
+            const rec = ownedById.get(String(sid));
+            if (!rec) return false;
+            const hasPaidBefore = Array.isArray(rec.history) && rec.history.length > 0;
+            return rec.ficha?.enrollmentPaid === false && !hasPaidBefore;
+        };
 
         // If applySurcharge, inflate each item's price to cover MP commission
         const items = isGroup ? students.map(s => {
-            const base = Number(s.monthlyFee || s.monthlyfee || (amount / students.length));
+            const extraEnroll = needsEnrollmentFor(s.id) ? NORTHSIDE_ENROLLMENT_FEE : 0;
+            const base = Number(s.monthlyFee || s.monthlyfee || (amount / students.length)) + extraEnroll;
             const price = applySurcharge ? calculateSurcharge(base).chargeAmount : base;
             return {
                 id: s.id,
-                title: `Mensualidad ${brand.name} - ${s.name}`,
+                title: extraEnroll > 0
+                    ? `Mensualidad + Inscripción única ${brand.name} - ${s.name}`
+                    : `Mensualidad ${brand.name} - ${s.name}`,
                 quantity: 1,
                 currency_id: 'CLP',
                 unit_price: price
             };
-        }) : [
-            {
-                id: student.id,
-                title: `Mensualidad ${brand.name} - ${student.name}`,
-                quantity: 1,
-                currency_id: 'CLP',
-                unit_price: applySurcharge ? calculateSurcharge(Number(amount)).chargeAmount : Number(amount)
-            }
-        ];
+        }) : (() => {
+            const extraEnroll = needsEnrollmentFor(student.id) ? NORTHSIDE_ENROLLMENT_FEE : 0;
+            const base = Number(amount) + extraEnroll;
+            return [
+                {
+                    id: student.id,
+                    title: extraEnroll > 0
+                        ? `Mensualidad + Inscripción única ${brand.name} - ${student.name}`
+                        : `Mensualidad ${brand.name} - ${student.name}`,
+                    quantity: 1,
+                    currency_id: 'CLP',
+                    unit_price: applySurcharge ? calculateSurcharge(base).chargeAmount : base
+                }
+            ];
+        })();
 
         const totalCharged = items.reduce((acc, i) => acc + i.unit_price, 0);
         
@@ -2188,16 +2255,34 @@ app.post('/api/webhooks', async (req, res) => {
                 const evId = payDetails.metadata?.event_id || parts[1];
                 const regId = payDetails.metadata?.registration_id || parts[2];
                 if (evId && regId) {
-                    const { error: evUpdErr } = await supabase
+                    const { data: prevReg } = await supabase
+                        .from('event_registrations')
+                        .select('*')
+                        .eq('id', regId)
+                        .eq('event_id', evId)
+                        .eq('academia_id', academiaId)
+                        .maybeSingle();
+                    const { data: updatedReg, error: evUpdErr } = await supabase
                         .from('event_registrations')
                         .update({ status: 'paid', method: 'Mercado Pago' })
                         .eq('id', regId)
                         .eq('event_id', evId)
-                        .eq('academia_id', academiaId);
+                        .eq('academia_id', academiaId)
+                        .select('*')
+                        .maybeSingle();
                     if (evUpdErr) {
                         console.error(`[WEBHOOK EVENT ERROR] reg=${regId}:`, evUpdErr.message);
                     } else {
                         console.log(`[WEBHOOK EVENT] Inscripción ${regId} (evento ${evId}, academia ${academiaId}) confirmada como pagada vía Mercado Pago (${paymentId}).`);
+                        if (prevReg?.status !== 'paid' && updatedReg?.email) {
+                            const { data: evRow } = await supabase.from('events').select('*').eq('id', evId).maybeSingle();
+                            if (evRow) {
+                                const brand = await getAcademyBrand(academiaId, req);
+                                sendEventWelcomeEmail(brand, evRow, updatedReg).catch((err) =>
+                                    console.error('❌ Event welcome email error:', err.message)
+                                );
+                            }
+                        }
                     }
                 }
                 return;
@@ -2219,11 +2304,15 @@ app.post('/api/webhooks', async (req, res) => {
                                 transaction_id: paymentId.toString()
                             });
 
+                            const nextFicha = student.ficha && typeof student.ficha === 'object'
+                                ? { ...student.ficha, enrollmentPaid: true }
+                                : { enrollmentPaid: true };
                             await supabase.from('students').update({
                                 history: history,
                                 ispaid: true,
                                 lastpaymentdate: payDate,
-                                lastpaymentmonth: payDate.substring(0, 7)
+                                lastpaymentmonth: payDate.substring(0, 7),
+                                ficha: nextFicha,
                             }).eq('id', student.id).eq('academia_id', academiaId);
 
                             console.log(`Student ${student.name} updated successfully via Webhook.`);
@@ -2896,6 +2985,24 @@ app.post('/api/public/students/register', async (req, res) => {
         const initialPaidProps = northsideDecCourtesy
             ? { ispaid: true, lastpaymentmonth: '2026-12', lastpaymentdate: '2026-12-03' }
             : { ispaid: false };
+        // Switch de cobro de inscripción única ($15.000): apagado por defecto durante el ingreso masivo;
+        // al activar chargeEnrollmentFee=true en SYSTEM_SITE_CONFIG, los alumnos nuevos pagarán mensualidad + inscripción una sola vez.
+        let chargeEnrollmentFee = false;
+        if (isStrictNorthside) {
+            try {
+                const { data: cfgRow } = await supabase
+                    .from('news')
+                    .select('description')
+                    .eq('academia_id', academiaId)
+                    .eq('title', 'SYSTEM_SITE_CONFIG')
+                    .maybeSingle();
+                if (cfgRow?.description) {
+                    const parsedCfg = JSON.parse(cfgRow.description);
+                    chargeEnrollmentFee = parsedCfg?.chargeEnrollmentFee === true;
+                }
+            } catch { /* default false */ }
+            ficha.enrollmentPaid = !chargeEnrollmentFee;
+        }
 
         const newStudent = {
             id: newId,
@@ -2980,6 +3087,7 @@ app.post('/api/public/students/register', async (req, res) => {
                     emergencyRelation: b.emergencyRelation || 'Familiar titular',
                     allergies: fm.allergies || '',
                     discipline: isStrictNorthside ? fmStrictDisc : (fm.discipline || b.discipline || ''),
+                    ...(isStrictNorthside ? { enrollmentPaid: !chargeEnrollmentFee } : {}),
                 }),
             };
 
@@ -4565,6 +4673,11 @@ app.post('/api/events/:id/register', async (req, res) => {
         };
         const { data, error } = await supabase.from('event_registrations').insert(row).select('*').single();
         if (error) throw error;
+        if (!paidEvent && data?.email) {
+            sendEventWelcomeEmail(brand, event, data).catch((err) =>
+                console.error('❌ Event welcome email error:', err.message)
+            );
+        }
         const mp = paidEvent ? await createEventCheckoutPreference(event, data, brand, req) : { checkoutUrl: null, mpConfigured: false };
         res.status(201).json({ ...mapRegistration(data), ...mp });
     } catch (error) {
@@ -4576,13 +4689,20 @@ app.put('/api/events/:id/registrations/:rid', async (req, res) => {
     try {
         const academiaId = academyIdOr401(req, res);
         if (!academiaId) return;
-        const { data: ev } = await supabase.from('events').select('id').eq('id', req.params.id).eq('academia_id', academiaId).maybeSingle();
+        const { data: ev } = await supabase.from('events').select('*').eq('id', req.params.id).eq('academia_id', academiaId).maybeSingle();
         if (!ev) return res.status(404).json({ error: 'Evento no encontrado en esta academia.' });
+        const { data: prev } = await supabase.from('event_registrations').select('status').eq('id', req.params.rid).eq('event_id', req.params.id).maybeSingle();
         const patch = {};
         if (req.body.status) patch.status = req.body.status === 'paid' ? 'paid' : 'pending';
         if (req.body.method) patch.method = req.body.method;
         const { data, error } = await supabase.from('event_registrations').update(patch).eq('id', req.params.rid).eq('event_id', req.params.id).select('*').single();
         if (error) throw error;
+        if (patch.status === 'paid' && prev?.status !== 'paid' && data?.email) {
+            const brand = await getAcademyBrand(academiaId, req);
+            sendEventWelcomeEmail(brand, ev, data).catch((err) =>
+                console.error('❌ Event welcome email error:', err.message)
+            );
+        }
         res.json(mapRegistration(data));
     } catch (error) {
         res.status(500).json({ error: error.message });

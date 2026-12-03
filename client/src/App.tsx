@@ -3160,7 +3160,12 @@ const App: React.FC = () => {
         <AnimatePresence>
         {showPaymentModal && paymentModalTarget && (() => {
           const studentsArr = Array.isArray(paymentModalTarget) ? paymentModalTarget : [paymentModalTarget];
-          const baseAmount = studentsArr.reduce((acc, s) => acc + (s.monthlyFee || 40000), 0);
+          const isNorthsidePay = publicAcademy?.slug === 'northsidefightclub';
+          const enrollmentCount = isNorthsidePay
+            ? studentsArr.filter((s: any) => s?.ficha?.enrollmentPaid === false && (!Array.isArray(s?.history) || s.history.length === 0)).length
+            : 0;
+          const enrollmentExtra = enrollmentCount * 15000;
+          const baseAmount = studentsArr.reduce((acc, s) => acc + (s.monthlyFee || 40000), 0) + enrollmentExtra;
           const { charged, surcharge } = getSurcharge(baseAmount);
           const isGroup = studentsArr.length > 1;
 
@@ -5222,7 +5227,12 @@ const App: React.FC = () => {
         {/* ====== DUAL PAYMENT MODAL ====== */}
         {showPaymentModal && paymentModalTarget && (() => {
           const studentsArr = Array.isArray(paymentModalTarget) ? paymentModalTarget : [paymentModalTarget];
-          const baseAmount = studentsArr.reduce((acc, s) => acc + (s.monthlyFee || 40000), 0);
+          const isNorthsidePay = publicAcademy?.slug === 'northsidefightclub';
+          const enrollmentCount = isNorthsidePay
+            ? studentsArr.filter((s: any) => s?.ficha?.enrollmentPaid === false && (!Array.isArray(s?.history) || s.history.length === 0)).length
+            : 0;
+          const enrollmentExtra = enrollmentCount * 15000;
+          const baseAmount = studentsArr.reduce((acc, s) => acc + (s.monthlyFee || 40000), 0) + enrollmentExtra;
           const { charged, surcharge } = getSurcharge(baseAmount);
           const isGroup = studentsArr.length > 1;
 

@@ -1204,19 +1204,65 @@ async function nextStudentIdForAcademy(academiaId) {
     return `${academiaId}_${newNum}`;
 }
 
+async function getMailerForAcademy(academiaId) {
+    if (academiaId) {
+        try {
+            const { data } = await supabase
+                .from('news')
+                .select('body')
+                .eq('title', 'SYSTEM_SMTP')
+                .eq('academia_id', Number(academiaId))
+                .maybeSingle();
+            if (data?.body) {
+                const cfg = JSON.parse(data.body);
+                const user = String(cfg?.user || '').trim();
+                const pass = String(cfg?.pass || '').trim();
+                if (user && pass) {
+                    const host = String(cfg?.host || 'smtp-relay.brevo.com').trim();
+                    const port = Number(cfg?.port) || 587;
+                    const secure = Boolean(cfg?.secure) || port === 465;
+                    return {
+                        transporter: nodemailer.createTransport({
+                            host,
+                            port,
+                            secure,
+                            auth: { user, pass },
+                        }),
+                        fromAddress: String(cfg?.from || user).trim(),
+                        host,
+                        user,
+                    };
+                }
+            }
+        } catch (e) {
+            console.warn(`[SMTP] Fallback a SMTP global para academia ${academiaId}:`, e.message);
+        }
+    }
+    const host = process.env.SMTP_HOST;
+    const user = process.env.SMTP_USER || process.env.SMTP_FROM;
+    const pass = process.env.SMTP_PASS;
+    if (!host || !user || !pass) return null;
+    return {
+        transporter: nodemailer.createTransport({
+            host,
+            port: Number(process.env.SMTP_PORT) || 587,
+            secure: process.env.SMTP_SECURE === 'true',
+            auth: { user, pass },
+        }),
+        fromAddress: process.env.SMTP_FROM || user,
+        host,
+        user,
+    };
+}
+
 async function sendStudentWelcomeEmail(brand, newStudent) {
-    if (!newStudent.email || !newStudent.password || !process.env.SMTP_HOST || !process.env.SMTP_PASS) {
+    if (!newStudent.email || !newStudent.password) {
         return false;
     }
-    const smtpUser = process.env.SMTP_USER || process.env.SMTP_FROM;
-    if (!smtpUser) return false;
-    console.log(`📧 Enviando email de bienvenida a ${newStudent.email} via ${process.env.SMTP_HOST} (user: ${smtpUser})`);
-    const transporter = nodemailer.createTransport({
-        host: process.env.SMTP_HOST,
-        port: Number(process.env.SMTP_PORT) || 587,
-        secure: process.env.SMTP_SECURE === 'true',
-        auth: { user: smtpUser, pass: process.env.SMTP_PASS }
-    });
+    const mailer = await getMailerForAcademy(newStudent.academia_id || brand.id);
+    if (!mailer) return false;
+    console.log(`📧 Enviando email de bienvenida a ${newStudent.email} via ${mailer.host} (user: ${mailer.user})`);
+    const { transporter, fromAddress } = mailer;
     const html = `
         <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1e293b; background: #ffffff; padding: 2.5rem; border-radius: 2rem; border: 1px solid #e2e8f0; box-shadow: 0 4px 15px rgba(0,0,0,0.05);">
             <div style="text-align: center; margin-bottom: 2rem;">
@@ -1250,7 +1296,7 @@ async function sendStudentWelcomeEmail(brand, newStudent) {
         </div>
     `;
     await transporter.sendMail({
-        from: `"${brand.name}" <${process.env.SMTP_FROM || smtpUser}>`,
+        from: `"${brand.name}" <${fromAddress}>`,
         replyTo: brand.contactEmail || undefined,
         to: newStudent.email,
         subject: `Tus credenciales de acceso - ${brand.name}`,
@@ -1701,15 +1747,14 @@ app.post('/api/students/:id/send-payment-reminder', async (req, res) => {
             }
         });
 
-        const transporter = nodemailer.createTransport({
-            host: process.env.SMTP_HOST,
-            port: Number(process.env.SMTP_PORT) || 587,
-            secure: process.env.SMTP_SECURE === 'true',
-            auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
-        });
+        const mailer = await getMailerForAcademy(academiaId);
+        if (!mailer) {
+            return res.status(400).json({ error: 'Configuración SMTP incompleta para esta academia.' });
+        }
 
-        await transporter.sendMail({
-            from: `"${brand.name}" <${process.env.SMTP_FROM || process.env.SMTP_USER}>`,
+        await mailer.transporter.sendMail({
+            from: `"${brand.name}" <${mailer.fromAddress}>`,
+            replyTo: brand.contactEmail || undefined,
             to: student.email,
             subject: `Aviso de Cobro Mensual - ${brand.name}`,
             html: `
@@ -1766,22 +1811,14 @@ app.post('/api/admin/send-credentials', async (req, res) => {
     try {
         const academiaId = academyIdOr401(req, res);
         if (!academiaId) return;
-        if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
-            return res.status(400).json({ error: 'Configuración SMTP incompleta en el archivo .env' });
+        const mailer = await getMailerForAcademy(academiaId);
+        if (!mailer) {
+            return res.status(400).json({ error: 'Configuración SMTP incompleta para esta academia.' });
         }
 
         const brand = await getAcademyBrand(academiaId, req);
         const targetSedeId = req.query.sedeId ? Number(req.query.sedeId) : null;
-
-        const transporter = nodemailer.createTransport({
-            host: process.env.SMTP_HOST,
-            port: Number(process.env.SMTP_PORT) || 587,
-            secure: process.env.SMTP_SECURE === 'true',
-            auth: {
-                user: process.env.SMTP_USER,
-                pass: process.env.SMTP_PASS,
-            },
-        });
+        const { transporter, fromAddress } = mailer;
 
         let query = supabase.from('students').select('id, name, email, password, sede_id, birthdate').eq('academia_id', academiaId);
         if (targetSedeId) {
@@ -1849,7 +1886,8 @@ app.post('/api/admin/send-credentials', async (req, res) => {
                     .replace(/{{password}}/g, student.password);
 
                 await transporter.sendMail({
-                    from: `"${brand.name}" <${process.env.SMTP_FROM || process.env.SMTP_USER}>`,
+                    from: `"${brand.name}" <${fromAddress}>`,
+                    replyTo: brand.contactEmail || undefined,
                     to: student.email,
                     subject: finalSubject,
                     html: finalHtml,
@@ -1873,10 +1911,6 @@ app.post('/api/recover-password', async (req, res) => {
     try {
         const { email } = req.body;
         if (!email) return res.status(400).json({ error: 'Correo electrónico requerido' });
-
-        if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
-            return res.status(500).json({ error: 'El servicio de correo no está configurado. Contacta al administrador.' });
-        }
 
         const lowerEmail = email.trim().toLowerCase();
         const academyHit = await academyForLogin(supabase, req, { slug: req.body?.slug });
@@ -1911,13 +1945,11 @@ app.post('/api/recover-password', async (req, res) => {
         }
 
         const brand = await getAcademyBrand(academiaId, req);
-        const smtpUser = process.env.SMTP_USER || process.env.SMTP_FROM;
-        const transporter = nodemailer.createTransport({
-            host: process.env.SMTP_HOST,
-            port: Number(process.env.SMTP_PORT) || 587,
-            secure: process.env.SMTP_SECURE === 'true',
-            auth: { user: smtpUser, pass: process.env.SMTP_PASS }
-        });
+        const mailer = await getMailerForAcademy(academiaId);
+        if (!mailer) {
+            return res.status(500).json({ error: 'El servicio de correo no está configurado. Contacta al administrador.' });
+        }
+        const { transporter, fromAddress } = mailer;
 
         const credentialsRows = validStudents.map(s => `
             <tr>
@@ -1969,7 +2001,8 @@ app.post('/api/recover-password', async (req, res) => {
         `;
 
         await transporter.sendMail({
-            from: `"${brand.name}" <${process.env.SMTP_FROM || smtpUser}>`,
+            from: `"${brand.name}" <${fromAddress}>`,
+            replyTo: brand.contactEmail || undefined,
             to: lowerEmail,
             subject: `Recuperación de contraseña - ${brand.name}`,
             html

@@ -424,7 +424,7 @@ async function getMPClientForSede(sedeId, academiaId) {
     return null;
 }
 
-app.use(cors({ origin: true, allowedHeaders: ['Content-Type', 'Authorization', 'X-Telemetry-Key', 'X-Internal-Key', 'X-Academy-Host', 'X-Academy-Slug'], exposedHeaders: ['X-Academy-Student-Count'] }));
+app.use(cors({ origin: true, allowedHeaders: ['Content-Type', 'Authorization', 'X-Telemetry-Key', 'X-Internal-Key', 'X-Academy-Host', 'X-Academy-Slug', 'X-Filename'], exposedHeaders: ['X-Academy-Student-Count'] }));
 app.use(express.json({ limit: '400kb' }));
 app.use(express.urlencoded({ limit: '400kb', extended: true }));
 app.use(attachAuth);

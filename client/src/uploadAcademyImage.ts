@@ -13,7 +13,6 @@ export async function uploadAcademyImage(apiUrl: string, blob: Blob, filename = 
     method: 'POST',
     headers: {
       'Content-Type': contentType,
-      'X-Filename': filename,
     },
     body: blob,
   });

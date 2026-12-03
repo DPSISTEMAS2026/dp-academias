@@ -405,6 +405,11 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
               <div><strong>ID Alumno:</strong> <code>{doneData.student.id}</code></div>
               <div style={{ marginTop: 4 }}><strong>Correo de acceso:</strong> <code>{doneData.student.email}</code></div>
               <div style={{ marginTop: 4 }}><strong>Plan elegido:</strong> {doneData.student.plan} ({doneData.student.monthlyFee ? `$${clp.format(doneData.student.monthlyFee)} / mes` : 'Por confirmar'})</div>
+              {doneData.student.isPaid && (
+                <div style={{ marginTop: 8, padding: '0.55rem 0.75rem', borderRadius: 10, background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', fontWeight: 700, fontSize: '0.84rem' }}>
+                  Mensualidad de este mes: Al día hasta el 1 de enero de 2027.
+                </div>
+              )}
               {registeredStudents.length > 1 && (
                 <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #e2e8f0' }}>
                   <strong>Perfiles en este grupo familiar ({registeredStudents.length}):</strong>

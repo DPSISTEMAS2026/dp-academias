@@ -163,6 +163,8 @@ export interface AcademyEvent {
     ticketCapacity: number | null;
     status: EventStatus;
     requireCategory?: boolean;
+    allowSpectator?: boolean;
+    minimalFields?: boolean;
     categories: EventCategory[];
     createdAt?: string;
     registered?: number;

@@ -847,6 +847,18 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
                 Crear ficha <ArrowUpRight size={13} />
               </a>
             </article>
+
+            <article className="ns-price-card">
+              <div>
+                <span className="ns-price-tag">Pago en la academia</span>
+                <h3>Clase Libre</h3>
+                <div className="ns-price-val">$7.000 <small>/ clase</small></div>
+                <p>Asiste a una clase suelta de BJJ o MMA sin compromiso mensual. Se paga directamente en la academia.</p>
+              </div>
+              <span className="ns-ig-subtle" style={{ cursor: 'default' }}>
+                Pago presencial en la academia
+              </span>
+            </article>
           </div>
         </section>
 

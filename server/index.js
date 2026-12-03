@@ -2890,6 +2890,13 @@ app.post('/api/public/students/register', async (req, res) => {
             discipline: isStrictNorthside ? strictDiscipline : b.discipline,
         });
 
+        const todayIso = new Date().toISOString().slice(0, 10);
+        // Northside Fight Club: usuarios que se registren antes del 1 de enero de 2027 quedan Al día este mes (expira el 2027-01-01)
+        const northsideDecCourtesy = isStrictNorthside && todayIso < '2027-01-01';
+        const initialPaidProps = northsideDecCourtesy
+            ? { ispaid: true, lastpaymentmonth: '2026-12', lastpaymentdate: '2026-12-03' }
+            : { ispaid: false };
+
         const newStudent = {
             id: newId,
             academia_id: academiaId,
@@ -2900,14 +2907,14 @@ app.post('/api/public/students/register', async (req, res) => {
             belt,
             classesattended: 0,
             classestonextbelt: 40,
-            ispaid: false,
+            ...initialPaidProps,
             plan: planKey,
             monthlyfee: monthlyFee,
             avatar: '/mascota-dp.png',
             birthdate: birthDate,
             history: [],
             scheduledclasses: [],
-            joindate: new Date().toISOString().slice(0, 10),
+            joindate: todayIso,
             sede_id: targetSedeId,
             terms_accepted: true,
             weight: weightNum,
@@ -2951,14 +2958,14 @@ app.post('/api/public/students/register', async (req, res) => {
                 belt: fmBelt,
                 classesattended: 0,
                 classestonextbelt: 40,
-                ispaid: false,
+                ...initialPaidProps,
                 plan: fmPlanKey,
                 monthlyfee: fmMonthlyFee,
                 avatar: '/mascota-dp.png',
                 birthdate: fmBirth,
                 history: [],
                 scheduledclasses: [],
-                joindate: new Date().toISOString().slice(0, 10),
+                joindate: todayIso,
                 sede_id: targetSedeId,
                 terms_accepted: true,
                 weight: fmWeight,
@@ -4156,6 +4163,8 @@ function mapEvent(row, registered = 0) {
         ticketCapacity: row.ticket_capacity == null ? null : Number(row.ticket_capacity),
         status: row.status || 'draft',
         requireCategory: cfg ? Boolean(cfg.requireCategory) : false,
+        allowSpectator: cfg && cfg.allowSpectator === false ? false : true,
+        minimalFields: cfg ? Boolean(cfg.minimalFields) : false,
         categories,
         createdAt: row.created_at,
         registered,
@@ -4221,7 +4230,13 @@ function eventPayload(body, existing) {
             const requireCategory = body.requireCategory === undefined
                 ? Boolean(existingCfg?.requireCategory)
                 : Boolean(body.requireCategory);
-            return [{ _config: true, requireCategory }, ...baseCats];
+            const allowSpectator = body.allowSpectator === undefined
+                ? (existingCfg && existingCfg.allowSpectator === false ? false : true)
+                : Boolean(body.allowSpectator);
+            const minimalFields = body.minimalFields === undefined
+                ? Boolean(existingCfg?.minimalFields)
+                : Boolean(body.minimalFields);
+            return [{ _config: true, requireCategory, allowSpectator, minimalFields }, ...baseCats];
         })(),
     };
 }
@@ -4450,7 +4465,11 @@ app.post('/api/events/:id/register', async (req, res) => {
         const docKey = normalizeDocument(documentId);
         if (!name) return res.status(400).json({ error: 'Nombre requerido' });
 
+        const evCfg = mapEvent(event, 0);
         if (kind === 'spectator') {
+            if (evCfg.allowSpectator === false) {
+                return res.status(400).json({ error: 'Este evento es solo para participantes inscritos (no tiene entrada de espectador).' });
+            }
             if (docKey.length < 7) return res.status(400).json({ error: 'RUT requerido para la entrada nominativa.' });
             const dupDoc = (existingRegs || []).some((r) => r.kind === 'spectator' && normalizeDocument(r.document_id) === docKey);
             if (dupDoc) return res.status(400).json({ error: 'Este RUT ya tiene una entrada para este evento.' });
@@ -4499,15 +4518,20 @@ app.post('/api/events/:id/register', async (req, res) => {
             }
         }
 
+        if (evCfg.minimalFields && docKey.length < 7) {
+            return res.status(400).json({ error: 'RUT requerido para inscribirte.' });
+        }
         if (studentId) {
             const { data: dup } = await supabase.from('event_registrations').select('id').eq('event_id', event.id).eq('student_id', studentId).maybeSingle();
             if (dup) return res.status(400).json({ error: 'Este alumno ya está inscrito.' });
         } else if (email) {
             const { data: dup } = await supabase.from('event_registrations').select('id').eq('event_id', event.id).eq('email', email).maybeSingle();
             if (dup) return res.status(400).json({ error: 'Este correo ya está inscrito.' });
+        } else if (docKey.length >= 7) {
+            const dupDoc = (existingRegs || []).some((r) => r.kind !== 'spectator' && normalizeDocument(r.document_id) === docKey);
+            if (dupDoc) return res.status(400).json({ error: 'Este RUT ya está inscrito en el evento.' });
         }
 
-        const evCfg = mapEvent(event, 0);
         const birthDate = req.body.birthDate || '';
         const ibjjf = calculateIBJJFCategory(birthDate, req.body.weight, req.body.gender, req.body.belt || 'WHITE');
         if (evCfg.requireCategory && !ibjjf.ready) {

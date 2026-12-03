@@ -242,7 +242,9 @@ export default function EventPublic({ slug, apiUrl }: Props) {
               <p style={{ marginBottom: 14 }}>
                 {kind === 'spectator'
                   ? 'La entrada es nominativa: nombre y RUT. No se transfiere a otra persona.'
-                  : 'Indica si entrenas en esta academia o vienes de otra academia y completa tus datos.'}
+                  : event.minimalFields
+                    ? 'Inscripción directa para participar en el seminario: solo ingresa tu nombre, apellido y RUT.'
+                    : 'Indica si entrenas en esta academia o vienes de otra academia y completa tus datos.'}
               </p>
               <div className="ep-tabs">
                 <button type="button" className={kind === 'student' ? 'is-on' : ''} onClick={goAsStudent}>
@@ -251,9 +253,11 @@ export default function EventPublic({ slug, apiUrl }: Props) {
                 <button type="button" className={kind === 'guest' ? 'is-on' : ''} onClick={() => setKind('guest')}>
                   Vengo de otra academia
                 </button>
-                <button type="button" className={kind === 'spectator' ? 'is-on' : ''} onClick={() => setKind('spectator')}>
-                  Soy asistente
-                </button>
+                {event.allowSpectator !== false && (
+                  <button type="button" className={kind === 'spectator' ? 'is-on' : ''} onClick={() => setKind('spectator')}>
+                    Soy asistente
+                  </button>
+                )}
               </div>
               {kind === 'student' && student && (
                 <p style={{ marginBottom: 12, fontWeight: 700, color: '#111827' }}>
@@ -273,13 +277,13 @@ export default function EventPublic({ slug, apiUrl }: Props) {
                 </div>
               )}
               <div className="ep-form">
-                <label>Nombre completo *<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Tu nombre y apellido" /></label>
-                {kind === 'spectator' ? (
+                <label>Nombre y apellido *<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Tu nombre y apellido" /></label>
+                {kind === 'spectator' || event.minimalFields ? (
                   <label>RUT *<input value={form.documentId} onChange={(e) => setForm({ ...form, documentId: e.target.value })} placeholder="12.345.678-9" /></label>
                 ) : (
                   <label>Correo electrónico *<input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="correo@ejemplo.cl" /></label>
                 )}
-                {kind !== 'spectator' && (
+                {kind !== 'spectator' && !event.minimalFields && (
                   <>
                     <label>Teléfono / WhatsApp<input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+56 9 ..." /></label>
                     <label>RUT / documento<input value={form.documentId} onChange={(e) => setForm({ ...form, documentId: e.target.value })} placeholder="12.345.678-9" /></label>
@@ -329,7 +333,7 @@ export default function EventPublic({ slug, apiUrl }: Props) {
                   className={`ep-submit${(kind === 'spectator' ? (event.ticketPrice || 0) > 0 : event.paid) ? ' ep-submit-mp' : ''}`}
                   disabled={
                     sending ||
-                    (kind === 'spectator'
+                    (kind === 'spectator' || event.minimalFields
                       ? (!form.name.trim() || form.documentId.replace(/[^0-9kK]/gi, '').length < 7)
                       : (!form.name.trim() || !form.email.trim() || (kind === 'guest' && !form.academy.trim()) || (Boolean(event.requireCategory) && !cat.ready)))
                   }

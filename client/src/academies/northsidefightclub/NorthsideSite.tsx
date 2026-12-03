@@ -84,9 +84,9 @@ const HERO_SLIDES = [
     titleTop: 'NORTHSIDE',
     titleAccent: 'FIGHT CLUB',
     desc: '«La obsesión vence al talento». Jiu-Jitsu Brasileño y MMA en Antofagasta.',
-    bg: '/academies/northsidefightclub/media/hero-dojo.png',
-    bgPos: '72% 24%',
-    bgPosMobile: '82% 18%',
+    bg: '/academies/northsidefightclub/media/ns-foto-a-3.jpg',
+    bgPos: 'center 35%',
+    bgPosMobile: 'center 35%',
     ctaText: 'Inscribirme',
     ctaHref: '/registro',
     igUrl: 'https://www.instagram.com/northside_fight_club/reel/C8R3DX9uQBP/',
@@ -95,34 +95,34 @@ const HERO_SLIDES = [
   {
     id: 'competencia',
     num: '02',
-    tabTitle: 'Competencia',
-    kicker: 'Liga Nortina · Open Fight Latam XVIII',
+    tabTitle: 'MMA & Jaula',
+    kicker: 'Open Fight Latam · Equipo de Competencia',
     titleTop: 'FORJADOS EN',
     titleAccent: 'COMPETENCIA',
-    desc: 'Benjamín campeón Liga Nortina (5 finalizaciones y 3° absoluto) y Mixio Becerra en la esquina de Open Fight Latam XVIII.',
-    bg: '/academies/northsidefightclub/media/hero-competicion.png',
-    bgPos: '68% 32%',
-    bgPosMobile: '72% 34%',
+    desc: 'Presencia real en la jaula y en el tatami: preparación técnica, lucha y esquina de competencia.',
+    bg: '/academies/northsidefightclub/media/ns-foto-b-4.jpg',
+    bgPos: 'center 25%',
+    bgPosMobile: 'center 25%',
     ctaText: 'Súmate al equipo',
     ctaHref: '/registro',
-    igUrl: 'https://www.instagram.com/northside_fight_club/reel/De7KV7qqEno/',
-    igLabel: 'Ver campeonato en Instagram',
+    igUrl: 'https://www.instagram.com/openfightlatam/reel/DfCnE35tSnX/',
+    igLabel: 'Ver esquina MMA en Instagram',
   },
   {
     id: 'planes',
     num: '03',
-    tabTitle: 'BJJ & MMA',
+    tabTitle: 'BJJ & NoGi',
     kicker: 'Lunes a Sábado · Promo $60.000',
     titleTop: 'DOS DISCIPLINAS',
     titleAccent: 'UN SOLO CLUB',
     desc: 'Entrena BJJ ($40.000), MMA ($40.000) o ambas disciplinas por $60.000/mes con tu perfil en nuestra app de alumnos.',
-    bg: '/academies/northsidefightclub/media/rashguard-nsfc.jpg',
-    bgPos: 'center 28%',
-    bgPosMobile: 'center 26%',
+    bg: '/academies/northsidefightclub/media/ns-foto-b-1.jpg',
+    bgPos: 'center 30%',
+    bgPosMobile: 'center 30%',
     ctaText: 'Crear mi perfil',
     ctaHref: '/registro',
-    igUrl: 'https://www.instagram.com/openfightlatam/reel/DfCnE35tSnX/',
-    igLabel: 'Ver esquina MMA en Instagram',
+    igUrl: 'https://www.instagram.com/northside_fight_club/reel/De7KV7qqEno/',
+    igLabel: 'Ver campeonato en Instagram',
   },
 ];
 
@@ -532,156 +532,165 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
           </div>
 
           <div className="ns-gallery-grid">
-            <a
-              className="ns-gal-item is-wide"
-              href="https://www.instagram.com/northside_fight_club/reel/De7KV7qqEno/"
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ textDecoration: 'none' }}
-            >
-              <img src="/academies/northsidefightclub/media/competicion-nogi.jpg" alt="Benjamín campeón Liga Nortina" />
-              <div className="ns-gal-overlay">
-                <span className="ns-gal-tag">Instagram · Liga Nortina ↗</span>
-                <div className="ns-gal-caption">
-                  <strong>Benjamín, campeón en la Liga Nortina</strong>
-                  <span>5 finalizaciones y 3° lugar en absoluto compartiendo podio con cinturones negros.</span>
-                </div>
-              </div>
-            </a>
-
-            <div
-              className="ns-gal-item is-tall"
-              onClick={() =>
-                setLightbox({
-                  title: 'Cinturones negros y medallero — Northside Fight Club',
-                  src: '/academies/northsidefightclub/media/dojo-equipo.jpg',
-                })
-              }
-            >
-              <img src="/academies/northsidefightclub/media/dojo-equipo.jpg" alt="Dojo Northside Fight Club" style={{ objectPosition: 'center 18%' }} />
-              <div className="ns-gal-overlay">
-                <span className="ns-gal-tag">El Dojo · Antofagasta</span>
-                <div className="ns-gal-caption">
-                  <strong>Entrenamiento y medallero del club</strong>
-                  <span>Comunidad de Jiu-Jitsu y MMA en constante crecimiento.</span>
-                </div>
-              </div>
-            </div>
-
-            <a
-              className="ns-gal-item is-third"
-              href="https://www.instagram.com/openfightlatam/reel/DfCnE35tSnX/"
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ textDecoration: 'none' }}
-            >
-              <img src="/academies/northsidefightclub/media/escudo-antofagasta.jpg" alt="Open Fight Latam XVIII" style={{ objectFit: 'contain', padding: '1.2rem', background: '#07080c' }} />
-              <div className="ns-gal-overlay">
-                <span className="ns-gal-tag">Instagram · Open Fight Latam XVIII ↗</span>
-                <div className="ns-gal-caption">
-                  <strong>Desde la esquina con Mixio Becerra</strong>
-                  <span>Victoria por decisión unánime de Anthony «Rey Loco» Tircio.</span>
-                </div>
-              </div>
-            </a>
-
-            <div
-              className="ns-gal-item is-third"
-              onClick={() =>
-                setLightbox({
-                  title: 'Afiche oficial de horarios — Northside Fight Club',
-                  src: '/academies/northsidefightclub/media/afiche-horarios.jpg',
-                })
-              }
-            >
-              <img src="/academies/northsidefightclub/media/afiche-horarios.jpg" alt="Horarios Northside Fight Club" />
-              <div className="ns-gal-overlay">
-                <span className="ns-gal-tag">Ver afiche completo</span>
-                <div className="ns-gal-caption">
-                  <strong>Horarios oficiales</strong>
-                  <span>Lunes a sábado · BJJ y MMA.</span>
-                </div>
-              </div>
-            </div>
-
-            <div
-              className="ns-gal-item is-third"
-              onClick={() =>
-                setLightbox({
-                  title: 'Afiche oficial de valores — Northside Fight Club',
-                  src: '/academies/northsidefightclub/media/afiche-valores.jpg',
-                })
-              }
-            >
-              <img src="/academies/northsidefightclub/media/afiche-valores.jpg" alt="Valores Northside Fight Club" />
-              <div className="ns-gal-overlay">
-                <span className="ns-gal-tag">Ver afiche completo</span>
-                <div className="ns-gal-caption">
-                  <strong>Valores y promoción</strong>
-                  <span>BJJ, MMA o ambas disciplinas.</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Noticias / Publicaciones con foto + link subidas desde el Panel de Gestión */}
-            {cmsNews.map((item, idx) => {
-              const imgSrc = resolveMediaUrl(item.img, apiUrl);
-              if (!imgSrc) return null;
-              const hasLink = Boolean(item.link && item.link !== '#');
-              const cardClass = `ns-gal-item ${idx === 0 ? 'is-wide' : 'is-third'}`;
-              const inner = (
-                <>
-                  <img src={imgSrc} alt={item.title} />
-                  <div className="ns-gal-overlay">
-                    <span className="ns-gal-tag">
-                      {item.label || 'Noticia'}{hasLink ? ' ↗' : ''}
-                    </span>
-                    <div className="ns-gal-caption">
-                      <strong>{item.title}</strong>
-                      {item.body && <span>{item.body}</span>}
-                    </div>
-                  </div>
-                </>
-              );
-              return hasLink ? (
+            {/* Si el administrador tiene noticias o fotos cargadas en el Panel de Gestión, se muestran 1:1 desde la BD */}
+            {cmsNews.length === 0 && cmsGallery.length === 0 ? (
+              <>
                 <a
-                  key={`cms-news-tile-${item.id ?? idx}`}
-                  href={item.link}
+                  className="ns-gal-item is-wide"
+                  href="https://www.instagram.com/openfightlatam/reel/DfAMHYrtFPQ/"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className={cardClass}
                   style={{ textDecoration: 'none' }}
                 >
-                  {inner}
-                </a>
-              ) : (
-                <div
-                  key={`cms-news-tile-${item.id ?? idx}`}
-                  className={cardClass}
-                  onClick={() => setLightbox({ title: item.title, src: imgSrc })}
-                >
-                  {inner}
-                </div>
-              );
-            })}
-
-            {/* Fotos dinámicas subidas desde el Panel de Gestión */}
-            {cmsGallery.map((photo, idx) => {
-              const src = resolveMediaUrl(photo.img, apiUrl);
-              if (!src) return null;
-              return (
-                <div
-                  key={`cms-gal-${photo.id ?? idx}`}
-                  className={`ns-gal-item ${photo.size === 'wide' ? 'is-wide' : 'is-third'}`}
-                  onClick={() => setLightbox({ title: `${name} · Galería`, src })}
-                >
-                  <img src={src} alt={`${name} galería ${idx + 1}`} />
+                  <img src="/academies/northsidefightclub/media/ns-foto-a-2.jpg" alt="Anthony Tircio Ganador Open Fight Latam" style={{ objectPosition: 'center 18%' }} />
                   <div className="ns-gal-overlay">
-                    <span className="ns-gal-tag">Galería del club</span>
+                    <span className="ns-gal-tag">Instagram · Open Fight Latam ↗</span>
+                    <div className="ns-gal-caption">
+                      <strong>Anthony Tircio · Ganador OFL</strong>
+                      <span>Victoria por decisión unánime con Mixio Becerra en la esquina.</span>
+                    </div>
+                  </div>
+                </a>
+
+                <div
+                  className="ns-gal-item is-tall"
+                  onClick={() =>
+                    setLightbox({
+                      title: 'En la jaula — Northside Fight Club',
+                      src: '/academies/northsidefightclub/media/ns-foto-a-1.jpg',
+                    })
+                  }
+                >
+                  <img src="/academies/northsidefightclub/media/ns-foto-a-1.jpg" alt="Jaula MMA Northside Fight Club" style={{ objectPosition: 'center 25%' }} />
+                  <div className="ns-gal-overlay">
+                    <span className="ns-gal-tag">MMA · Competencia</span>
+                    <div className="ns-gal-caption">
+                      <strong>Presencia en la jaula</strong>
+                      <span>Preparación de combate y equipo competitivo.</span>
+                    </div>
                   </div>
                 </div>
-              );
-            })}
+
+                <div
+                  className="ns-gal-item is-third"
+                  onClick={() =>
+                    setLightbox({
+                      title: 'Equipo de competencia Northside',
+                      src: '/academies/northsidefightclub/media/ns-foto-a-4.jpg',
+                    })
+                  }
+                >
+                  <img src="/academies/northsidefightclub/media/ns-foto-a-4.jpg" alt="Equipo Northside Fight Club" style={{ objectPosition: 'center 22%' }} />
+                  <div className="ns-gal-overlay">
+                    <span className="ns-gal-tag">Equipo Northside</span>
+                    <div className="ns-gal-caption">
+                      <strong>Viajes y torneos</strong>
+                      <span>Representando a Antofagasta.</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  className="ns-gal-item is-third"
+                  onClick={() =>
+                    setLightbox({
+                      title: 'Competencia BJJ NoGi — Northside',
+                      src: '/academies/northsidefightclub/media/ns-foto-b-2.jpg',
+                    })
+                  }
+                >
+                  <img src="/academies/northsidefightclub/media/ns-foto-b-2.jpg" alt="Competencia NoGi Northside" style={{ objectPosition: 'center 20%' }} />
+                  <div className="ns-gal-overlay">
+                    <span className="ns-gal-tag">BJJ NoGi</span>
+                    <div className="ns-gal-caption">
+                      <strong>Lucha y grappling</strong>
+                      <span>Competencia activa todo el año.</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  className="ns-gal-item is-third"
+                  onClick={() =>
+                    setLightbox({
+                      title: 'Jiu-Jitsu Fest — Northside Fight Club',
+                      src: '/academies/northsidefightclub/media/ns-foto-b-3.jpg',
+                    })
+                  }
+                >
+                  <img src="/academies/northsidefightclub/media/ns-foto-b-3.jpg" alt="Jiu-Jitsu Fest Northside" style={{ objectPosition: 'center 22%' }} />
+                  <div className="ns-gal-overlay">
+                    <span className="ns-gal-tag">Jiu-Jitsu Fest</span>
+                    <div className="ns-gal-caption">
+                      <strong>Tatami y kimono</strong>
+                      <span>Disciplina en cada combate.</span>
+                    </div>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                {/* Noticias / Publicaciones con foto + link subidas desde el Panel de Gestión */}
+                {cmsNews.map((item, idx) => {
+                  const imgSrc = resolveMediaUrl(item.img, apiUrl);
+                  if (!imgSrc) return null;
+                  const hasLink = Boolean(item.link && item.link !== '#');
+                  const cardClass = `ns-gal-item ${idx === 0 ? 'is-wide' : 'is-third'}`;
+                  const inner = (
+                    <>
+                      <img src={imgSrc} alt={item.title} style={{ objectPosition: 'center 22%' }} />
+                      <div className="ns-gal-overlay">
+                        <span className="ns-gal-tag">
+                          {item.label || 'Noticia'}{hasLink ? ' ↗' : ''}
+                        </span>
+                        <div className="ns-gal-caption">
+                          <strong>{item.title}</strong>
+                          {item.body && <span>{item.body}</span>}
+                        </div>
+                      </div>
+                    </>
+                  );
+                  return hasLink ? (
+                    <a
+                      key={`cms-news-tile-${item.id ?? idx}`}
+                      href={item.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={cardClass}
+                      style={{ textDecoration: 'none' }}
+                    >
+                      {inner}
+                    </a>
+                  ) : (
+                    <div
+                      key={`cms-news-tile-${item.id ?? idx}`}
+                      className={cardClass}
+                      onClick={() => setLightbox({ title: item.title, src: imgSrc })}
+                    >
+                      {inner}
+                    </div>
+                  );
+                })}
+
+                {/* Fotos dinámicas subidas desde el Panel de Gestión */}
+                {cmsGallery.map((photo, idx) => {
+                  const src = resolveMediaUrl(photo.img, apiUrl);
+                  if (!src) return null;
+                  return (
+                    <div
+                      key={`cms-gal-${photo.id ?? idx}`}
+                      className={`ns-gal-item ${photo.size === 'wide' ? 'is-wide' : photo.size === 'tall' ? 'is-tall' : 'is-third'}`}
+                      onClick={() => setLightbox({ title: `${name} · Galería`, src })}
+                    >
+                      <img src={src} alt={`${name} galería ${idx + 1}`} style={{ objectPosition: 'center 22%' }} />
+                      <div className="ns-gal-overlay">
+                        <span className="ns-gal-tag">Galería del club</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </>
+            )}
           </div>
 
           {/* Videos de YouTube subidos desde el Panel de Gestión */}
@@ -898,48 +907,49 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
           <h2 className="ns-editorial-h2" style={{ marginBottom: '2rem' }}>Eventos del club</h2>
 
           <div className="ns-events-list">
-            {/* Eventos publicados desde el módulo Eventos del Panel de Gestión */}
-            {cmsEvents.map((ev) => {
-              const dateLabel = [ev.date, ev.startTime].filter(Boolean).join(' · ') || 'Evento del club';
-              const metaDetail = [ev.address, ev.paid && ev.price ? `$${Number(ev.price).toLocaleString('es-CL')}` : ev.paid === false ? 'Gratuito' : '']
-                .filter(Boolean)
-                .join(' · ');
-              return (
-                <article key={`cms-ev-${ev.id}`} className="ns-event-row">
+            {/* Si existen eventos publicados en el Panel de Gestión, se muestran 1:1 desde la BD */}
+            {cmsEvents.length > 0 ? (
+              cmsEvents.map((ev) => {
+                const dateLabel = [ev.date, ev.startTime].filter(Boolean).join(' · ') || 'Evento del club';
+                const metaDetail = [ev.address, ev.paid && ev.price ? `$${Number(ev.price).toLocaleString('es-CL')}` : ev.paid === false ? 'Gratuito' : '']
+                  .filter(Boolean)
+                  .join(' · ');
+                return (
+                  <article key={`cms-ev-${ev.id}`} className="ns-event-row">
+                    <div className="ns-event-idx">
+                      <span>{dateLabel}</span>
+                    </div>
+                    <div className="ns-event-content">
+                      <h3>{ev.title}</h3>
+                      {(ev.description || metaDetail) && (
+                        <p>{ev.description || metaDetail}</p>
+                      )}
+                    </div>
+                    <a href={appPath(`/evento/${ev.slug}`)} className="ns-action-link">
+                      <span>Inscribirme</span>
+                      <span className="ns-action-circle ns-action-circle-sm" aria-hidden="true">
+                        <ArrowRight size={16} />
+                      </span>
+                    </a>
+                  </article>
+                );
+              })
+            ) : (
+              EVENTS.map((ev) => (
+                <article key={ev.title} className="ns-event-row">
                   <div className="ns-event-idx">
-                    <span>{dateLabel}</span>
+                    <span>{ev.tag}</span>
                   </div>
                   <div className="ns-event-content">
                     <h3>{ev.title}</h3>
-                    {(ev.description || metaDetail) && (
-                      <p>{ev.description || metaDetail}</p>
-                    )}
+                    <p>{ev.body}</p>
                   </div>
-                  <a href={appPath(`/evento/${ev.slug}`)} className="ns-action-link">
-                    <span>Inscribirme</span>
-                    <span className="ns-action-circle ns-action-circle-sm" aria-hidden="true">
-                      <ArrowRight size={16} />
-                    </span>
+                  <a href={ev.reelUrl} target="_blank" rel="noopener noreferrer" className="ns-ig-subtle">
+                    <Instagram size={14} /> {ev.cta} <ArrowUpRight size={13} />
                   </a>
                 </article>
-              );
-            })}
-
-            {/* Eventos históricos y convocatorias del club */}
-            {EVENTS.map((ev) => (
-              <article key={ev.title} className="ns-event-row">
-                <div className="ns-event-idx">
-                  <span>{ev.tag}</span>
-                </div>
-                <div className="ns-event-content">
-                  <h3>{ev.title}</h3>
-                  <p>{ev.body}</p>
-                </div>
-                <a href={ev.reelUrl} target="_blank" rel="noopener noreferrer" className="ns-ig-subtle">
-                  <Instagram size={14} /> {ev.cta} <ArrowUpRight size={13} />
-                </a>
-              </article>
-            ))}
+              ))
+            )}
           </div>
         </section>
 

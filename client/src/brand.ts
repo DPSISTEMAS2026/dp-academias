@@ -59,7 +59,16 @@ export function avatarSrc(avatar?: string | null, apiUrl = '') {
 
 export function academyLogoSrc(academy?: { logoUrl?: string | null; slug?: string | null } | null, apiUrl = '') {
   const url = academy?.logoUrl;
-  if (!url || url.endsWith('mascota-dp.png')) return BRAND.logoMark;
+  if (!url || url.endsWith('mascota-dp.png')) {
+    if (typeof window !== 'undefined') {
+      const host = window.location.hostname.toLowerCase().replace(/^www\./, '');
+      if (host && host !== 'academias.dpsistemas.cl' && host !== 'localhost' && host !== '127.0.0.1') {
+        if (host.includes('northsidefightclub')) return '/academies/northsidefightclub/logo.png';
+        return '';
+      }
+    }
+    return BRAND.logoMark;
+  }
   if (academy?.slug === 'dpdemo' && url.includes('logo-escorial')) return BRAND.logoMark;
   if (url === '/academies/northsidefightclub/logo.jpg') return '/academies/northsidefightclub/logo.png';
   if (url.startsWith('http')) return url;

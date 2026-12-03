@@ -41,7 +41,7 @@ import type {
   ClassSlot
 } from './types';
 import { BRAND, avatarSrc, academyLogoSrc, appPath } from './brand';
-import { fetchPublicAcademy, isTenantAcademy, readSavedMobileAcademy, saveMobileAcademy, type PublicAcademy } from './tenant';
+import { fetchPublicAcademy, isTenantAcademy, readCachedHostAcademy, readSavedMobileAcademy, saveMobileAcademy, type PublicAcademy } from './tenant';
 import AcademyLanding from './AcademyLanding';
 import AcademyComingSoon from './AcademyComingSoon';
 import { getCustomAcademySite } from './academies';
@@ -269,7 +269,7 @@ const App: React.FC = () => {
   const [multiStudentAuthOptions, setMultiStudentAuthOptions] = useState<(Student & { token?: string })[]>([]);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [publicAcademy, setPublicAcademy] = useState<PublicAcademy | null>(() => (
-    _isAppMode ? readSavedMobileAcademy() : readPublicCache<PublicAcademy>('academy')
+    _isAppMode ? readSavedMobileAcademy() : (readCachedHostAcademy() || readPublicCache<PublicAcademy>('academy'))
   ));
   const [appAuthStep, setAppAuthStep] = useState<'email' | 'pick' | 'password'>(() => (
     _isAppMode && !readSavedMobileAcademy() ? 'email' : 'password'

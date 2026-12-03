@@ -5199,10 +5199,10 @@ const App: React.FC = () => {
               onSendReminder={() => handleSendPaymentReminder(selectedStudent)}
               onDelete={() => handleDeleteStudent(selectedStudent.id)}
               allowDelete={!DEMO_LOCK}
-              onManualPay={(draft) => {
-                if (!window.confirm(`¿Registrar pago manual de ${draft.name} por ${formatCLP(draft.monthlyFee || 0)}?`)) return;
+              onManualPay={async (draft) => {
+                if (!window.confirm(`¿Registrar pago manual de ${draft.name} por ${formatCLP(draft.monthlyFee || 0)}?`)) return undefined;
                 const todayStr = new Date().toISOString().split('T')[0];
-                handleUpdateStudent({
+                const updated: Student = {
                   ...draft,
                   isPaid: true,
                   lastPaymentDate: todayStr,
@@ -5211,7 +5211,9 @@ const App: React.FC = () => {
                     ...(draft.history || []),
                     { date: todayStr, status: 'Completado' as const, amount: draft.monthlyFee || 0 }
                   ]
-                });
+                };
+                const ok = await handleUpdateStudent(updated);
+                return ok !== false;
               }}
             />
           )

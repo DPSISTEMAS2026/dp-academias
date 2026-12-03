@@ -31,7 +31,7 @@ type Props = {
   onSendReminder: () => void;
   onDelete: () => void;
   allowDelete?: boolean;
-  onManualPay: (student: Student) => void;
+  onManualPay: (student: Student) => Promise<boolean | void> | boolean | void;
   academySlug?: string;
 };
 
@@ -91,6 +91,8 @@ export default function StudentFile({
   const [draft, setDraft] = useState<Student>(student);
   const [saving, setSaving] = useState(false);
   const [saveHint, setSaveHint] = useState('');
+  const [payingManual, setPayingManual] = useState(false);
+  const [paymentNotice, setPaymentNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const backdropDown = useRef(false);
   const canEdit = role === 'admin' || role === 'superadmin';
 
@@ -98,7 +100,51 @@ export default function StudentFile({
     setDraft(student);
     setTab('datos');
     setSaveHint('');
+    setPaymentNotice(null);
   }, [student.id]);
+
+  // Mantener sincronizado el estado de pagos dentro del modal cuando cambia el alumno sin salir de la pestaña
+  useEffect(() => {
+    setDraft((prev) => ({
+      ...prev,
+      isPaid: student.isPaid,
+      lastPaymentDate: student.lastPaymentDate,
+      lastPaymentMonth: student.lastPaymentMonth,
+      history: student.history,
+    }));
+  }, [student.isPaid, student.lastPaymentDate, student.lastPaymentMonth, student.history]);
+
+  const handleManualPayClick = async () => {
+    if (payingManual) return;
+    setPayingManual(true);
+    setPaymentNotice(null);
+    try {
+      const res = await onManualPay(draft);
+      if (res === false) {
+        setPaymentNotice({ ok: false, text: 'No se pudo registrar el pago. Intenta nuevamente.' });
+      } else if (res === true) {
+        const todayStr = new Date().toISOString().split('T')[0];
+        setDraft((prev) => ({
+          ...prev,
+          isPaid: true,
+          lastPaymentDate: todayStr,
+          lastPaymentMonth: todayStr.substring(0, 7),
+          history: [
+            ...(prev.history || []),
+            { date: todayStr, status: 'Completado' as const, amount: prev.monthlyFee || 0 },
+          ],
+        }));
+        setPaymentNotice({
+          ok: true,
+          text: `¡Pago registrado con éxito! ${draft.name} quedó Al día (${formatCLP(draft.monthlyFee || 0)}).`,
+        });
+      }
+    } catch {
+      setPaymentNotice({ ok: false, text: 'Error de conexión al registrar el pago.' });
+    } finally {
+      setPayingManual(false);
+    }
+  };
 
   const setField = <K extends keyof Student>(key: K, value: Student[K]) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
@@ -309,6 +355,25 @@ export default function StudentFile({
 
           {tab === 'pagos' && (
             <div className="sf-stack">
+              {paymentNotice && (
+                <div
+                  style={{
+                    padding: '0.9rem 1.05rem',
+                    borderRadius: 12,
+                    background: paymentNotice.ok ? '#ecfdf5' : '#fef2f2',
+                    border: `1px solid ${paymentNotice.ok ? '#34d399' : '#fca5a5'}`,
+                    color: paymentNotice.ok ? '#065f46' : '#991b1b',
+                    fontWeight: 800,
+                    fontSize: '0.88rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.6rem',
+                  }}
+                >
+                  <span>{paymentNotice.ok ? '✓ ' : '✕ '}{paymentNotice.text}</span>
+                </div>
+              )}
               <div className="sf-status">
                 <div className={draft.isPaid ? 'ok' : 'warn'}>
                   {draft.isPaid ? 'Mensualidad al día' : 'Pago pendiente'}
@@ -378,8 +443,8 @@ export default function StudentFile({
               </table>
               {isAdmin && (
                 <div className="sf-actions">
-                  <button type="button" className="sf-btn" onClick={() => onManualPay(draft)}>
-                    <DollarSign size={16} /> Anotar pago
+                  <button type="button" className="sf-btn" disabled={payingManual} onClick={handleManualPayClick}>
+                    <DollarSign size={16} /> {payingManual ? 'Registrando pago…' : 'Anotar pago'}
                   </button>
                   {!draft.isPaid && (
                     <button type="button" className="sf-btn sf-btn-mp" disabled={isGeneratingPayment} onClick={onCreatePaymentLink}>

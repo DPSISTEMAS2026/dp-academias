@@ -1463,7 +1463,7 @@ app.post('/api/students', async (req, res) => {
         if (error) throw error;
         
         // --- ENVÍO AUTOMÁTICO AL REGISTRAR ---
-        if (newStudent.email && newStudent.password && process.env.SMTP_HOST) {
+        if (newStudent.email && newStudent.password) {
             try {
                 const brand = await getAcademyBrand(academiaId, req);
                 sendStudentWelcomeEmail(brand, newStudent)

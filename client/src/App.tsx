@@ -521,6 +521,17 @@ const App: React.FC = () => {
   const [studentFilterPayment, setStudentFilterPayment] = useState<'ALL' | 'PAID' | 'PENDING'>('ALL');
   const [studentFilterBelt, setStudentFilterBelt] = useState<Belt | 'ALL'>('ALL');
   const [studentFilterIBJJFCategory, setStudentFilterIBJJFCategory] = useState<string>('ALL');
+  const [studentFilterDiscipline, setStudentFilterDiscipline] = useState<'ALL' | 'BJJ' | 'MMA' | 'BOTH'>('ALL');
+  const matchesDisciplineFilter = (s: Student, filter: 'ALL' | 'BJJ' | 'MMA' | 'BOTH') => {
+    if (filter === 'ALL') return true;
+    const raw = `${s.plan || ''} ${(s as any)?.ficha?.discipline || ''}`.toLowerCase();
+    const hasBjj = raw.includes('bjj') || raw.includes('jiu') || raw.includes('ambas');
+    const hasMma = raw.includes('mma') || raw.includes('ambas');
+    if (filter === 'BOTH') return hasBjj && hasMma;
+    if (filter === 'BJJ') return hasBjj;
+    if (filter === 'MMA') return hasMma;
+    return true;
+  };
   const [liveGallery, setLiveGallery] = useState([
     { img: 'https://images.unsplash.com/photo-1551288049-bebda4e38f71?w=1200', size: 'large' as const },
     { img: 'https://images.unsplash.com/photo-1460925895917-afdab827c52f?w=800', size: 'small' as const },
@@ -1157,7 +1168,7 @@ const App: React.FC = () => {
     const charged = Math.ceil(baseAmount / (1 - rate));
     return { charged, surcharge: charged - baseAmount, rate };
   };
-  const [newStudentData, setNewStudentData] = useState({ name: '', email: '', phone: '', birthDate: '', documentId: '', belt: 'WHITE' as Belt, plan: '3', monthlyFee: 40000, discountCategory: '', discountPercentage: 0, sedeId: '' });
+  const [newStudentData, setNewStudentData] = useState({ name: '', email: '', phone: '', birthDate: '', documentId: '', belt: 'WHITE' as Belt, plan: '3', monthlyFee: 40000, discountCategory: '', discountPercentage: 0, sedeId: '', chargeEnrollment: false });
   const [discountCategories, setDiscountCategories] = useState<string[]>(['Convenio Bomberos', 'Profesor', 'Becados']);
   const [isAddingCategory, setIsAddingCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -1181,6 +1192,7 @@ const App: React.FC = () => {
   };
 
   const handleOpenAddStudent = () => {
+    const isNs = publicAcademy?.slug === 'northsidefightclub';
     setNewStudentData({
       name: '',
       email: '',
@@ -1188,11 +1200,12 @@ const App: React.FC = () => {
       birthDate: '',
       documentId: '',
       belt: 'WHITE' as Belt,
-      plan: '3',
-      monthlyFee: fees.adults['3'] || 40000,
+      plan: isNs ? 'BJJ' : '3',
+      monthlyFee: isNs ? 40000 : (fees.adults['3'] || 40000),
       discountCategory: '',
       discountPercentage: 0,
-      sedeId: activeSedeId ? activeSedeId.toString() : ''
+      sedeId: activeSedeId ? activeSedeId.toString() : '',
+      chargeEnrollment: false,
     });
     setIsAddingStudent(true);
   };
@@ -1586,6 +1599,7 @@ const App: React.FC = () => {
         finalFee = Math.round(newStudentData.monthlyFee * (1 - newStudentData.discountPercentage / 100));
     }
 
+    const isNsAdd = publicAcademy?.slug === 'northsidefightclub';
     const newStudent = { 
       name: newStudentData.name, 
       email: newStudentData.email, 
@@ -1601,7 +1615,13 @@ const App: React.FC = () => {
       history: [], 
       lastPaymentMonth: '', 
       password: generatedPassword,
-      sedeId: finalSedeId
+      sedeId: finalSedeId,
+      ...(isNsAdd ? {
+        ficha: {
+          discipline: newStudentData.plan,
+          enrollmentPaid: !newStudentData.chargeEnrollment,
+        }
+      } : {}),
     };
 
     try {
@@ -1616,7 +1636,7 @@ const App: React.FC = () => {
         delete savedStudent.capWarning;
         setStudents([...students, savedStudent]);
         if (typeof capWarning?.count === 'number') setAcademyStudentCount(capWarning.count);
-        setNewStudentData({ name: '', email: '', phone: '', birthDate: '', documentId: '', belt: 'WHITE' as Belt, plan: '3', monthlyFee: 40000, discountCategory: '', discountPercentage: 0, sedeId: '' });
+        setNewStudentData({ name: '', email: '', phone: '', birthDate: '', documentId: '', belt: 'WHITE' as Belt, plan: isNsAdd ? 'BJJ' : '3', monthlyFee: 40000, discountCategory: '', discountPercentage: 0, sedeId: '', chargeEnrollment: false });
         setIsAddingStudent(false);
         if (existingStudentSameEmail) {
           alert(`Alumno familiar registrado. Se asignó la misma clave de acceso para vincular las cuentas.${capWarning ? `\n\nAviso: la academia tiene ${capWarning.count} alumnos (referencia ${capWarning.softCap}). El alta no se corta.` : ''}`);
@@ -3653,6 +3673,36 @@ const App: React.FC = () => {
                       value={studentSearchTerm} onChange={e => setStudentSearchTerm(e.target.value)} />
                   </div>
                 )}
+                <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                  {([
+                    { id: 'ALL', label: 'Todas las disciplinas' },
+                    { id: 'BJJ', label: 'BJJ' },
+                    { id: 'MMA', label: 'MMA' },
+                    { id: 'BOTH', label: 'Ambas' },
+                  ] as const).map((opt) => {
+                    const active = studentFilterDiscipline === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setStudentFilterDiscipline(opt.id)}
+                        style={{
+                          padding: isMobile ? '0.55rem 0.85rem' : '0.65rem 1rem',
+                          borderRadius: '100px',
+                          border: active ? '1px solid var(--logo-green)' : '1px solid var(--panel-border)',
+                          background: active ? 'var(--logo-green)' : 'var(--panel-surface)',
+                          color: active ? '#fff' : 'var(--panel-text)',
+                          fontWeight: 800,
+                          fontSize: isMobile ? '0.75rem' : '0.82rem',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <select className="glass" style={{ padding: '0.7rem 1rem', borderRadius: '1rem', background: 'var(--panel-surface)', color: 'var(--panel-text)', border: '1px solid var(--panel-border)', outline: 'none', fontWeight: 700, fontSize: isMobile ? '0.75rem' : '0.85rem', flex: isMobile ? '1 1 45%' : 'none', minWidth: 0 }}
                   value={studentFilterBelt} onChange={e => setStudentFilterBelt(e.target.value as any)}>
                   <option value="ALL">Todos los cinturones</option>
@@ -3697,6 +3747,8 @@ const App: React.FC = () => {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                   {students
                     .filter(s => (s.name || '').toLowerCase().includes(studentSearchTerm.toLowerCase()))
+                    .filter(s => studentFilterBelt === 'ALL' || s.belt === studentFilterBelt)
+                    .filter(s => matchesDisciplineFilter(s, studentFilterDiscipline))
                     .filter(s => {
                       if (studentFilterPayment === 'ALL') return true;
                       if (studentFilterPayment === 'PAID') return s.isPaid;
@@ -3808,6 +3860,7 @@ const App: React.FC = () => {
                       {students
                         .filter(s => (s.name || '').toLowerCase().includes(studentSearchTerm.toLowerCase()))
                         .filter(s => studentFilterBelt === 'ALL' || s.belt === studentFilterBelt)
+                        .filter(s => matchesDisciplineFilter(s, studentFilterDiscipline))
                         .filter(s => {
                           if (studentFilterPayment === 'ALL') return true;
                           if (studentFilterPayment === 'PAID') return s.isPaid;
@@ -4898,16 +4951,64 @@ const App: React.FC = () => {
                     </div>
                   )}
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginTop: '0.5rem' }}>
-                    <label style={{ fontSize: '0.8rem', fontWeight: 900, color: 'var(--panel-muted)' }}>DÍAS POR SEMANA (PLAN)</label>
-                    <select style={{ padding: '1.2rem', borderRadius: '1rem', border: '1px solid var(--panel-border)', background: '#fff', color: '#111', fontWeight: 900, fontSize: '1rem', outline: 'none', cursor: 'pointer' }} value={newStudentData.plan} onChange={e => {
-                      const val = e.target.value;
-                      const autoFee = fees.adults[val] || 0;
-                      setNewStudentData({ ...newStudentData, plan: val, monthlyFee: autoFee });
-                    }}>
-                      {Object.keys(planLabels).map(p => <option key={p} value={p}>{planLabels[p]}</option>)}
-                    </select>
-                  </div>
+                  {publicAcademy?.slug === 'northsidefightclub' ? (
+                    <>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginTop: '0.5rem' }}>
+                        <label style={{ fontSize: '0.8rem', fontWeight: 900, color: 'var(--panel-muted)' }}>DISCIPLINA Y MENSUALIDAD</label>
+                        <select
+                          style={{ padding: '1.2rem', borderRadius: '1rem', border: '1px solid var(--panel-border)', background: '#fff', color: '#111', fontWeight: 900, fontSize: '1rem', outline: 'none', cursor: 'pointer' }}
+                          value={newStudentData.plan}
+                          onChange={e => {
+                            const val = e.target.value;
+                            const autoFee = val === 'BJJ + MMA' ? 60000 : 40000;
+                            setNewStudentData({ ...newStudentData, plan: val, monthlyFee: autoFee });
+                          }}
+                        >
+                          <option value="BJJ">Brazilian Jiu-Jitsu (BJJ) — $40.000 / mes</option>
+                          <option value="MMA">Artes Marciales Mixtas (MMA) — $40.000 / mes</option>
+                          <option value="BJJ + MMA">Ambas Disciplinas (BJJ + MMA) — $60.000 / mes</option>
+                        </select>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setNewStudentData({ ...newStudentData, chargeEnrollment: !newStudentData.chargeEnrollment })}
+                        style={{
+                          marginTop: '0.35rem',
+                          width: '100%',
+                          padding: '0.95rem 1.1rem',
+                          borderRadius: '1rem',
+                          border: newStudentData.chargeEnrollment ? '2px solid var(--logo-green)' : '1.5px dashed #cbd5e1',
+                          background: newStudentData.chargeEnrollment ? 'rgba(184, 38, 38, 0.08)' : '#f8fafc',
+                          color: '#111',
+                          fontWeight: 800,
+                          fontSize: '0.88rem',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <span>
+                          {newStudentData.chargeEnrollment ? '✓ Cobrar inscripción única ($15.000)' : '+ Cobrar costo de inscripción ($15.000)'}
+                        </span>
+                        <span style={{ color: 'var(--logo-green)', fontWeight: 900 }}>
+                          {newStudentData.chargeEnrollment ? 'ACTIVO' : 'NO'}
+                        </span>
+                      </button>
+                    </>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginTop: '0.5rem' }}>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 900, color: 'var(--panel-muted)' }}>DÍAS POR SEMANA (PLAN)</label>
+                      <select style={{ padding: '1.2rem', borderRadius: '1rem', border: '1px solid var(--panel-border)', background: '#fff', color: '#111', fontWeight: 900, fontSize: '1rem', outline: 'none', cursor: 'pointer' }} value={newStudentData.plan} onChange={e => {
+                        const val = e.target.value;
+                        const autoFee = fees.adults[val] || 0;
+                        setNewStudentData({ ...newStudentData, plan: val, monthlyFee: autoFee });
+                      }}>
+                        {Object.keys(planLabels).map(p => <option key={p} value={p}>{planLabels[p]}</option>)}
+                      </select>
+                    </div>
+                  )}
                   
                   <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: '1rem', marginTop: '0.5rem' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', flex: isMobile ? 'none' : 2 }}>
@@ -4967,11 +5068,21 @@ const App: React.FC = () => {
                       </div>
                   )}
 
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1.2rem 0', borderTop: '2px dashed var(--panel-border)', marginTop: '0.5rem' }}>
-                    <span style={{ fontWeight: 800, color: '#111', fontSize: '0.9rem' }}>Mensualidad Final:</span>
-                    <span style={{ fontWeight: 900, color: 'var(--logo-green)', fontSize: '1.6rem', letterSpacing: '-1px' }}>
-                      {formatCLP(Math.round(newStudentData.monthlyFee * (1 - (newStudentData.discountPercentage || 0) / 100)))}
-                    </span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', padding: '1.1rem 0', borderTop: '2px dashed var(--panel-border)', marginTop: '0.5rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontWeight: 800, color: '#111', fontSize: '0.9rem' }}>Mensualidad Final:</span>
+                      <span style={{ fontWeight: 900, color: 'var(--logo-green)', fontSize: '1.5rem', letterSpacing: '-1px' }}>
+                        {formatCLP(Math.round(newStudentData.monthlyFee * (1 - (newStudentData.discountPercentage || 0) / 100)))}
+                      </span>
+                    </div>
+                    {publicAcademy?.slug === 'northsidefightclub' && newStudentData.chargeEnrollment && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.84rem', color: '#475569', fontWeight: 700 }}>
+                        <span>+ Inscripción única (1er pago):</span>
+                        <span style={{ color: '#111', fontWeight: 900 }}>
+                          {formatCLP(Math.round(newStudentData.monthlyFee * (1 - (newStudentData.discountPercentage || 0) / 100)) + 15000)} total
+                        </span>
+                      </div>
+                    )}
                   </div>
                   <motion.button whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }} style={{ marginTop: '0.5rem', width: '100%', padding: '1.4rem', background: 'var(--logo-green)', color: '#fff', fontSize: '0.9rem', letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 900, borderRadius: '1.2rem', border: 'none', cursor: 'pointer', boxShadow: '0 15px 30px rgba(22,196,122,0.3)' }} onClick={handleAddStudent}>REGISTRAR EN EL DOJO</motion.button>
                 </div>
@@ -5018,7 +5129,7 @@ const App: React.FC = () => {
                 setPhotoLightboxStudent(selectedStudent);
               }}
               onAddFamily={() => {
-                setNewStudentData({ name: '', email: selectedStudent.email || '', phone: selectedStudent.phone || '', birthDate: '', documentId: '', belt: 'WHITE', plan: selectedStudent.plan ? selectedStudent.plan.toString() : '3', monthlyFee: selectedStudent.monthlyFee || 40000, discountCategory: '', discountPercentage: 0, sedeId: selectedStudent.sedeId?.toString() || selectedStudent.sede_id?.toString() || '' });
+                setNewStudentData({ name: '', email: selectedStudent.email || '', phone: selectedStudent.phone || '', birthDate: '', documentId: '', belt: 'WHITE', plan: selectedStudent.plan ? selectedStudent.plan.toString() : (publicAcademy?.slug === 'northsidefightclub' ? 'BJJ' : '3'), monthlyFee: selectedStudent.monthlyFee || 40000, discountCategory: '', discountPercentage: 0, sedeId: selectedStudent.sedeId?.toString() || selectedStudent.sede_id?.toString() || '', chargeEnrollment: false });
                 setSelectedStudent(null);
                 setIsAddingStudent(true);
               }}

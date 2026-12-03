@@ -2590,22 +2590,32 @@ const App: React.FC = () => {
                         )}
                   <div style={{ background: 'var(--panel-purple-bg)', border: '1px solid var(--panel-purple-border)', borderRadius: '1.1rem', padding: '1.3rem', textAlign: 'center' }}>
                     <Calendar size={22} style={{ color: '#a78bfa', marginBottom: '0.6rem' }} />
-                    <div style={{ fontSize: '0.6rem', color: 'var(--panel-muted)', fontWeight: 800, letterSpacing: '0.1em', marginBottom: '0.4rem' }}>CLASES RESERVADAS</div>
-                    {(() => {
-                      const cWeekStart = getWeekStart(new Date());
-                      const booked = (currentUser?.scheduledClasses || []).filter(c => c.timestamp >= cWeekStart);
-                      const planBooked = booked.filter(c => !isOpenMat(c.name));
-                      const planMax = planWeeklyMax(currentUser?.plan);
+                    {publicAcademy?.slug === 'northsidefightclub' ? (
+                      <>
+                        <div style={{ fontSize: '0.6rem', color: 'var(--panel-muted)', fontWeight: 800, letterSpacing: '0.1em', marginBottom: '0.4rem' }}>TU DISCIPLINA</div>
+                        <div style={{ fontWeight: 900, fontSize: '0.9rem' }}>{currentUser?.plan || 'BJJ / MMA'}</div>
+                        <div style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--panel-muted)', marginTop: '4px' }}>Horario definido según tu plan</div>
+                      </>
+                    ) : (
+                      <>
+                        <div style={{ fontSize: '0.6rem', color: 'var(--panel-muted)', fontWeight: 800, letterSpacing: '0.1em', marginBottom: '0.4rem' }}>CLASES RESERVADAS</div>
+                        {(() => {
+                          const cWeekStart = getWeekStart(new Date());
+                          const booked = (currentUser?.scheduledClasses || []).filter(c => c.timestamp >= cWeekStart);
+                          const planBooked = booked.filter(c => !isOpenMat(c.name));
+                          const planMax = planWeeklyMax(currentUser?.plan);
 
-                      if (planBooked.length >= planMax && planMax < 99) {
-                        return <div style={{ fontWeight: 900, fontSize: '0.8rem', color: '#b91c1c' }}>Límite semanal alcanzado<br /><span style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--panel-muted)' }}>{planBooked.length} de {planMax} · Open Mat sigue libre</span></div>;
-                      }
-                      if (booked.length > 0) {
-                        return <div style={{ fontWeight: 900, fontSize: '0.95rem' }}>{planBooked.length} de {planMax} <span style={{ fontSize: '0.7rem', color: 'var(--panel-muted)' }}>esta semana</span></div>;
-                      } else {
-                        return <div style={{ fontWeight: 800, fontSize: '0.65rem', color: 'var(--panel-muted)', lineHeight: 1.4 }}>Selecciona en tu horario<br /><span style={{ color: 'var(--logo-green)' }}>un día esta semana 👇</span></div>;
-                      }
-                    })()}
+                          if (planBooked.length >= planMax && planMax < 99) {
+                            return <div style={{ fontWeight: 900, fontSize: '0.8rem', color: '#b91c1c' }}>Límite semanal alcanzado<br /><span style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--panel-muted)' }}>{planBooked.length} de {planMax} · Open Mat sigue libre</span></div>;
+                          }
+                          if (booked.length > 0) {
+                            return <div style={{ fontWeight: 900, fontSize: '0.95rem' }}>{planBooked.length} de {planMax} <span style={{ fontSize: '0.7rem', color: 'var(--panel-muted)' }}>esta semana</span></div>;
+                          } else {
+                            return <div style={{ fontWeight: 800, fontSize: '0.65rem', color: 'var(--panel-muted)', lineHeight: 1.4 }}>Selecciona en tu horario<br /><span style={{ color: 'var(--logo-green)' }}>un día esta semana 👇</span></div>;
+                          }
+                        })()}
+                      </>
+                    )}
                   </div>
                 </motion.div>
                     </>
@@ -2616,21 +2626,42 @@ const App: React.FC = () => {
                    style={{ marginBottom: '1.5rem' }}>
                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.2rem' }}>
                      <h3 style={{ fontWeight: 900, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}><Calendar size={18} style={{ color: 'var(--logo-green)' }} /> Horario de Clases</h3>
-                     <div style={{ fontSize: '0.7rem', color: 'var(--panel-muted)', fontWeight: 700 }}>Esta Semana</div>
+                     <div style={{ fontSize: '0.7rem', color: 'var(--panel-muted)', fontWeight: 700 }}>
+                       {publicAcademy?.slug === 'northsidefightclub' ? (currentUser?.plan || 'Tu plan') : 'Esta Semana'}
+                     </div>
                    </div>
 
                    <div style={{ display: 'flex', overflowX: 'auto', gap: '0.8rem', paddingBottom: '1rem', margin: '0 -1.5rem', padding: '0 1.5rem', WebkitOverflowScrolling: 'touch' }} className="no-scrollbar">
-                     {(groupByDay(
-                       classSlots.filter((s) => {
+                     {(() => {
+                       const isNorthsideFixed = publicAcademy?.slug === 'northsidefightclub';
+                       const rawPlan = String(currentUser?.plan || '').toLowerCase();
+                       const isBjjOnly = isNorthsideFixed && rawPlan.includes('bjj') && !rawPlan.includes('mma') && !rawPlan.includes('ambas');
+                       const isMmaOnly = isNorthsideFixed && rawPlan.includes('mma') && !rawPlan.includes('bjj') && !rawPlan.includes('ambas');
+                       const filteredSlots = classSlots.filter((s) => {
                          const sede = Number(currentUser?.sedeId || currentUser?.sede_id);
-                         return !sede || Number(s.sedeId) === sede;
-                       }),
-                       calculateAge(currentUser?.birthDate || null) < 18 ? 'KIDS' : 'ADULTS'
-                     )).map((dayItem: any, idx: number) => (
+                         if (sede && Number(s.sedeId) && Number(s.sedeId) !== sede) return false;
+                         const cname = String(s.name || '').toLowerCase();
+                         if (isBjjOnly) return cname.includes('bjj') || cname.includes('sparring') || cname.includes('luchas');
+                         if (isMmaOnly) return cname.includes('mma') || (cname.includes('sparring') && !cname.includes('solo bjj'));
+                         return true;
+                       });
+                       return groupByDay(
+                         filteredSlots,
+                         calculateAge(currentUser?.birthDate || null) < 18 ? 'KIDS' : 'ADULTS'
+                       ).map((dayItem: any, idx: number) => (
                        <div key={idx} style={{ flexShrink: 0, width: '168px', background: 'var(--panel-card)', border: '1px solid var(--panel-border)', borderRadius: '1.2rem', padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
                          <div style={{ fontSize: '0.75rem', fontWeight: 900, color: 'var(--logo-green)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>{dayItem.day}</div>
                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                            {dayItem.classes.map((cls: any, cIdx: number) => {
+                             if (isNorthsideFixed) {
+                               return (
+                                 <div key={cIdx} style={{ background: 'var(--panel-surface)', borderRadius: '0.8rem', padding: '0.8rem', textAlign: 'left', width: '100%' }}>
+                                   <div style={{ fontSize: '0.95rem', fontWeight: 900, color: 'var(--panel-text)', marginBottom: '2px' }}>{cls.time}{cls.endTime ? `–${cls.endTime}` : ''}</div>
+                                   <div style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--panel-muted)', textTransform: 'uppercase' }}>{cls.name}</div>
+                                   <div style={{ fontSize: '0.58rem', fontWeight: 800, marginTop: '0.35rem', color: 'var(--logo-green)' }}>Incluida en tu plan</div>
+                                 </div>
+                               );
+                             }
                              const cWeekStart = getWeekStart(new Date());
                              const isBooked = (currentUser?.scheduledClasses || []).some((sc: any) => sc.timestamp >= cWeekStart && sc.day === dayItem.day && sc.time === cls.time);
                              const enrolled = students.filter((st) => (st.scheduledClasses || []).some((sc) => sc.timestamp >= cWeekStart && sc.day === dayItem.day && sc.time === cls.time)).length;
@@ -2661,7 +2692,8 @@ const App: React.FC = () => {
                            })}
                          </div>
                        </div>
-                     ))}
+                       ));
+                     })()}
                    </div>
                  </motion.section>
 

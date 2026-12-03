@@ -7,6 +7,26 @@ export async function uploadAcademyImage(apiUrl: string, blob: Blob, filename = 
   if (!PHOTO_UPLOADS_ALLOWED) {
     throw new Error(PHOTO_LOCK_MESSAGE);
   }
+  const contentType = blob.type || 'image/jpeg';
+  // 1. Subida directa vía backend hacia R2 (funciona en cualquier dominio propio sin bloqueos CORS)
+  const directRes = await fetch(`${apiUrl}/api/media/upload`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': contentType,
+      'X-Filename': filename,
+    },
+    body: blob,
+  });
+  if (directRes.ok) {
+    const data = await directRes.json().catch(() => ({}));
+    if (data?.url) return String(data.url);
+  }
+  if (directRes.status !== 404) {
+    const err = await directRes.json().catch(() => ({}));
+    throw new Error(err.error || 'No se pudo subir la foto.');
+  }
+
+  // 2. Fallback presigned PUT si el backend aún no tiene /api/media/upload
   const signRes = await fetch(`${apiUrl}/api/media/sign`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -14,14 +34,14 @@ export async function uploadAcademyImage(apiUrl: string, blob: Blob, filename = 
       filename,
       kind: 'image',
       bytes: blob.size,
-      contentType: blob.type || 'image/jpeg',
+      contentType,
     }),
   });
   const signed = await signRes.json().catch(() => ({}));
   if (!signRes.ok) {
     throw new Error(signed.error || 'No se pudo pedir el upload a R2.');
   }
-  const headers = new Headers(signed.headers || { 'Content-Type': blob.type || 'image/jpeg' });
+  const headers = new Headers(signed.headers || { 'Content-Type': contentType });
   const up = await fetch(signed.uploadURL, {
     method: signed.method || 'PUT',
     headers,

@@ -23,7 +23,7 @@ import {
     requestHost,
     isDpMarketingHost,
 } from './tenantAuth.js';
-import { createPresignedPut, globalMaxBytes, maxFileBytes, r2Configured } from './r2.js';
+import { createPresignedPut, putAcademyFile, globalMaxBytes, maxFileBytes, r2Configured } from './r2.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -557,6 +557,79 @@ app.post('/api/media/sign', async (req, res) => {
         console.log('[R2] reserva', signed.key, bytes, 'B →', signed.url);
         res.json(signed);
     } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Subida directa servidor -> R2 (evita bloqueos CORS en dominios propios de academias)
+app.post('/api/media/upload', express.raw({ type: 'image/*', limit: '2mb' }), async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        if (!PHOTO_UPLOADS_ALLOWED) {
+            return res.status(403).json({
+                error: 'La carga de fotos está temporalmente bloqueada para evitar sobreconsumo de almacenamiento.',
+                uploadsLocked: true,
+            });
+        }
+        if (!r2Configured()) {
+            return res.status(503).json({ error: 'Falta configurar Cloudflare R2.' });
+        }
+        const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || '');
+        const bytes = buf.length;
+        const fileCap = maxFileBytes();
+        if (!bytes) return res.status(400).json({ error: 'Archivo vacío.' });
+        if (bytes > fileCap) {
+            return res.status(403).json({ error: `Cada foto puede pesar como máximo ${Math.floor(fileCap / 1024)} KB.` });
+        }
+        const contentType = String(req.headers['content-type'] || 'image/jpeg').split(';')[0].trim().toLowerCase();
+        if (!contentType.startsWith('image/')) {
+            return res.status(400).json({ error: 'Solo se aceptan imágenes.' });
+        }
+
+        const { data: academy } = await supabase.from('academias').select('max_images, max_storage_bytes').eq('id', academiaId).maybeSingle();
+        const { count } = await supabase.from('academy_media').select('id', { count: 'exact', head: true }).eq('academia_id', academiaId);
+        const cap = Number(academy?.max_images) || 80;
+        if ((count || 0) >= cap) {
+            return res.status(403).json({ error: `Tope de ${cap} fotos en esta academia.` });
+        }
+
+        const { data: mediaRows, error: mediaErr } = await supabase.from('academy_media').select('bytes, academia_id');
+        if (mediaErr) throw mediaErr;
+        const usedGlobal = (mediaRows || []).reduce((sum, row) => sum + Number(row.bytes || 0), 0);
+        const usedAcademy = (mediaRows || [])
+            .filter((row) => Number(row.academia_id) === Number(academiaId))
+            .reduce((sum, row) => sum + Number(row.bytes || 0), 0);
+        const globalCap = globalMaxBytes();
+        const academyCap = Number(academy?.max_storage_bytes) || (cap * fileCap);
+        if (usedGlobal + bytes > globalCap) {
+            return res.status(403).json({ error: 'Tope global de almacenamiento alcanzado.' });
+        }
+        if (usedAcademy + bytes > academyCap) {
+            return res.status(403).json({ error: 'Tope de almacenamiento de esta academia alcanzado.' });
+        }
+
+        const id = crypto.randomUUID();
+        const ext = contentType === 'image/webp' ? 'webp' : (contentType === 'image/png' ? 'png' : 'jpg');
+        const uploaded = await putAcademyFile({
+            academiaId,
+            filename: `${id}.${ext}`,
+            body: buf,
+            contentType,
+        });
+        const { error: insErr } = await supabase.from('academy_media').insert({
+            id,
+            academia_id: academiaId,
+            cf_id: uploaded.key,
+            url: uploaded.url,
+            kind: 'image',
+            bytes: uploaded.bytes,
+        });
+        if (insErr) throw insErr;
+        console.log('[R2] upload directo', uploaded.key, uploaded.bytes, 'B →', uploaded.url);
+        res.status(201).json({ id, key: uploaded.key, url: uploaded.url, bytes: uploaded.bytes });
+    } catch (error) {
+        console.error('[MEDIA-UPLOAD ERROR]', error.message);
         res.status(500).json({ error: error.message });
     }
 });

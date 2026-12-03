@@ -1790,7 +1790,8 @@ app.post('/api/checkout', async (req, res) => {
             if (!isNorthsideCheckout) return false;
             const rec = ownedById.get(String(sid));
             if (!rec) return false;
-            const hasPaidBefore = Array.isArray(rec.history) && rec.history.length > 0;
+            const hasPaidBefore = Array.isArray(rec.history)
+                && rec.history.some((h) => h && !h._ficha && !h._progress && !h._competition_info && Number(h.amount) > 0);
             return rec.ficha?.enrollmentPaid === false && !hasPaidBefore;
         };
 
@@ -3013,8 +3014,8 @@ app.post('/api/public/students/register', async (req, res) => {
         const rawPassword = String(b.password || '').trim();
         const password = rawPassword || Math.random().toString(36).slice(-6).toUpperCase();
 
-        if (!name || !email || !email.includes('@')) {
-            return res.status(400).json({ error: 'Nombre completo y correo válido son obligatorios.' });
+        if (!name || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+            return res.status(400).json({ error: 'Ingresa tu nombre completo y un correo válido (ej: nombre@gmail.com).' });
         }
         if (rawPassword && rawPassword.length < 4) {
             return res.status(400).json({ error: 'La contraseña debe tener al menos 4 caracteres.' });
@@ -3142,12 +3143,12 @@ app.post('/api/public/students/register', async (req, res) => {
             try {
                 const { data: cfgRow } = await supabase
                     .from('news')
-                    .select('description')
+                    .select('body')
                     .eq('academia_id', academiaId)
                     .eq('title', 'SYSTEM_SITE_CONFIG')
                     .maybeSingle();
-                if (cfgRow?.description) {
-                    const parsedCfg = JSON.parse(cfgRow.description);
+                if (cfgRow?.body) {
+                    const parsedCfg = JSON.parse(cfgRow.body);
                     chargeEnrollmentFee = parsedCfg?.chargeEnrollmentFee === true;
                 }
             } catch { /* default false */ }

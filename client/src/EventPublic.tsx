@@ -377,7 +377,9 @@ export default function EventPublic({ slug, apiUrl }: Props) {
                   if ((kind === 'spectator' || event.minimalFields) && form.documentId.replace(/[^0-9kK]/gi, '').length < 7) {
                     missingFields.push('RUT válido');
                   }
-                  if (kind !== 'spectator' && !form.email.trim()) missingFields.push('Correo electrónico');
+                  if (kind !== 'spectator' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(form.email.trim())) {
+                    missingFields.push('Correo electrónico válido');
+                  }
                   if (event.minimalFields && kind !== 'spectator' && !form.phone.trim()) missingFields.push('Celular / WhatsApp');
                   if (!event.minimalFields && kind === 'guest' && !form.academy.trim()) missingFields.push('Academia de origen');
                   if (!event.minimalFields && kind !== 'spectator' && Boolean(event.requireCategory) && !cat.ready) {

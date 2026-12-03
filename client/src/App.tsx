@@ -3231,7 +3231,11 @@ const App: React.FC = () => {
           const studentsArr = Array.isArray(paymentModalTarget) ? paymentModalTarget : [paymentModalTarget];
           const isNorthsidePay = publicAcademy?.slug === 'northsidefightclub';
           const enrollmentCount = isNorthsidePay
-            ? studentsArr.filter((s: any) => s?.ficha?.enrollmentPaid === false && (!Array.isArray(s?.history) || s.history.length === 0)).length
+            ? studentsArr.filter((s: any) => {
+                const hasRealPayment = Array.isArray(s?.history)
+                  && s.history.some((h: any) => h && !h._ficha && !h._progress && !h._competition_info && Number(h.amount) > 0);
+                return s?.ficha?.enrollmentPaid === false && !hasRealPayment;
+              }).length
             : 0;
           const enrollmentExtra = enrollmentCount * 15000;
           const baseAmount = studentsArr.reduce((acc, s) => acc + (s.monthlyFee || 40000), 0) + enrollmentExtra;
@@ -5404,7 +5408,11 @@ const App: React.FC = () => {
           const studentsArr = Array.isArray(paymentModalTarget) ? paymentModalTarget : [paymentModalTarget];
           const isNorthsidePay = publicAcademy?.slug === 'northsidefightclub';
           const enrollmentCount = isNorthsidePay
-            ? studentsArr.filter((s: any) => s?.ficha?.enrollmentPaid === false && (!Array.isArray(s?.history) || s.history.length === 0)).length
+            ? studentsArr.filter((s: any) => {
+                const hasRealPayment = Array.isArray(s?.history)
+                  && s.history.some((h: any) => h && !h._ficha && !h._progress && !h._competition_info && Number(h.amount) > 0);
+                return s?.ficha?.enrollmentPaid === false && !hasRealPayment;
+              }).length
             : 0;
           const enrollmentExtra = enrollmentCount * 15000;
           const baseAmount = studentsArr.reduce((acc, s) => acc + (s.monthlyFee || 40000), 0) + enrollmentExtra;

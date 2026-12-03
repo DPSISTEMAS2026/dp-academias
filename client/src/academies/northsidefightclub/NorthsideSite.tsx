@@ -879,40 +879,13 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
               </div>
             </div>
 
-            <div className="ns-phone-mock" aria-label="Vista previa del perfil de alumno">
-              <div className="ns-phone-screen">
-                <div className="ns-phone-top">
-                  <div className="ns-phone-user">
-                    <img src={logo} alt="" />
-                    <div>
-                      <strong>Portal Northside</strong>
-                      <span>● Mensualidad al día</span>
-                    </div>
-                  </div>
-                  <span className="ns-gal-tag">App Alumno</span>
-                </div>
-
-                <div className="ns-phone-card">
-                  <small>Tu progreso en tatami</small>
-                  <strong>BJJ + MMA · 28 clases registradas</strong>
-                  <div className="ns-progress-bar"><div /></div>
-                </div>
-
-                <div className="ns-phone-card">
-                  <small>Biblioteca técnica</small>
-                  <strong>Videos exclusivos disponibles</strong>
-                </div>
-
-                <div className="ns-phone-card">
-                  <small>Pagos y familia</small>
-                  <strong>Historial online + grupo familiar</strong>
-                </div>
-
-                <a href={appPath('/registro')} className="ns-ig-subtle" style={{ justifyContent: 'space-between', width: '100%', paddingTop: '0.4rem' }}>
-                  <span>Ir al registro</span>
-                  <ArrowUpRight size={14} />
-                </a>
-              </div>
+            <div className="ns-app-visual">
+              <img
+                src="/academies/northsidefightclub/media/app-northside-preview.jpg"
+                alt="Aplicación oficial Northside Fight Club"
+                className="ns-app-phone-img"
+                onClick={onLogin}
+              />
             </div>
           </div>
         </section>

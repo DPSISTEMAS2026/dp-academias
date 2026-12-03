@@ -1663,6 +1663,26 @@
   display: none;
 }
 
+.ns-app-visual {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.ns-app-phone-img {
+  width: min(320px, 100%);
+  height: auto;
+  display: block;
+  border-radius: 36px;
+  cursor: pointer;
+  filter: drop-shadow(0 24px 60px rgba(184, 38, 38, 0.22));
+  transition: transform 0.25s ease;
+}
+
+.ns-app-phone-img:hover {
+  transform: translateY(-4px);
+}
+
 /* =========================================================
    RESPONSIVE MÓVIL COMPLETO (<= 760px)
    ========================================================= */

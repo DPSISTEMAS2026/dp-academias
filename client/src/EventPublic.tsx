@@ -19,7 +19,7 @@ function currentStudent(): Student | null {
     const raw = localStorage.getItem('currentUser');
     if (!raw) return null;
     const user = JSON.parse(raw);
-    return user?.id && user?.name ? user : null;
+    return user?.id && (user?.name || user?.email) ? user : null;
   } catch {
     return null;
   }
@@ -29,19 +29,22 @@ export default function EventPublic({ slug, apiUrl }: Props) {
   const [event, setEvent] = useState<AcademyEvent | null>(null);
   const [academy, setAcademy] = useState<PublicAcademy | null>(null);
   const [error, setError] = useState('');
-  const [kind, setKind] = useState<RegistrationKind>(currentStudent() ? 'student' : 'guest');
-  const student = currentStudent();
-  const [form, setForm] = useState(() => ({
-    name: student?.name || '',
-    email: student?.email || '',
-    phone: student?.phone || '',
-    documentId: student?.documentId || '',
-    birthDate: student?.birthDate || '',
-    weight: student?.weight ? String(student.weight) : '',
-    gender: student?.gender || '',
-    belt: student?.belt || 'WHITE',
-    academy: '',
-  }));
+  const [student, setStudent] = useState<Student | null>(() => currentStudent());
+  const [kind, setKind] = useState<RegistrationKind>(() => (currentStudent() ? 'student' : 'guest'));
+  const [form, setForm] = useState(() => {
+    const s = currentStudent();
+    return {
+      name: s?.name || '',
+      email: s?.email || '',
+      phone: s?.phone || '',
+      documentId: s?.documentId || '',
+      birthDate: s?.birthDate || '',
+      weight: s?.weight ? String(s.weight) : '',
+      gender: s?.gender || '',
+      belt: s?.belt || 'WHITE',
+      academy: '',
+    };
+  });
   const [done, setDone] = useState<(EventRegistration & { checkoutUrl?: string | null; mpConfigured?: boolean }) | null>(null);
   const [sending, setSending] = useState(false);
   const [showIbjjf, setShowIbjjf] = useState(false);
@@ -66,11 +69,31 @@ export default function EventPublic({ slug, apiUrl }: Props) {
     fetchPublicAcademy(apiUrl).then(setAcademy).catch(() => {});
   }, [apiUrl]);
 
+  // Refrescar datos completos del alumno si tiene sesión activa (token en localStorage)
   useEffect(() => {
-    if (!student) return;
-    setKind('student');
-    setForm(fillFromStudent(student));
-  }, [student?.id]);
+    const localS = currentStudent();
+    if (localS) {
+      setStudent(localS);
+      setKind('student');
+      setForm(fillFromStudent(localS));
+    }
+    const token = localStorage.getItem('authToken') || localStorage.getItem('dp_auth_token');
+    if (!token) return;
+    fetch(`${apiUrl}/api/students`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((list) => {
+        if (!Array.isArray(list) || !list.length) return;
+        const match = (localS?.id ? list.find((s: Student) => String(s.id) === String(localS.id)) : null) || list[0];
+        if (match?.id) {
+          setStudent(match);
+          setKind('student');
+          setForm(fillFromStudent(match));
+        }
+      })
+      .catch(() => {});
+  }, [apiUrl]);
 
   const goAsStudent = () => {
     setKind('student');
@@ -138,19 +161,26 @@ export default function EventPublic({ slug, apiUrl }: Props) {
     return <div className="ep"><div className="ep-main"><div className="ep-card"><p className="ep-err">{error}</p></div></div></div>;
   }
 
+  const accentColor = academy?.slug === 'northsidefightclub'
+    ? '#B82626'
+    : (isTenantAcademy(academy) && academy.color ? academy.color : '#006970');
+  const heroPhoto = event.photo
+    ? mediaUrl(apiUrl, event.photo)
+    : (academy?.slug === 'northsidefightclub' ? '/academies/northsidefightclub/media/ns-foto-a-3.jpg' : '');
+
   return (
-    <div className="ep">
+    <div className="ep" style={{ ['--ep-accent' as string]: accentColor }}>
       <header className="ep-hero">
-        {event.photo && <img src={mediaUrl(apiUrl, event.photo)} alt="" />}
+        {heroPhoto && <img src={heroPhoto} alt={event.title} />}
         <div className="ep-hero-copy">
           <div className="ep-kicker">{isTenantAcademy(academy) ? academy.name : BRAND.academy}</div>
           <h1>{event.title}</h1>
           <div className="ep-meta">
-            <span className="ep-chip">{formatEventWhen(event)}</span>
+            {event.date && <span className="ep-chip">{formatEventWhen(event)}</span>}
             {event.address && <span className="ep-chip">{event.address}</span>}
-            <span className="ep-chip">{event.paid ? `Competencia ${formatCLP(event.price)}` : 'Competencia sin costo'}</span>
-            <span className="ep-chip">{(event.ticketPrice || 0) > 0 ? `Entrada ${formatCLP(event.ticketPrice)}` : 'Entrada sin costo'}</span>
-            {remaining != null && <span className="ep-chip">{remaining} cupos competencia</span>}
+            {event.paid && event.price > 0 && <span className="ep-chip">{formatCLP(event.price)}</span>}
+            {!event.paid && <span className="ep-chip">Gratuito</span>}
+            {remaining != null && <span className="ep-chip">{remaining} cupos disponibles</span>}
           </div>
         </div>
       </header>
@@ -158,48 +188,33 @@ export default function EventPublic({ slug, apiUrl }: Props) {
       <main className="ep-main">
         {paymentReturnStatus === 'ok' && (
           <section className="ep-card" style={{ borderColor: '#16a34a', background: '#f0fdf4' }}>
-            <div className="ep-kicker" style={{ color: '#15803d' }}>Pago confirmado</div>
             <h2 style={{ color: '#14532d' }}>¡Tu inscripción está confirmada!</h2>
-            <p style={{ color: '#166534' }}>Mercado Pago aprobó tu pago y tu cupo ya quedó confirmado en el panel de la academia.</p>
+            <p style={{ color: '#166534' }}>Tu pago fue aprobado y tu cupo ya quedó confirmado.</p>
           </section>
         )}
         {paymentReturnStatus === 'pendiente' && (
           <section className="ep-card" style={{ borderColor: '#d97706', background: '#fffbeb' }}>
-            <div className="ep-kicker" style={{ color: '#b45309' }}>Pago en proceso</div>
             <h2>Tu inscripción está registrada</h2>
-            <p>Apenas Mercado Pago acredite el cobro, tu cupo quedará confirmado automáticamente.</p>
+            <p>Apenas se acredite el pago, tu cupo quedará confirmado automáticamente.</p>
           </section>
         )}
         {paymentReturnStatus === 'error' && (
           <section className="ep-card" style={{ borderColor: '#dc2626', background: '#fef2f2' }}>
-            <div className="ep-kicker" style={{ color: '#b91c1c' }}>Pago no completado</div>
             <h2>No se pudo procesar el pago</h2>
-            <p>Tu intento no se completó. Puedes intentar nuevamente o coordinar con la academia.</p>
+            <p>Tu intento no se completó. Puedes intentar nuevamente abajo.</p>
           </section>
         )}
 
-        <section className="ep-card">
-          <h2>Inscripción</h2>
-          <p>{event.description || 'Abierto a alumnos de la academia e invitados de otras academias.'}</p>
-          {event.paid ? (
-            <div className="ep-pay">
-              <div className="ep-mp">
-                <MpLogo height={40} />
-              </div>
-              <p>El pago entra directo por Mercado Pago y confirma tu cupo automáticamente en el panel del organizador.</p>
-            </div>
-          ) : null}
-        </section>
-
-        {event.rulesUrl && (
+        {(event.description || event.rulesUrl) && (
           <section className="ep-card">
-            <h2>Bases</h2>
-            <p>Descarga el reglamento del evento antes de inscribirte.</p>
-            <p style={{ marginTop: 12 }}>
-              <a href={mediaUrl(apiUrl, event.rulesUrl)} target="_blank" rel="noreferrer" style={{ color: '#006970', fontWeight: 800 }}>
-                {event.rulesName || 'Ver bases'}
-              </a>
-            </p>
+            {event.description && <p>{event.description}</p>}
+            {event.rulesUrl && (
+              <p style={{ marginTop: event.description ? 12 : 0 }}>
+                <a href={mediaUrl(apiUrl, event.rulesUrl)} target="_blank" rel="noreferrer" style={{ color: accentColor, fontWeight: 800 }}>
+                  {event.rulesName || 'Descargar bases del evento'}
+                </a>
+              </p>
+            )}
           </section>
         )}
 
@@ -241,15 +256,21 @@ export default function EventPublic({ slug, apiUrl }: Props) {
                 </button>
               </div>
               {kind === 'student' && student && (
-                <p style={{ marginBottom: 10, fontWeight: 700, color: '#006970' }}>Inscripción con la ficha de {student.name}.</p>
+                <p style={{ marginBottom: 12, fontWeight: 700, color: '#111827' }}>
+                  Sesión activa: <strong>{student.name}</strong> (datos cargados automáticamente).
+                </p>
               )}
               {kind === 'student' && !student && (
-                <p style={{ marginBottom: 12, fontSize: 13, color: '#475569' }}>
-                  Escribe el correo con el que entrenas en la academia (se vincula solo) o{' '}
-                  <button type="button" onClick={loginAsStudent} style={{ background: 'none', border: 0, padding: 0, color: '#006970', fontWeight: 800, textDecoration: 'underline', cursor: 'pointer' }}>
-                    inicia sesión aquí
-                  </button>.
-                </p>
+                <div style={{ marginBottom: 14, padding: '0.85rem 1rem', borderRadius: 12, background: '#f8fafc', border: '1px solid rgba(22,22,22,0.1)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
+                  <span style={{ fontSize: 13, color: '#111827', fontWeight: 600 }}>¿Ya tienes cuenta en la academia?</span>
+                  <button
+                    type="button"
+                    onClick={loginAsStudent}
+                    style={{ background: accentColor, color: '#fff', border: 0, borderRadius: 8, padding: '0.5rem 0.9rem', fontWeight: 800, fontSize: 13, cursor: 'pointer' }}
+                  >
+                    Iniciar sesión como alumno
+                  </button>
+                </div>
               )}
               <div className="ep-form">
                 <label>Nombre completo *<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Tu nombre y apellido" /></label>

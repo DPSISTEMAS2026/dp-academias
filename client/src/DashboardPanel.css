@@ -180,7 +180,7 @@
 .dash-belt i {
   display: block;
   height: 7px;
-  background: #006970;
+  background: var(--logo-green, #006970);
   border-radius: 100px;
   min-width: 4px;
 }

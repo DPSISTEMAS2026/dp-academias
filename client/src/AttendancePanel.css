@@ -109,7 +109,7 @@
 .att-bar i {
   display: block;
   height: 100%;
-  background: #006970;
+  background: var(--logo-green, #006970);
   border-radius: inherit;
 }
 
@@ -200,7 +200,7 @@
 .att-flash {
   border: none;
   border-radius: 12px;
-  background: #006970;
+  background: var(--logo-green, #006970);
   color: #fff;
   font-weight: 800;
   cursor: pointer;

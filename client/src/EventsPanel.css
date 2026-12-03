@@ -29,13 +29,13 @@
 }
 .ev-chip strong { display: block; font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ev-chip span { font-size: 0.68rem; font-weight: 700; color: #64748b; }
-.ev-chip.is-on { border-color: #006970; background: rgba(0, 105, 112, 0.08); }
+.ev-chip.is-on { border-color: var(--logo-green, #006970); background: var(--panel-green-bg, rgba(0, 105, 112, 0.08)); }
 .ev-chip.add {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
   font-weight: 800;
-  color: #006970;
+  color: var(--logo-green, #006970);
 }
 
 .ev-card {
@@ -59,10 +59,10 @@
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #006970;
+  color: #111827;
 }
 
-.ev-head h2 { margin: 0.15rem 0 0; font-size: 1.2rem; font-weight: 600; }
+.ev-head h2 { margin: 0.15rem 0 0; font-size: 1.2rem; font-weight: 700; color: #111827; }
 
 .ev-tabs {
   display: flex;
@@ -84,7 +84,7 @@
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
 }
-.ev-tabs button.is-on { color: #006970; border-bottom-color: #006970; }
+.ev-tabs button.is-on { color: #111827; border-bottom-color: var(--logo-green, #006970); }
 .ev-tabs button:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .ev-body {
@@ -148,7 +148,7 @@
 .ev-btn {
   border: none;
   border-radius: 10px;
-  background: #006970;
+  background: var(--logo-green, #006970);
   color: #fff;
   font-weight: 800;
   font-size: 0.78rem;

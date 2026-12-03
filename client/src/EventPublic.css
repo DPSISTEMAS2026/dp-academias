@@ -44,7 +44,7 @@
   letter-spacing: 0.18em;
   text-transform: uppercase;
   font-weight: 800;
-  color: #1aa3ab;
+  color: rgba(255, 255, 255, 0.88);
   margin-bottom: 0.6rem;
 }
 
@@ -148,7 +148,7 @@
   font-weight: 800;
   cursor: pointer;
 }
-.ep-tabs button.is-on { background: #006970; color: #fff; border-color: #006970; }
+.ep-tabs button.is-on { background: var(--ep-accent, #B82626); color: #fff; border-color: var(--ep-accent, #B82626); }
 
 .ep-form {
   display: grid;
@@ -180,7 +180,7 @@
 .ep-submit {
   grid-column: 1 / -1;
   border: none;
-  background: #006970;
+  background: var(--ep-accent, #B82626);
   color: #fff;
   font-weight: 800;
   padding: 1rem;

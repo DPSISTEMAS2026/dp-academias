@@ -1242,6 +1242,7 @@ const App: React.FC = () => {
 
   const handleOpenAddStudent = () => {
     const isNs = publicAcademy?.slug === 'northsidefightclub';
+    const isRanas = publicAcademy?.slug === 'ranasjiujitsu';
     setNewStudentData({
       name: '',
       email: '',
@@ -1249,8 +1250,8 @@ const App: React.FC = () => {
       birthDate: '',
       documentId: '',
       belt: 'WHITE' as Belt,
-      plan: isNs ? 'BJJ' : '3',
-      monthlyFee: isNs ? 40000 : (fees.adults['3'] || 40000),
+      plan: isNs ? 'BJJ' : (isRanas ? '2' : '3'),
+      monthlyFee: isNs ? 40000 : (isRanas ? (fees.adults['2'] || 35000) : (fees.adults['3'] || 40000)),
       discountCategory: '',
       discountPercentage: 0,
       sedeId: activeSedeId ? activeSedeId.toString() : '',
@@ -1410,7 +1411,14 @@ const App: React.FC = () => {
   };
 
   const beltLabels: Record<Belt, string> = { WHITE: 'Blanco', BLUE: 'Azul', PURPLE: 'Morado', BROWN: 'Marrón', BLACK: 'Negro', GRAY: 'Gris' };
-  const planLabels: Record<string, string> = { '1': 'Clase Individual', '1x': '1x Semana', '2': '2x Semana', '3': '3x Semana', '4': '4x Semana', 'Ilimitado': 'Plan Libre' };
+  const planLabels: Record<string, string> = {
+    '1': 'Clase Individual',
+    '1x': '1x Semana',
+    '2': '2x Semana',
+    '3': '3x Semana',
+    '4': '4x Semana',
+    'Ilimitado': publicAcademy?.slug === 'ranasjiujitsu' ? 'Full Rana' : 'Plan Libre',
+  };
   const formatCLP = (amount: number) => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(amount);
 
   // Formatea una fecha YYYY-MM-DD → DD/MM/YYYY (o texto corto de mes si se pide)
@@ -1886,16 +1894,23 @@ const App: React.FC = () => {
       ? (new URLSearchParams(window.location.search).get('preview') || '').trim().toLowerCase()
       : '';
     if (previewSlug) {
-      const PreviewSite = getCustomAcademySite(previewSlug === 'northside' ? 'northsidefightclub' : previewSlug);
+      const normalizedPreview = previewSlug === 'northside'
+        ? 'northsidefightclub'
+        : (previewSlug === 'ranas' ? 'ranasjiujitsu' : previewSlug);
+      const PreviewSite = getCustomAcademySite(normalizedPreview);
       if (PreviewSite) {
+        const isNsPrev = normalizedPreview.includes('northside');
+        const isRanasPrev = normalizedPreview.includes('ranas');
         const previewAcademy: PublicAcademy = {
-          id: 3,
-          slug: previewSlug === 'northside' ? 'northsidefightclub' : previewSlug,
-          name: previewSlug.includes('northside') ? 'Northside Fight Club' : previewSlug,
-          logoUrl: previewSlug.includes('northside') ? '/academies/northsidefightclub/logo.png' : '',
-          color: previewSlug.includes('northside') ? '#B82626' : '#006970',
+          id: isNsPrev ? 3 : (isRanasPrev ? 4 : 1),
+          slug: normalizedPreview,
+          name: isNsPrev ? 'Northside Fight Club' : (isRanasPrev ? 'Ranas Jiu-Jitsu' : previewSlug),
+          logoUrl: isNsPrev
+            ? '/academies/northsidefightclub/logo.png'
+            : (isRanasPrev ? '/academies/ranasjiujitsu/logo.jpeg' : ''),
+          color: isNsPrev ? '#B82626' : (isRanasPrev ? '#05A86A' : '#006970'),
           siteMode: 'custom',
-          tagline: previewSlug.includes('northside') ? 'Brazilian Jiu-Jitsu & MMA' : '',
+          tagline: isNsPrev ? 'Brazilian Jiu-Jitsu & MMA' : (isRanasPrev ? 'Brazilian Jiu-Jitsu en Concepción' : ''),
         };
         return (
           <Suspense fallback={<div style={{ minHeight: '100vh', background: '#050507', color: '#fff', padding: '2rem', fontFamily: 'Outfit, system-ui' }}>Cargando vista previa…</div>}>
@@ -4318,6 +4333,7 @@ const App: React.FC = () => {
                 fees={fees}
                 automation={automation}
                 formatCLP={formatCLP}
+                academySlug={publicAcademy?.slug}
                 onSaveFees={(next) => { setFees(next); handleSaveFees(next); }}
                 onSaveAutomation={(next) => { setAutomation(next); handleSaveAutomation(next); }}
                 onRegisterPayment={(id, date) => handleManualPayment(id, date)}
@@ -5065,7 +5081,13 @@ const App: React.FC = () => {
                         const autoFee = fees.adults[val] || 0;
                         setNewStudentData({ ...newStudentData, plan: val, monthlyFee: autoFee });
                       }}>
-                        {Object.keys(planLabels).map(p => <option key={p} value={p}>{planLabels[p]}</option>)}
+                        {Object.keys(planLabels).map(p => (
+                          <option key={p} value={p}>
+                            {publicAcademy?.slug === 'ranasjiujitsu'
+                              ? `${planLabels[p]} — ${formatCLP(fees.adults[p] || 0)}`
+                              : planLabels[p]}
+                          </option>
+                        ))}
                       </select>
                     </div>
                   )}
@@ -5173,6 +5195,7 @@ const App: React.FC = () => {
             <StudentFile
               student={selectedStudent}
               academySlug={publicAcademy?.slug}
+              fees={fees}
               isMobile={isMobile}
               role={role}
               sedes={sedes}

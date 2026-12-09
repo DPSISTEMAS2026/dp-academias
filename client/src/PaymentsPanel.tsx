@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { AutomationConfig, PlanFees, Student } from './types';
-import { DEMO_PLANS, planLabel } from './data/plans';
+import { DEMO_PLANS, RANAS_PLANS, planLabel } from './data/plans';
 import PanelTabs from './PanelTabs';
 import { MpLogo } from './MpLogo';
 import './PaymentsPanel.css';
@@ -14,6 +14,7 @@ type Props = {
   onSaveFees: (fees: PlanFees) => void;
   onSaveAutomation: (auto: AutomationConfig) => void;
   onRegisterPayment: (studentId: string, date?: string) => void;
+  academySlug?: string;
 };
 
 function dueLabel(day: number) {
@@ -40,7 +41,9 @@ export default function PaymentsPanel({
   onSaveFees,
   onSaveAutomation,
   onRegisterPayment,
+  academySlug,
 }: Props) {
+  const isRanas = String(academySlug || '').toLowerCase() === 'ranasjiujitsu';
   const [draftFees, setDraftFees] = useState<PlanFees>(fees);
   const [draftAuto, setDraftAuto] = useState<AutomationConfig>({
     reminderEnabled: true,
@@ -88,20 +91,37 @@ export default function PaymentsPanel({
         />
         {tab === 'planes' && (
           <div className="pay-body">
-            {DEMO_PLANS.map((key) => (
-              <div className="pay-plan" key={key}>
-                <div>
-                  <strong>{planLabel(key)}</strong>
-                  <span>{key === 'Ilimitado' ? 'Reservas ilimitadas' : `${key} clases por semana`}</span>
+            {isRanas ? (
+              RANAS_PLANS.map((plan) => (
+                <div className="pay-plan" key={plan.key}>
+                  <div>
+                    <strong>{plan.label}</strong>
+                    <span>{plan.subtitle}</span>
+                  </div>
+                  <input
+                    type="number"
+                    step={1000}
+                    value={draftFees.adults[plan.key] ?? plan.defaultFee}
+                    onChange={(e) => setPlanPrice(plan.key, parseInt(e.target.value, 10) || 0)}
+                  />
                 </div>
-                <input
-                  type="number"
-                  step={1000}
-                  value={draftFees.adults[key] ?? 0}
-                  onChange={(e) => setPlanPrice(key, parseInt(e.target.value, 10) || 0)}
-                />
-              </div>
-            ))}
+              ))
+            ) : (
+              DEMO_PLANS.map((key) => (
+                <div className="pay-plan" key={key}>
+                  <div>
+                    <strong>{planLabel(key)}</strong>
+                    <span>{key === 'Ilimitado' ? 'Reservas ilimitadas' : `${key} clases por semana`}</span>
+                  </div>
+                  <input
+                    type="number"
+                    step={1000}
+                    value={draftFees.adults[key] ?? 0}
+                    onChange={(e) => setPlanPrice(key, parseInt(e.target.value, 10) || 0)}
+                  />
+                </div>
+              ))
+            )}
             <div className="pay-row">
               <label>Vencimiento (día {draftAuto.reminderDay})</label>
               <input

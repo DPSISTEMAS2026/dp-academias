@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Camera, DollarSign, Mail, Save, Trash2, X } from 'lucide-react';
 import { MpLogo } from './MpLogo';
 import { BRAND } from './brand';
-import type { Student, Belt } from './types';
+import type { Student, Belt, PlanFees } from './types';
+import { RANAS_PLANS, normalizeRanasPlan } from './data/plans';
 import BeltPath from './BeltPath';
 import { currentRankLabel, formatShortDate, withProgress } from './data/grades';
 import './StudentFile.css';
@@ -33,6 +34,7 @@ type Props = {
   allowDelete?: boolean;
   onManualPay: (student: Student) => Promise<boolean | void> | boolean | void;
   academySlug?: string;
+  fees?: PlanFees;
 };
 
 const TABS: { id: Tab; label: string }[] = [
@@ -85,8 +87,10 @@ export default function StudentFile({
   allowDelete = false,
   onManualPay,
   academySlug,
+  fees,
 }: Props) {
   const isNorthside = String(academySlug || '').toLowerCase() === 'northsidefightclub';
+  const isRanas = String(academySlug || '').toLowerCase() === 'ranasjiujitsu';
   const [tab, setTab] = useState<Tab>('datos');
   const [draft, setDraft] = useState<Student>(student);
   const [saving, setSaving] = useState(false);
@@ -401,6 +405,29 @@ export default function StudentFile({
                       >
                         {NORTHSIDE_PLANS.map((p) => (
                           <option key={p.value} value={p.value}>{p.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : isRanas ? (
+                    <label>
+                      Plan
+                      <select
+                        value={normalizeRanasPlan(draft.plan, draft.monthlyFee)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const matched = RANAS_PLANS.find((p) => p.key === val);
+                          const nextFee = fees?.adults?.[val] ?? matched?.defaultFee ?? draft.monthlyFee;
+                          setDraft((prev) => ({
+                            ...prev,
+                            plan: val,
+                            monthlyFee: nextFee,
+                          }));
+                        }}
+                      >
+                        {RANAS_PLANS.map((p) => (
+                          <option key={p.key} value={p.key}>
+                            {p.label} — {formatCLP(fees?.adults?.[p.key] ?? p.defaultFee)}
+                          </option>
                         ))}
                       </select>
                     </label>

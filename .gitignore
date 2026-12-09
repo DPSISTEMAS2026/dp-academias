@@ -66,3 +66,4 @@ backups/*.tar
 *.zip
 server/data/uploads/*.mp4
 server/data/uploads/*.mov
+client/public/academies/ranasjiujitsu/reels/*.mp4

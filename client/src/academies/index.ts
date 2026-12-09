@@ -8,6 +8,7 @@ export type AcademySiteProps = {
 };
 
 const NorthsideLazy = lazy(() => import('./northsidefightclub/NorthsideSite'));
+const RanasLazy = lazy(() => import('./ranasjiujitsu/RanasSite'));
 
 /**
  * Registro de sitios web personalizados por academia.
@@ -16,6 +17,8 @@ const NorthsideLazy = lazy(() => import('./northsidefightclub/NorthsideSite'));
 const ACADEMY_SITES: Record<string, ComponentType<AcademySiteProps>> = {
   northsidefightclub: NorthsideLazy,
   northsidefighclub: NorthsideLazy,
+  ranasjiujitsu: RanasLazy,
+  ranas: RanasLazy,
 };
 
 export function getCustomAcademySite(slug?: string | null): ComponentType<AcademySiteProps> | null {

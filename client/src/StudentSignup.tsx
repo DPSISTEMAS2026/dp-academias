@@ -179,9 +179,13 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
   const isMinor = age !== null && age < 18;
   const isComingSoon = activeAcademy?.siteMode === 'coming_soon';
   const rawAccent = activeAcademy?.color || '#006970';
-  const isDarkBrand = ['#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#09090b', '#000000', '#111111'].includes(rawAccent.toLowerCase())
-    || String(activeAcademy?.slug || '').toLowerCase().includes('northside');
-  const isStrictNorthside = String(activeAcademy?.slug || '').toLowerCase().includes('northside');
+  const slugLower = String(activeAcademy?.slug || '').toLowerCase();
+  const nameLower = String(activeAcademy?.name || '').toLowerCase();
+  const isDarkBrand = ['#dc2626', '#e11d24', '#b91c1c', '#991b1b', '#d91e18', '#09090b', '#000000', '#111111'].includes(rawAccent.toLowerCase())
+    || slugLower.includes('northside')
+    || slugLower.includes('navarrete');
+  const isStrictNorthside = slugLower.includes('northside');
+  const isBoxingAcademy = slugLower.includes('boxing') || slugLower.includes('navarrete') || nameLower.includes('boxing') || nameLower.includes('boxeo');
   const accent = isDarkBrand && ['#dc2626', '#d91e18'].includes(rawAccent.toLowerCase()) ? '#B82626' : rawAccent;
   const academyName = activeAcademy?.name || 'la academia';
   const logoSrc = activeAcademy ? academyLogoSrc(activeAcademy, apiUrl) : '';
@@ -217,13 +221,15 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
   useEffect(() => {
     if (isStrictNorthside) {
       setDiscipline(strictDisciplineValue);
+    } else if (isBoxingAcademy) {
+      setDiscipline('Boxeo');
     }
-  }, [isStrictNorthside, strictDisciplineValue]);
+  }, [isStrictNorthside, strictDisciplineValue, isBoxingAcademy]);
 
   const toggleFamilyDrawer = () => {
     if (!familyOpen) {
       if (familyMembers.length === 0) {
-        setFamilyMembers([createEmptyFamily(isStrictNorthside ? (strictDisciplineValue || 'BJJ') : discipline)]);
+        setFamilyMembers([createEmptyFamily(isStrictNorthside ? (strictDisciplineValue || 'BJJ') : (isBoxingAcademy ? 'Boxeo' : discipline))]);
       }
       setFamilyOpen(true);
     } else {
@@ -276,7 +282,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
           birthDate,
           gender: gender || undefined,
           weight: weight ? Number(weight) : undefined,
-          discipline,
+          discipline: isBoxingAcademy ? 'Boxeo' : discipline,
           belt,
           sedeId: sedeId ? Number(sedeId) : undefined,
           plan: isStrictNorthside ? discipline : (isSinglePlan ? 'Mensualidad' : plan),
@@ -297,7 +303,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
             weight: fm.weight ? Number(fm.weight) : undefined,
             belt: fm.belt,
             allergies: fm.allergies,
-            discipline: isStrictNorthside ? fm.discipline : discipline,
+            discipline: isStrictNorthside ? fm.discipline : (isBoxingAcademy ? 'Boxeo' : discipline),
             plan: isStrictNorthside ? fm.discipline : undefined,
           })),
         }),
@@ -536,18 +542,20 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                 <label className="ss-label">Peso aprox. (kg)</label>
                 <input type="number" min={15} max={250} step="0.5" className="ss-input" value={weight} onChange={(e) => setWeight(e.target.value)} placeholder="Ej: 75" />
               </div>
-              {!isStrictNorthside && (
+              {!isStrictNorthside && !isBoxingAcademy && (
                 <div className="ss-field">
                   <label className="ss-label">Disciplina principal</label>
                   <input className="ss-input" value={discipline} onChange={(e) => setDiscipline(e.target.value)} placeholder="Jiu Jitsu, MMA, Kickboxing..." />
                 </div>
               )}
-              <div className="ss-field">
-                <label className="ss-label">Cinturón / Grado actual</label>
-                <select className="ss-select" value={belt} onChange={(e) => setBelt(e.target.value as Belt)}>
-                  {BELT_OPTIONS.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
-                </select>
-              </div>
+              {!isBoxingAcademy && (
+                <div className="ss-field">
+                  <label className="ss-label">Cinturón / Grado actual</label>
+                  <select className="ss-select" value={belt} onChange={(e) => setBelt(e.target.value as Belt)}>
+                    {BELT_OPTIONS.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+                  </select>
+                </div>
+              )}
             </div>
           </section>
 
@@ -627,7 +635,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
               <div className="ss-single-fee">
                 <div>
                   <div className="ss-single-fee-label">Mensualidad {academyName}</div>
-                  <div className="ss-single-fee-title">Plan único mensual</div>
+                  <div className="ss-single-fee-title">{isBoxingAcademy ? 'Boxeo · Plan único mensual' : 'Plan único mensual'}</div>
                   <div className="ss-single-fee-note">
                     Valor referencial de la mantención mensual por alumno. No se realiza ningún cobro en este formulario.
                   </div>
@@ -775,16 +783,18 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                             </select>
                           </div>
                         )}
-                        <div className="ss-field">
-                          <label className="ss-label">Cinturón / Grado actual</label>
-                          <select
-                            className="ss-select"
-                            value={fm.belt}
-                            onChange={(e) => updateFamilyMember(fm.key, { belt: e.target.value as Belt })}
-                          >
-                            {BELT_OPTIONS.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
-                          </select>
-                        </div>
+                        {!isBoxingAcademy && (
+                          <div className="ss-field">
+                            <label className="ss-label">Cinturón / Grado actual</label>
+                            <select
+                              className="ss-select"
+                              value={fm.belt}
+                              onChange={(e) => updateFamilyMember(fm.key, { belt: e.target.value as Belt })}
+                            >
+                              {BELT_OPTIONS.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+                            </select>
+                          </div>
+                        )}
                         <div className="ss-field" style={{ gridColumn: '1 / -1' }}>
                           <label className="ss-label">Alergias / lesiones o condición médica</label>
                           <input

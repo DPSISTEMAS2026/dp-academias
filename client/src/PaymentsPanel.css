@@ -1,4 +1,4 @@
-.pay-wrap {
+﻿.pay-wrap {
   display: flex;
   flex-direction: column;
   gap: 1.4rem;
@@ -28,7 +28,7 @@
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #006970;
+  color: var(--logo-green, #006970);
 }
 
 .pay-head h2 {
@@ -111,13 +111,13 @@
   cursor: pointer;
 }
 
-.pay-toggle.on { background: rgba(0, 105, 112, 0.12); color: #006970; }
+.pay-toggle.on { background: var(--logo-green-soft, rgba(0, 105, 112, 0.1)); color: var(--logo-green, #006970); }
 .pay-toggle.off { background: #f1f5f9; color: #64748b; }
 
 .pay-save {
   border: none;
   border-radius: 12px;
-  background: #006970;
+  background: var(--logo-green, #006970);
   color: #fff;
   font-weight: 800;
   padding: 0.85rem 1rem;
@@ -127,15 +127,15 @@
 .pay-hint {
   font-size: 0.78rem;
   font-weight: 700;
-  color: #006970;
+  color: var(--logo-green, #006970);
 }
 
 .pay-highlight {
   margin: 0 1.3rem 0.9rem;
   padding: 0.95rem 1.05rem;
   border-radius: 14px;
-  background: rgba(0, 105, 112, 0.07);
-  border: 1px solid rgba(0, 105, 112, 0.22);
+  background: var(--logo-green-soft, rgba(0, 105, 112, 0.1));
+  border: 1px solid var(--logo-green-soft, rgba(0, 105, 112, 0.1));
   color: #134e4a;
   font-size: 0.82rem;
   font-weight: 600;
@@ -143,7 +143,7 @@
 }
 
 .pay-highlight strong {
-  color: #006970;
+  color: var(--logo-green, #006970);
   font-weight: 800;
 }
 
@@ -170,7 +170,7 @@
 }
 
 .pay-stat strong { font-size: 1.8rem; font-weight: 700; }
-.pay-stat.ok strong { color: #006970; }
+.pay-stat.ok strong { color: var(--logo-green, #006970); }
 .pay-stat.bad strong { color: #b91c1c; }
 
 .pay-table {
@@ -206,20 +206,20 @@
   font-weight: 800;
 }
 
-.pay-pill.ok { background: rgba(0, 105, 112, 0.1); color: #006970; }
+.pay-pill.ok { background: var(--logo-green-soft, rgba(0, 105, 112, 0.1)); color: var(--logo-green, #006970); }
 .pay-pill.note { background: #ecfeff; color: #0f766e; }
 .pay-pill.bad { background: #fef2f2; color: #b91c1c; }
 
 .pay-ghost {
   border: none;
-  background: #006970;
+  background: var(--logo-green, #006970);
   color: #fff;
   border-radius: 10px;
   font-weight: 800;
   font-size: 0.72rem;
   padding: 0.45rem 0.8rem;
   cursor: pointer;
-  box-shadow: 0 6px 14px rgba(0, 105, 112, 0.22);
+  box-shadow: 0 6px 14px var(--logo-green-soft, rgba(0, 105, 112, 0.1));
 }
 
 @media (max-width: 900px) {

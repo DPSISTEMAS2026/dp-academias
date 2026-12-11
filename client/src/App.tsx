@@ -200,6 +200,17 @@ function readLocalPreviewAcademy(): PublicAcademy | null {
       tagline: 'Brazilian Jiu-Jitsu en Concepción',
     };
   }
+  if (slug.includes('navarrete')) {
+    return {
+      id: 5,
+      slug: 'boxingclubnavarrete',
+      name: 'Boxing Club Navarrete',
+      logoUrl: '/academies/boxingclubnavarrete/Logos/Navarrete-Perfil.png',
+      color: '#E11D24',
+      siteMode: 'custom',
+      tagline: 'Creando guerreros · Boxeo en Arica',
+    };
+  }
   return null;
 }
 let API_URL: string = import.meta.env.VITE_API_URL
@@ -1959,21 +1970,19 @@ const App: React.FC = () => {
     if (previewSlug) {
       const normalizedPreview = previewSlug === 'northside'
         ? 'northsidefightclub'
-        : (previewSlug === 'ranas' ? 'ranasjiujitsu' : previewSlug);
+        : (previewSlug === 'ranas'
+            ? 'ranasjiujitsu'
+            : (previewSlug === 'navarrete' ? 'boxingclubnavarrete' : previewSlug));
       const PreviewSite = getCustomAcademySite(normalizedPreview);
       if (PreviewSite) {
-        const isNsPrev = normalizedPreview.includes('northside');
-        const isRanasPrev = normalizedPreview.includes('ranas');
-        const previewAcademy: PublicAcademy = {
-          id: isNsPrev ? 3 : (isRanasPrev ? 4 : 1),
+        const previewAcademy: PublicAcademy = readLocalPreviewAcademy() || {
+          id: 1,
           slug: normalizedPreview,
-          name: isNsPrev ? 'Northside Fight Club' : (isRanasPrev ? 'Ranas Jiu-Jitsu' : previewSlug),
-          logoUrl: isNsPrev
-            ? '/academies/northsidefightclub/logo.png'
-            : (isRanasPrev ? '/academies/ranasjiujitsu/logo.jpeg' : ''),
-          color: isNsPrev ? '#B82626' : (isRanasPrev ? '#05A86A' : '#006970'),
+          name: previewSlug,
+          logoUrl: '',
+          color: '#006970',
           siteMode: 'custom',
-          tagline: isNsPrev ? 'Brazilian Jiu-Jitsu & MMA' : (isRanasPrev ? 'Brazilian Jiu-Jitsu en Concepción' : ''),
+          tagline: '',
         };
         return (
           <Suspense fallback={<div style={{ minHeight: '100vh', background: '#050507', color: '#fff', padding: '2rem', fontFamily: 'Outfit, system-ui' }}>Cargando vista previa…</div>}>
@@ -2031,29 +2040,33 @@ const App: React.FC = () => {
       : (isTenantAcademy(publicAcademy) ? publicAcademy.name : 'DP Sistemas y Automatizaciones');
     const rawTenantColor = (isTenantAcademy(publicAcademy) ? publicAcademy.color : '') || '';
     const isRanasAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('ranas');
+    const isNavarreteAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('navarrete');
     const isDarkAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && (
-      ['#b82626', '#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#09090b', '#000000', '#111111'].includes(rawTenantColor.toLowerCase())
+      ['#b82626', '#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#e11d24', '#09090b', '#000000', '#111111'].includes(rawTenantColor.toLowerCase())
       || publicAcademy.slug.toLowerCase().includes('northside')
+      || isNavarreteAuth
       || isRanasAuth
     );
     const authAccent = isRanasAuth
       ? '#05A86A'
-      : isDarkAuth
-        ? (['#b82626', '#dc2626', '#b91c1c', '#d91e18'].includes(rawTenantColor.toLowerCase()) || publicAcademy?.slug?.toLowerCase().includes('northside')
-            ? '#B82626'
-            : (rawTenantColor || '#B82626'))
-        : 'var(--logo-green)';
+      : isNavarreteAuth
+        ? '#DC1E26'
+        : isDarkAuth
+          ? (['#b82626', '#dc2626', '#b91c1c', '#d91e18'].includes(rawTenantColor.toLowerCase()) || publicAcademy?.slug?.toLowerCase().includes('northside')
+              ? '#B82626'
+              : (rawTenantColor || '#B82626'))
+          : 'var(--logo-green)';
     const authTransition = 'background 0.65s cubic-bezier(0.22, 1, 0.36, 1), color 0.5s ease, border-color 0.5s ease, box-shadow 0.5s ease';
-    const authPageBg = isRanasAuth ? '#000000' : (isDarkAuth ? '#040406' : '#ffffff');
-    const authLeftBg = isRanasAuth ? '#000000' : (isDarkAuth ? '#08090c' : '#ffffff');
-    const authCardBg = isRanasAuth ? 'rgba(10, 10, 10, 0.96)' : (isDarkAuth ? 'rgba(13, 14, 18, 0.94)' : '#ffffff');
+    const authPageBg = (isRanasAuth || isNavarreteAuth) ? '#000000' : (isDarkAuth ? '#040406' : '#ffffff');
+    const authLeftBg = (isRanasAuth || isNavarreteAuth) ? '#000000' : (isDarkAuth ? '#08090c' : '#ffffff');
+    const authCardBg = (isRanasAuth || isNavarreteAuth) ? 'rgba(10, 10, 12, 0.96)' : (isDarkAuth ? 'rgba(13, 14, 18, 0.94)' : '#ffffff');
     const authCardBorder = isDarkAuth ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(17,17,17,0.08)';
-    const authCardShadow = isRanasAuth ? '0 24px 60px rgba(0,0,0,0.8)' : (isDarkAuth ? '0 32px 80px rgba(0,0,0,0.65)' : '0 24px 60px rgba(17,17,17,0.08)');
-    const authInputBg = isRanasAuth ? 'rgba(255,255,255,0.04)' : (isDarkAuth ? 'rgba(255,255,255,0.05)' : '#f8fafc');
-    const authInputBorder = isRanasAuth ? 'rgba(255,255,255,0.10)' : (isDarkAuth ? 'rgba(255,255,255,0.12)' : '#e2e8f0');
+    const authCardShadow = (isRanasAuth || isNavarreteAuth) ? '0 24px 60px rgba(0,0,0,0.85)' : (isDarkAuth ? '0 32px 80px rgba(0,0,0,0.65)' : '0 24px 60px rgba(17,17,17,0.08)');
+    const authInputBg = (isRanasAuth || isNavarreteAuth) ? 'rgba(255,255,255,0.04)' : (isDarkAuth ? 'rgba(255,255,255,0.05)' : '#f8fafc');
+    const authInputBorder = (isRanasAuth || isNavarreteAuth) ? 'rgba(255,255,255,0.10)' : (isDarkAuth ? 'rgba(255,255,255,0.12)' : '#e2e8f0');
     const authText = isDarkAuth ? '#ffffff' : '#111111';
-    const authMuted = isDarkAuth ? 'rgba(255,255,255,0.58)' : 'rgba(17,17,17,0.55)';
-    const authSubtle = isDarkAuth ? 'rgba(255,255,255,0.42)' : 'rgba(17,17,17,0.48)';
+    const authMuted = isNavarreteAuth ? '#ffffff' : (isDarkAuth ? 'rgba(255,255,255,0.58)' : 'rgba(17,17,17,0.55)');
+    const authSubtle = isNavarreteAuth ? '#ffffff' : (isDarkAuth ? 'rgba(255,255,255,0.42)' : 'rgba(17,17,17,0.48)');
 
     return (
       <motion.div
@@ -2079,7 +2092,7 @@ const App: React.FC = () => {
             inset: 0,
             zIndex: 0,
             pointerEvents: 'none',
-            background: isRanasAuth
+            background: (isRanasAuth || isNavarreteAuth)
               ? 'none'
               : isDarkAuth
                 ? 'radial-gradient(circle at 15% 22%, rgba(184, 38, 38, 0.18) 0%, transparent 45%), radial-gradient(circle at 85% 82%, rgba(184, 38, 38, 0.12) 0%, transparent 48%)'
@@ -2139,7 +2152,7 @@ const App: React.FC = () => {
             style={{ position: 'relative', display: 'inline-flex', marginBottom: window.innerWidth < 1024 ? '0.6rem' : '2.2rem' }}
           >
             <img
-              src={appBrandLogo}
+              src={isNavarreteAuth ? '/academies/boxingclubnavarrete/Logos/Navarrete.png' : appBrandLogo}
               alt={appBrandName}
               style={isRanasAuth
                 ? {
@@ -2150,12 +2163,19 @@ const App: React.FC = () => {
                     border: '3px solid #05A86A',
                     display: 'block',
                   }
-                : {
-                    width: window.innerWidth < 1024 ? '128px' : '124px',
-                    height: window.innerWidth < 1024 ? '120px' : '116px',
-                    objectFit: 'contain',
-                    display: 'block',
-                  }}
+                : isNavarreteAuth
+                  ? {
+                      width: window.innerWidth < 1024 ? '210px' : '230px',
+                      height: 'auto',
+                      objectFit: 'contain',
+                      display: 'block',
+                    }
+                  : {
+                      width: window.innerWidth < 1024 ? '128px' : '124px',
+                      height: window.innerWidth < 1024 ? '120px' : '116px',
+                      objectFit: 'contain',
+                      display: 'block',
+                    }}
             />
           </motion.div>
           {window.innerWidth < 1024 && _isAppMode && (
@@ -2465,7 +2485,7 @@ const App: React.FC = () => {
                       alignItems: 'center',
                       gap: '0.8rem',
                       cursor: isLoggingIn ? 'wait' : 'pointer',
-                      boxShadow: isRanasAuth
+                      boxShadow: (isRanasAuth || isNavarreteAuth)
                         ? 'none'
                         : (isDarkAuth ? '0 14px 36px -10px rgba(184, 38, 38, 0.55)' : undefined)
                     }}
@@ -3629,9 +3649,17 @@ const App: React.FC = () => {
 
       {/* Sidebar */}
       {(() => {
-        const isDarkSidebar = publicAcademy?.slug === 'northsidefightclub';
-        const sbAccent = isDarkSidebar ? '#B82626' : '#006970';
-        const sbActiveBg = isDarkSidebar ? 'rgba(184, 38, 38, 0.22)' : 'rgba(0,105,112,0.1)';
+        const isDarkSidebar = publicAcademy?.slug === 'northsidefightclub' || publicAcademy?.slug === 'boxingclubnavarrete';
+        const sbAccent = publicAcademy?.slug === 'boxingclubnavarrete'
+          ? '#DC1E26'
+          : isDarkSidebar
+            ? '#B82626'
+            : 'var(--logo-green, #006970)';
+        const sbActiveBg = publicAcademy?.slug === 'boxingclubnavarrete'
+          ? 'rgba(220, 30, 38, 0.22)'
+          : isDarkSidebar
+            ? 'rgba(184, 38, 38, 0.22)'
+            : 'var(--logo-green-soft, rgba(0,105,112,0.1))';
         return (
       <motion.nav
         initial={{ x: -350, opacity: 0 }}

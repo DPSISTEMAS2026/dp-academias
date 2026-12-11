@@ -1,4 +1,4 @@
-.att-wrap {
+﻿.att-wrap {
   display: flex;
   flex-direction: column;
   gap: 1.4rem;
@@ -32,7 +32,7 @@
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #006970;
+  color: var(--logo-green, #006970);
 }
 
 .att-head h2,
@@ -78,7 +78,7 @@
 }
 
 .att-chip svg {
-  color: #006970;
+  color: var(--logo-green, #006970);
   flex-shrink: 0;
   margin-top: 2px;
 }
@@ -102,7 +102,7 @@
 .att-bar {
   height: 8px;
   border-radius: 100px;
-  background: rgba(0, 105, 112, 0.12);
+  background: var(--logo-green-soft, rgba(0, 105, 112, 0.1));
   overflow: hidden;
 }
 
@@ -123,7 +123,7 @@
   gap: 0.45rem;
   font-size: 0.78rem;
   font-weight: 800;
-  color: #006970;
+  color: var(--logo-green, #006970);
 }
 
 .att-dot {
@@ -228,7 +228,7 @@
   font-weight: 800;
 }
 
-.att-stats .ok { color: #006970; }
+.att-stats .ok { color: var(--logo-green, #006970); }
 .att-stats .bad { color: #b91c1c; }
 
 .att-row {
@@ -280,8 +280,8 @@
 }
 
 .att-badge.ok {
-  background: rgba(0, 105, 112, 0.1);
-  color: #006970;
+  background: var(--logo-green-soft, rgba(0, 105, 112, 0.1));
+  color: var(--logo-green, #006970);
 }
 
 .att-badge.bad {

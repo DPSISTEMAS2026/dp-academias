@@ -1,4 +1,4 @@
-.dash-wrap {
+﻿.dash-wrap {
   display: flex;
   flex-direction: column;
   gap: 1.1rem;
@@ -26,7 +26,7 @@
   color: inherit;
 }
 
-.dash-kpi svg { color: #006970; }
+.dash-kpi svg { color: var(--logo-green, #006970); }
 .dash-kpi b { font-size: 1.7rem; line-height: 1; font-weight: 700; }
 .dash-kpi span {
   font-size: 0.68rem;
@@ -76,7 +76,7 @@
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #006970;
+  color: var(--logo-green, #006970);
 }
 
 .dash-head h2 { margin: 0.12rem 0 0; font-size: 1.15rem; font-weight: 600; }
@@ -84,7 +84,7 @@
 .dash-link {
   background: none;
   border: none;
-  color: #006970;
+  color: var(--logo-green, #006970);
   font-weight: 800;
   font-size: 0.72rem;
   cursor: pointer;
@@ -129,7 +129,7 @@
   text-transform: uppercase;
   color: #b91c1c;
 }
-.dash-row em.ok { color: #006970; }
+.dash-row em.ok { color: var(--logo-green, #006970); }
 
 .dash-time {
   display: flex;
@@ -137,7 +137,7 @@
   gap: 0.3rem;
   font-size: 0.78rem;
   font-weight: 800;
-  color: #006970;
+  color: var(--logo-green, #006970);
   min-width: 72px;
 }
 

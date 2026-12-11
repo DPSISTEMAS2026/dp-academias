@@ -1,4 +1,4 @@
-.sch-wrap {
+﻿.sch-wrap {
   display: flex;
   flex-direction: column;
   gap: 1.4rem;
@@ -27,7 +27,7 @@
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #006970;
+  color: var(--logo-green, #006970);
 }
 
 .sch-head h2 {
@@ -47,7 +47,7 @@
   padding: 0.75rem 0.9rem;
   border-radius: 12px;
   background: #e8f4f4;
-  color: #006970;
+  color: var(--logo-green, #006970);
   font-size: 0.82rem;
   font-weight: 600;
 }
@@ -59,9 +59,9 @@
 
 .sch-add-row button {
   width: 100%;
-  border: 1.5px dashed rgba(0, 105, 112, 0.35);
+  border: 1.5px dashed var(--logo-green-soft, rgba(0, 105, 112, 0.1));
   background: #f4fbfb;
-  color: #006970;
+  color: var(--logo-green, #006970);
   border-radius: 12px;
   padding: 0.85rem 1rem;
   font-weight: 700;
@@ -89,7 +89,7 @@
 
 .sch-new-tag {
   flex-shrink: 0;
-  background: #006970;
+  background: var(--logo-green, #006970);
   color: #fff;
   font-size: 0.62rem;
   font-weight: 700;
@@ -119,9 +119,9 @@
 }
 
 .sch-btn.primary {
-  background: #006970;
+  background: var(--logo-green, #006970);
   color: #fff;
-  border-color: #006970;
+  border-color: var(--logo-green, #006970);
 }
 
 .sch-btn:disabled {
@@ -253,7 +253,7 @@
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #006970;
+  color: var(--logo-green, #006970);
 }
 
 .sch-poster {
@@ -298,7 +298,7 @@
 }
 
 .sch-grid .head {
-  background: #006970;
+  background: var(--logo-green, #006970);
   color: #fff;
   font-size: 0.52rem;
   font-weight: 800;
@@ -346,7 +346,7 @@
   font-weight: 800;
   letter-spacing: 0.2em;
   text-transform: uppercase;
-  color: #006970;
+  color: var(--logo-green, #006970);
 }
 
 .sch-ig-lightbox {
@@ -369,7 +369,7 @@
   height: 40px;
   border: 0;
   border-radius: 50%;
-  background: #006970;
+  background: var(--logo-green, #006970);
   color: #fff;
   display: grid;
   place-items: center;

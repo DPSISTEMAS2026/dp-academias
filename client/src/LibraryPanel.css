@@ -1,4 +1,4 @@
-.lb-wrap {
+﻿.lb-wrap {
   display: flex;
   flex-direction: column;
   gap: 1.2rem;
@@ -33,7 +33,7 @@
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #006970;
+  color: var(--logo-green, #006970);
 }
 
 .lb-head h2 { margin: 0.15rem 0 0; font-size: 1.25rem; font-weight: 600; }
@@ -77,7 +77,7 @@
   font-size: 0.75rem;
   cursor: pointer;
 }
-.lb-belts button.on { background: #006970; color: #fff; border-color: #006970; }
+.lb-belts button.on { background: var(--logo-green, #006970); color: #fff; border-color: var(--logo-green, #006970); }
 
 .lb-preview {
   height: 140px;
@@ -109,13 +109,13 @@
 .lb-btn {
   border: none;
   border-radius: 12px;
-  background: #006970;
+  background: var(--logo-green, #006970);
   color: #fff;
   font-weight: 800;
   padding: 0.85rem 1rem;
   cursor: pointer;
 }
-.lb-btn.ghost { background: #fff; color: #006970; border: 1px solid rgba(0,105,112,0.3); }
+.lb-btn.ghost { background: #fff; color: var(--logo-green, #006970); border: 1px solid var(--logo-green-soft, rgba(0, 105, 112, 0.1)); }
 
 .lb-item {
   display: flex;
@@ -129,7 +129,7 @@
   padding: 0.85rem 1.2rem;
   cursor: pointer;
 }
-.lb-item.on { background: rgba(0, 105, 112, 0.06); }
+.lb-item.on { background: var(--logo-green-soft, rgba(0, 105, 112, 0.1)); }
 .lb-item img, .lb-thumb {
   width: 72px;
   height: 48px;
@@ -149,9 +149,9 @@
 .lb-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
 .lb-table th { text-align: left; font-size: 0.66rem; letter-spacing: 0.08em; text-transform: uppercase; color: #94a3b8; padding: 0.4rem 1.3rem; }
 .lb-table td { padding: 0.7rem 1.3rem; border-top: 1px solid rgba(22,22,22,0.06); }
-.lb-bar { height: 6px; background: rgba(0,105,112,0.12); border-radius: 100px; overflow: hidden; width: 90px; }
-.lb-bar i { display: block; height: 100%; background: #006970; }
-.lb-pill { font-size: 0.7rem; font-weight: 800; color: #006970; }
+.lb-bar { height: 6px; background: var(--logo-green-soft, rgba(0, 105, 112, 0.1)); border-radius: 100px; overflow: hidden; width: 90px; }
+.lb-bar i { display: block; height: 100%; background: var(--logo-green, #006970); }
+.lb-pill { font-size: 0.7rem; font-weight: 800; color: var(--logo-green, #006970); }
 .lb-pill.warn { color: #2563eb; }
 
 @media (max-width: 900px) {

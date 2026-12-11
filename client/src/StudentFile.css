@@ -1,4 +1,4 @@
-.sf-overlay {
+﻿.sf-overlay {
   position: fixed;
   inset: 0;
   z-index: 13000;
@@ -50,7 +50,7 @@
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #006970;
+  color: var(--logo-green, #006970);
 }
 
 .sf-head h2 {
@@ -113,7 +113,7 @@
   align-self: flex-start;
   background: none;
   border: none;
-  color: #006970;
+  color: var(--logo-green, #006970);
   font-weight: 600;
   font-size: 0.78rem;
   display: inline-flex;
@@ -164,8 +164,8 @@
 }
 
 .sf-tabs button.is-active {
-  color: #006970;
-  border-bottom-color: #006970;
+  color: var(--logo-green, #006970);
+  border-bottom-color: var(--logo-green, #006970);
 }
 
 .sf-body {
@@ -245,7 +245,7 @@
   margin-bottom: 0.35rem;
 }
 
-.sf-status .ok { color: #006970; }
+.sf-status .ok { color: var(--logo-green, #006970); }
 .sf-status .warn { color: #b45309; }
 
 .sf-status p {
@@ -295,9 +295,9 @@
 }
 
 .sf-btn.primary {
-  background: #006970;
+  background: var(--logo-green, #006970);
   color: #fff;
-  border-color: #006970;
+  border-color: var(--logo-green, #006970);
 }
 
 .sf-btn.ghost {

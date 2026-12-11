@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AcademySiteProps } from '../index';
+import { BRAND } from '../../brand';
 import './RanasSite.css';
 
 type CmsNewsItem = {
@@ -584,8 +585,19 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
             </div>
           </div>
 
-          <div className="rn-footer-copy">
-            © 2026 RANAS JIU JITSU • CONCEPCIÓN CHILE
+          <div className="rn-footer-copy" style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', alignItems: 'center' }}>
+            <div>© 2026 RANAS JIU JITSU • CONCEPCIÓN, CHILE</div>
+            <div style={{ fontSize: '0.78rem', color: 'rgba(255,255,255,0.62)', letterSpacing: '0.02em' }}>
+              Plataforma de gestión desarrollada por{' '}
+              <a
+                href={BRAND.site}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: '#05a86a', fontWeight: 800, textDecoration: 'none' }}
+              >
+                {BRAND.company}
+              </a>
+            </div>
           </div>
         </div>
       </footer>

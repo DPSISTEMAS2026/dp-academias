@@ -372,6 +372,31 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
     );
   }
 
+  const selfSignupDisabled = String(info?.academy?.slug || slugParam || '').toLowerCase().includes('ranas');
+  if (selfSignupDisabled) {
+    return (
+      <div className="ss-page" style={{ ['--ss-accent' as string]: accent }}>
+        {Nav}
+        <main className="ss-shell">
+          <div className="ss-card" style={{ textAlign: 'center', maxWidth: 520, margin: '2rem auto' }}>
+            <h1 style={{ fontSize: '1.5rem', marginBottom: '0.75rem' }}>Registro gestionado por el dojo</h1>
+            <p style={{ opacity: 0.78, lineHeight: 1.6, marginBottom: '1.5rem' }}>
+              En <strong>{academyName || 'Ranas Jiu-Jitsu'}</strong> la creación de perfiles de alumnos la realiza directamente la administración de la academia.
+            </p>
+            <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button type="button" onClick={onGoLogin} className="ss-btn-primary">
+                Ir al acceso de alumnos
+              </button>
+              <a href={appPath('/')} className="ss-btn-ghost">
+                Volver al sitio
+              </a>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   if (loadError) {
     return (
       <div className="ss-page" style={{ ['--ss-accent' as string]: accent }}>

@@ -1,12 +1,24 @@
+function isDisciplinePlan(plan?: string | null) {
+  return /bjj|mma|ambas|kickboxing|boxeo/i.test(String(plan || ''));
+}
+
 export function planWeeklyMax(plan?: string | null) {
   const p = String(plan || '').toLowerCase();
-  if (p.includes('ilimitado') || p.includes('libre') || p.includes('full rana')) return 99;
+  if (p.includes('ilimitado') || p.includes('libre') || p.includes('full rana') || isDisciplinePlan(p)) return 99;
   const match = String(plan || '').match(/^(\d+)/);
   return match ? parseInt(match[1], 10) : 2;
 }
 
 export function planLabel(plan?: string | null) {
-  const p = String(plan || '');
+  const p = String(plan || '').trim();
+  if (!p) return 'Sin plan';
+  if (isDisciplinePlan(p)) {
+    const low = p.toLowerCase();
+    if ((low.includes('bjj') && low.includes('mma')) || low.includes('ambas')) return 'Plan BJJ + MMA';
+    if (low.includes('mma')) return 'Plan MMA';
+    if (low.includes('bjj')) return 'Plan BJJ';
+    return p;
+  }
   if (/full\s*rana/i.test(p)) return 'Full Rana';
   if (/ilimitado|libre/i.test(p)) return 'Plan Libre';
   if (/individual/i.test(p)) return 'Clase Individual';

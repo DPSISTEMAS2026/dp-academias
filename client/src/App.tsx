@@ -101,16 +101,18 @@ function consumeEventLoginNext() {
 
 function goAuthUrl() {
   if (isEventRoute() || isInternalRoute() || onboardingTokenFromPath() || isAppRoute() || isStudentSignupRoute()) return;
-  const next = appPath('/acceso');
-  if ((window.location.pathname.replace(/\/+$/, '') || '/') !== next) {
+  const search = typeof window !== 'undefined' ? window.location.search : '';
+  const next = `${appPath('/acceso')}${search}`;
+  if (`${window.location.pathname.replace(/\/+$/, '') || '/'}${search}` !== next) {
     window.history.pushState({}, '', next);
   }
 }
 
 function goHomeUrl() {
   if (isEventRoute() || isInternalRoute() || onboardingTokenFromPath() || isAppRoute() || isStudentSignupRoute()) return;
-  const next = appPath('/') || '/';
-  if (window.location.pathname !== next) {
+  const search = typeof window !== 'undefined' ? window.location.search : '';
+  const next = `${appPath('/') || '/'}${search}`;
+  if (`${window.location.pathname}${search}` !== next) {
     window.history.pushState({}, '', next);
   }
 }
@@ -170,6 +172,36 @@ const _isLocalWebHost = typeof window !== 'undefined' && (
   || window.location.hostname.endsWith('.localhost')
   || window.location.hostname === '127.0.0.1'
 );
+
+function readLocalPreviewAcademy(): PublicAcademy | null {
+  if (!_isLocalWebHost || typeof window === 'undefined') return null;
+  const raw = (new URLSearchParams(window.location.search).get('preview') || '').trim().toLowerCase();
+  if (!raw) return null;
+  const slug = raw === 'northside' ? 'northsidefightclub' : (raw === 'ranas' ? 'ranasjiujitsu' : raw);
+  if (slug.includes('northside')) {
+    return {
+      id: 3,
+      slug: 'northsidefightclub',
+      name: 'Northside Fight Club',
+      logoUrl: '/academies/northsidefightclub/logo.png',
+      color: '#B82626',
+      siteMode: 'custom',
+      tagline: 'Brazilian Jiu-Jitsu & MMA',
+    };
+  }
+  if (slug.includes('ranas')) {
+    return {
+      id: 4,
+      slug: 'ranasjiujitsu',
+      name: 'Ranas Jiu-Jitsu',
+      logoUrl: '/academies/ranasjiujitsu/logo.jpeg',
+      color: '#05A86A',
+      siteMode: 'custom',
+      tagline: 'Brazilian Jiu-Jitsu en Concepción',
+    };
+  }
+  return null;
+}
 let API_URL: string = import.meta.env.VITE_API_URL
   ? import.meta.env.VITE_API_URL
   : ((_isCapacitor || !_isLocalWebHost) ? DEFAULT_PROD_API : 'http://localhost:3002');
@@ -276,7 +308,8 @@ const App: React.FC = () => {
   const [multiStudentAuthOptions, setMultiStudentAuthOptions] = useState<(Student & { token?: string })[]>([]);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [publicAcademy, setPublicAcademy] = useState<PublicAcademy | null>(() => (
-    _isAppMode ? readSavedMobileAcademy() : (readCachedHostAcademy() || readPublicCache<PublicAcademy>('academy'))
+    readLocalPreviewAcademy()
+    || (_isAppMode ? readSavedMobileAcademy() : (readCachedHostAcademy() || readPublicCache<PublicAcademy>('academy')))
   ));
   const [appAuthStep, setAppAuthStep] = useState<'email' | 'pick' | 'password'>(() => (
     _isAppMode && !readSavedMobileAcademy() ? 'email' : 'password'
@@ -296,6 +329,11 @@ const App: React.FC = () => {
   useEffect(() => () => clearMorphTimers(), []);
 
   useEffect(() => {
+    const localPreview = readLocalPreviewAcademy();
+    if (localPreview) {
+      setPublicAcademy(localPreview);
+      return;
+    }
     if (_isAppMode && !readSavedMobileAcademy()) {
       setPublicAcademy({ marketing: true });
       return;
@@ -844,6 +882,22 @@ const App: React.FC = () => {
         fetch(`${API_URL}/api/sedes`)
       ]);
 
+      // Si el token venció (401), limpiar sesión expirada y llevar al login sin crashear el render
+      if (studentsRes.status === 401 || sedesRes.status === 401) {
+        localStorage.removeItem('authToken');
+        localStorage.removeItem('role');
+        localStorage.removeItem('currentUser');
+        localStorage.removeItem('viewMode');
+        localStorage.removeItem('activeSedeId');
+        setRole('guest');
+        setCurrentUser(null);
+        setStudents([]);
+        setSedes([]);
+        setViewMode('auth');
+        goAuthUrl();
+        return;
+      }
+
       const studentsData = await studentsRes.json().catch(() => []);
       const newsData = await newsRes.json().catch(() => null);
       const galleryData = await galleryRes.json().catch(() => null);
@@ -855,15 +909,24 @@ const App: React.FC = () => {
       const discountCatData = await discountCatRes.json().catch(() => null);
       const sedesData = await sedesRes.json().catch(() => []);
 
-      setStudents(studentsData || []);
-      const academyCount = Number(studentsRes.headers.get('X-Academy-Student-Count') || (studentsData || []).length);
-      setAcademyStudentCount(academyCount);
-      setSedes(sedesData || []);
-      if (newsData !== null) setLiveNews(newsData);
-      if (galleryData !== null) setLiveGallery(galleryData);
-      if (heroVideosData !== null) setLiveHeroVideos(heroVideosData);
-      if (productsData !== null) setLiveProducts({ enabled: Boolean(productsData.enabled), whatsapp: productsData.whatsapp || '', items: Array.isArray(productsData.items) ? productsData.items : [] });
-      if (siteConfigData && typeof siteConfigData === 'object') {
+      const safeStudents: Student[] = studentsRes.ok && Array.isArray(studentsData) ? studentsData : [];
+      const safeSedes = sedesRes.ok && Array.isArray(sedesData) ? sedesData : [];
+
+      if (studentsRes.ok && Array.isArray(studentsData)) {
+        setStudents(safeStudents);
+        const academyCount = Number(studentsRes.headers.get('X-Academy-Student-Count') || safeStudents.length);
+        setAcademyStudentCount(academyCount);
+      }
+      if (sedesRes.ok && Array.isArray(sedesData)) {
+        setSedes(safeSedes);
+      }
+      if (newsRes.ok && Array.isArray(newsData)) setLiveNews(newsData);
+      if (galleryRes.ok && Array.isArray(galleryData)) setLiveGallery(galleryData);
+      if (heroVideosRes.ok && Array.isArray(heroVideosData)) setLiveHeroVideos(heroVideosData);
+      if (productsRes.ok && productsData && typeof productsData === 'object' && !productsData.error) {
+        setLiveProducts({ enabled: Boolean(productsData.enabled), whatsapp: productsData.whatsapp || '', items: Array.isArray(productsData.items) ? productsData.items : [] });
+      }
+      if (siteConfigRes.ok && siteConfigData && typeof siteConfigData === 'object' && !siteConfigData.error) {
         setLiveSiteConfig({
           instagram: siteConfigData.instagram || '',
           motto: siteConfigData.motto || '',
@@ -872,15 +935,15 @@ const App: React.FC = () => {
           heroSlides: Array.isArray(siteConfigData.heroSlides) ? siteConfigData.heroSlides : [],
         });
       }
-      if (feesData !== null) setFees(feesData);
-      if (automationData !== null) setAutomation(automationData);
-      if (discountCatData !== null) setDiscountCategories(discountCatData);
+      if (feesRes.ok && feesData && typeof feesData === 'object' && feesData.adults) setFees(feesData);
+      if (automationRes.ok && automationData && typeof automationData === 'object' && !automationData.error) setAutomation(automationData);
+      if (discountCatRes.ok && Array.isArray(discountCatData)) setDiscountCategories(discountCatData);
 
       // Sync currentUser with fresh data from server (e.g. admin changed payment status)
       const cachedUser = localStorage.getItem('currentUser');
-      if (cachedUser) {
+      if (cachedUser && safeStudents.length > 0) {
         const cached = JSON.parse(cachedUser);
-        const fresh = (studentsData || []).find((s: Student) => String(s.id) === String(cached.id));
+        const fresh = safeStudents.find((s: Student) => String(s.id) === String(cached.id));
         if (fresh) {
           setCurrentUser(fresh);
           localStorage.setItem('currentUser', JSON.stringify(fresh));
@@ -1914,7 +1977,17 @@ const App: React.FC = () => {
         };
         return (
           <Suspense fallback={<div style={{ minHeight: '100vh', background: '#050507', color: '#fff', padding: '2rem', fontFamily: 'Outfit, system-ui' }}>Cargando vista previa…</div>}>
-            <PreviewSite academy={previewAcademy} apiUrl={API_URL} onLogin={() => { goAuthUrl(); setViewMode('auth'); }} />
+            <PreviewSite
+              academy={previewAcademy}
+              apiUrl={API_URL}
+              onLogin={() => {
+                saveMobileAcademy(previewAcademy);
+                setPublicAcademy(previewAcademy);
+                setAppAuthStep('password');
+                goAuthUrl();
+                setViewMode('auth');
+              }}
+            />
           </Suspense>
         );
       }
@@ -1957,23 +2030,27 @@ const App: React.FC = () => {
       ? 'DP Academias'
       : (isTenantAcademy(publicAcademy) ? publicAcademy.name : 'DP Sistemas y Automatizaciones');
     const rawTenantColor = (isTenantAcademy(publicAcademy) ? publicAcademy.color : '') || '';
+    const isRanasAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('ranas');
     const isDarkAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && (
       ['#b82626', '#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#09090b', '#000000', '#111111'].includes(rawTenantColor.toLowerCase())
       || publicAcademy.slug.toLowerCase().includes('northside')
+      || isRanasAuth
     );
-    const authAccent = isDarkAuth
-      ? (['#b82626', '#dc2626', '#b91c1c', '#d91e18'].includes(rawTenantColor.toLowerCase()) || publicAcademy?.slug?.toLowerCase().includes('northside')
-          ? '#B82626'
-          : (rawTenantColor || '#B82626'))
-      : 'var(--logo-green)';
+    const authAccent = isRanasAuth
+      ? '#05A86A'
+      : isDarkAuth
+        ? (['#b82626', '#dc2626', '#b91c1c', '#d91e18'].includes(rawTenantColor.toLowerCase()) || publicAcademy?.slug?.toLowerCase().includes('northside')
+            ? '#B82626'
+            : (rawTenantColor || '#B82626'))
+        : 'var(--logo-green)';
     const authTransition = 'background 0.65s cubic-bezier(0.22, 1, 0.36, 1), color 0.5s ease, border-color 0.5s ease, box-shadow 0.5s ease';
-    const authPageBg = isDarkAuth ? '#040406' : '#ffffff';
-    const authLeftBg = isDarkAuth ? '#08090c' : '#ffffff';
-    const authCardBg = isDarkAuth ? 'rgba(13, 14, 18, 0.94)' : '#ffffff';
+    const authPageBg = isRanasAuth ? '#000000' : (isDarkAuth ? '#040406' : '#ffffff');
+    const authLeftBg = isRanasAuth ? '#000000' : (isDarkAuth ? '#08090c' : '#ffffff');
+    const authCardBg = isRanasAuth ? 'rgba(10, 10, 10, 0.96)' : (isDarkAuth ? 'rgba(13, 14, 18, 0.94)' : '#ffffff');
     const authCardBorder = isDarkAuth ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(17,17,17,0.08)';
-    const authCardShadow = isDarkAuth ? '0 32px 80px rgba(0,0,0,0.65)' : '0 24px 60px rgba(17,17,17,0.08)';
-    const authInputBg = isDarkAuth ? 'rgba(255,255,255,0.05)' : '#f8fafc';
-    const authInputBorder = isDarkAuth ? 'rgba(255,255,255,0.12)' : '#e2e8f0';
+    const authCardShadow = isRanasAuth ? '0 24px 60px rgba(0,0,0,0.8)' : (isDarkAuth ? '0 32px 80px rgba(0,0,0,0.65)' : '0 24px 60px rgba(17,17,17,0.08)');
+    const authInputBg = isRanasAuth ? 'rgba(255,255,255,0.04)' : (isDarkAuth ? 'rgba(255,255,255,0.05)' : '#f8fafc');
+    const authInputBorder = isRanasAuth ? 'rgba(255,255,255,0.10)' : (isDarkAuth ? 'rgba(255,255,255,0.12)' : '#e2e8f0');
     const authText = isDarkAuth ? '#ffffff' : '#111111';
     const authMuted = isDarkAuth ? 'rgba(255,255,255,0.58)' : 'rgba(17,17,17,0.55)';
     const authSubtle = isDarkAuth ? 'rgba(255,255,255,0.42)' : 'rgba(17,17,17,0.48)';
@@ -2002,9 +2079,11 @@ const App: React.FC = () => {
             inset: 0,
             zIndex: 0,
             pointerEvents: 'none',
-            background: isDarkAuth
-              ? 'radial-gradient(circle at 15% 22%, rgba(184, 38, 38, 0.18) 0%, transparent 45%), radial-gradient(circle at 85% 82%, rgba(184, 38, 38, 0.12) 0%, transparent 48%)'
-              : 'radial-gradient(circle at 15% 22%, rgba(0, 105, 112, 0.10) 0%, transparent 45%), radial-gradient(circle at 85% 82%, rgba(0, 105, 112, 0.08) 0%, transparent 48%)',
+            background: isRanasAuth
+              ? 'none'
+              : isDarkAuth
+                ? 'radial-gradient(circle at 15% 22%, rgba(184, 38, 38, 0.18) 0%, transparent 45%), radial-gradient(circle at 85% 82%, rgba(184, 38, 38, 0.12) 0%, transparent 48%)'
+                : 'radial-gradient(circle at 15% 22%, rgba(0, 105, 112, 0.10) 0%, transparent 45%), radial-gradient(circle at 85% 82%, rgba(0, 105, 112, 0.08) 0%, transparent 48%)',
           }}
         />
 
@@ -2059,7 +2138,25 @@ const App: React.FC = () => {
             transition={{ type: 'spring', stiffness: 200, damping: 21, delay: morphPhase === 'assemble' ? 0.06 : 0 }}
             style={{ position: 'relative', display: 'inline-flex', marginBottom: window.innerWidth < 1024 ? '0.6rem' : '2.2rem' }}
           >
-            <img src={appBrandLogo} alt={appBrandName} style={{ width: window.innerWidth < 1024 ? '128px' : '124px', height: window.innerWidth < 1024 ? '120px' : '116px', objectFit: 'contain', display: 'block' }} />
+            <img
+              src={appBrandLogo}
+              alt={appBrandName}
+              style={isRanasAuth
+                ? {
+                    width: window.innerWidth < 1024 ? '116px' : '110px',
+                    height: window.innerWidth < 1024 ? '116px' : '110px',
+                    borderRadius: '50%',
+                    objectFit: 'cover',
+                    border: '3px solid #05A86A',
+                    display: 'block',
+                  }
+                : {
+                    width: window.innerWidth < 1024 ? '128px' : '124px',
+                    height: window.innerWidth < 1024 ? '120px' : '116px',
+                    objectFit: 'contain',
+                    display: 'block',
+                  }}
+            />
           </motion.div>
           {window.innerWidth < 1024 && _isAppMode && (
             <motion.span
@@ -2275,7 +2372,7 @@ const App: React.FC = () => {
                     </button>
                   ) : (
                     <button 
-                      onClick={() => setViewMode('landing')}
+                      onClick={() => { goHomeUrl(); setViewMode('landing'); }}
                       style={{ background: 'none', border: 'none', color: authAccent, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 800, fontSize: '0.85rem', marginBottom: '1.5rem', padding: 0 }}
                     >
                       <ChevronLeft size={16} /> Volver al inicio
@@ -2368,7 +2465,9 @@ const App: React.FC = () => {
                       alignItems: 'center',
                       gap: '0.8rem',
                       cursor: isLoggingIn ? 'wait' : 'pointer',
-                      boxShadow: isDarkAuth ? '0 14px 36px -10px rgba(184, 38, 38, 0.55)' : undefined
+                      boxShadow: isRanasAuth
+                        ? 'none'
+                        : (isDarkAuth ? '0 14px 36px -10px rgba(184, 38, 38, 0.55)' : undefined)
                     }}
                   >
                     {isLoggingIn ? (
@@ -2383,15 +2482,30 @@ const App: React.FC = () => {
                   <div style={{ marginTop: '2.5rem', textAlign: 'center', borderTop: isDarkAuth ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(17,17,17,0.08)', paddingTop: '2rem' }}>
                     {isTenantAcademy(publicAcademy) ? (
                       <p style={{ color: authMuted, fontSize: '0.85rem', margin: 0 }}>
-                        ¿Eres alumno nuevo?{' '}
-                        <a href={appPath('/registro')} style={{ color: authAccent, fontWeight: 800, textDecoration: 'none' }}>Crea tu perfil aquí</a>
-                        <br />
-                        <a href="#inicio" onClick={(e) => { e.preventDefault(); setViewMode('landing'); }} style={{ color: authSubtle, fontWeight: 700, textDecoration: 'none', display: 'inline-block', marginTop: '0.5rem' }}>Volver al sitio</a>
+                        {!isRanasAuth && (
+                          <>
+                            ¿Eres alumno nuevo?{' '}
+                            <a
+                              href={`${appPath('/registro')}${_isLocalWebHost && publicAcademy.slug ? `?slug=${encodeURIComponent(publicAcademy.slug)}` : ''}`}
+                              style={{ color: authAccent, fontWeight: 800, textDecoration: 'none' }}
+                            >
+                              Crea tu perfil aquí
+                            </a>
+                            <br />
+                          </>
+                        )}
+                        {isRanasAuth && (
+                          <>
+                            ¿Aún no tienes cuenta? Solicita tu acceso directo en el dojo.
+                            <br />
+                          </>
+                        )}
+                        <a href="#inicio" onClick={(e) => { e.preventDefault(); goHomeUrl(); setViewMode('landing'); }} style={{ color: authSubtle, fontWeight: 700, textDecoration: 'none', display: 'inline-block', marginTop: '0.5rem' }}>Volver al sitio</a>
                       </p>
                     ) : (
                       <p style={{ color: authSubtle, fontSize: '0.85rem', margin: 0 }}>
                         ¿Quieres conocer la plataforma? <br />
-                        <a href="#inicio" onClick={(e) => { e.preventDefault(); setViewMode('landing'); }} style={{ color: authAccent, fontWeight: 800, textDecoration: 'none' }}>Volver al sitio</a>
+                        <a href="#inicio" onClick={(e) => { e.preventDefault(); goHomeUrl(); setViewMode('landing'); }} style={{ color: authAccent, fontWeight: 800, textDecoration: 'none' }}>Volver al sitio</a>
                       </p>
                     )}
                   </div>
@@ -2761,7 +2875,9 @@ const App: React.FC = () => {
                             <div style={{ fontWeight: 900, color: currentUser?.isPaid ? 'var(--logo-green)' : '#ef4444', fontSize: '0.85rem' }}>{currentUser?.isPaid ? 'Al día' : 'Pendiente'}</div>
                             <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-text)', marginTop: '4px' }}>{formatCLP(currentUser?.monthlyFee || 0)}</div>
                             <div style={{ fontSize: '0.58rem', fontWeight: 700, color: 'var(--panel-muted)', marginTop: '4px' }}>
-                              {planLabel(currentUser?.plan)}{planWeeklyMax(currentUser?.plan) < 99 ? ` · ${planWeeklyMax(currentUser?.plan)} por semana` : ''}
+                              {publicAcademy?.slug === 'northsidefightclub'
+                                ? planLabel(currentUser?.plan)
+                                : `${planLabel(currentUser?.plan)}${planWeeklyMax(currentUser?.plan) < 99 ? ` · ${planWeeklyMax(currentUser?.plan)} por semana` : ''}`}
                             </div>
                             {!currentUser?.isPaid && <div style={{ fontSize: '0.55rem', color: '#ef4444', fontWeight: 800, marginTop: '4px' }}>PAGAR MENSUALIDAD</div>}
                           </motion.div>

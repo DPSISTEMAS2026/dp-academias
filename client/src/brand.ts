@@ -64,6 +64,7 @@ export function academyLogoSrc(academy?: { logoUrl?: string | null; slug?: strin
       const host = window.location.hostname.toLowerCase().replace(/^www\./, '');
       if (host && host !== 'academias.dpsistemas.cl' && host !== 'localhost' && host !== '127.0.0.1') {
         if (host.includes('northsidefightclub')) return '/academies/northsidefightclub/logo.png';
+        if (host.includes('ranasjiujitsu')) return '/academies/ranasjiujitsu/logo.jpeg';
         return '';
       }
     }

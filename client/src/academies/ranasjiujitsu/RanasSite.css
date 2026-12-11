@@ -499,6 +499,49 @@
   align-items: center;
 }
 
+@media (max-width: 959px) {
+  .rn-hero-grid > div:first-child {
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .rn-hero-sub {
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .rn-hero-ctas {
+    justify-content: center;
+  }
+  .rn-news-right {
+    text-align: center;
+  }
+  .rn-news-right .rn-hero-ctas {
+    justify-content: center;
+  }
+  .rn-cta-content {
+    text-align: center;
+    align-items: center;
+  }
+  .rn-footer-grid {
+    text-align: center;
+  }
+  .rn-footer-grid .rn-brand {
+    justify-content: center;
+  }
+  .rn-footer-grid p {
+    margin-left: auto !important;
+    margin-right: auto !important;
+  }
+  .rn-footer-list {
+    align-items: center;
+  }
+  .rn-footer-list a,
+  .rn-footer-list button {
+    text-align: center;
+  }
+}
+
 /* ── Slider 3D de Reels del Header (9:16) ────────────────────────────────── */
 .rn-reels-wrap {
   display: flex;

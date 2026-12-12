@@ -14,8 +14,8 @@
   --rn-green-dark: #038050;
   --rn-green-soft: rgba(5, 168, 106, 0.1);
   --rn-ink: #0f172a;
-  --rn-bg: #ffffff;
-  --rn-bg-alt: #f4f7f5;
+  --rn-bg: #f3f5f1;
+  --rn-bg-alt: #e8eee9;
   --rn-muted: #475569;
 
   min-height: 100vh;
@@ -57,7 +57,7 @@
 
 /* ── Utilidades Cómic / Dibujo a mano ────────────────────────────────────── */
 .rn-cartoon-card {
-  background: #ffffff;
+  background: #fbfcfa;
   border: 3.5px solid var(--rn-ink);
   border-radius: 26px;
   box-shadow: 8px 8px 0px var(--rn-ink);
@@ -943,6 +943,230 @@
   }
   .rn-gallery-item.is-wide {
     grid-column: span 2;
+  }
+}
+
+/* Variante Feed Instagram (carrusel deslizable 4:5 sin recortar títulos) */
+.rn-ig-wrap {
+  position: relative;
+}
+
+.rn-ig-controls {
+  display: none;
+}
+
+.rn-gallery-rail.is-instagram {
+  display: flex;
+  gap: 1rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  padding: 0.4rem 0.25rem 1rem;
+  scrollbar-width: none;
+}
+
+.rn-gallery-rail.is-instagram::-webkit-scrollbar {
+  display: none;
+}
+
+.rn-gallery-rail.is-instagram .rn-gallery-item {
+  flex: 0 0 76%;
+  scroll-snap-align: start;
+  aspect-ratio: 4 / 5;
+  background: #0a0f0d;
+  overflow: hidden;
+}
+
+.rn-gallery-rail.is-instagram .rn-gallery-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  transition: transform 0.35s ease;
+}
+
+.rn-gallery-rail.is-instagram .rn-gallery-item:hover img {
+  transform: scale(1.03);
+}
+
+@media (min-width: 820px) {
+  .rn-ig-controls {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.6rem;
+    margin-bottom: 0.85rem;
+  }
+  .rn-gallery-rail.is-instagram {
+    display: flex;
+    gap: 1.15rem;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    padding: 0.3rem 0.2rem 1rem;
+  }
+  .rn-gallery-rail.is-instagram .rn-gallery-item {
+    flex: 0 0 calc((100% - 3.45rem) / 4);
+    aspect-ratio: 4 / 5;
+  }
+}
+
+/* ── 4. APP OFICIAL RANAPP (DP SISTEMAS) ────────────────────────────────── */
+.rn-app-showcase {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2rem;
+  padding: 2rem 1.5rem;
+  align-items: center;
+  background: #fbfcfa;
+}
+
+@media (min-width: 860px) {
+  .rn-app-showcase {
+    grid-template-columns: 1.15fr 0.85fr;
+    padding: 2.8rem 3rem;
+  }
+}
+
+.rn-app-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.rn-app-copy h2 {
+  margin: 0;
+  font-size: clamp(2rem, 4.2vw, 3rem) !important;
+  font-weight: 900;
+  line-height: 1.04;
+  letter-spacing: -0.03em;
+  color: var(--rn-ink);
+}
+
+.rn-app-copy h2 span {
+  color: var(--rn-green);
+}
+
+.rn-app-copy p {
+  margin: 0;
+  font-size: 0.98rem;
+  line-height: 1.6;
+  color: #334155;
+  max-width: 480px;
+}
+
+.rn-app-credit {
+  margin-top: 0.25rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #475569;
+}
+
+.rn-app-credit a {
+  color: var(--rn-green);
+  font-weight: 900;
+  text-decoration: none;
+}
+
+.rn-app-phone-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.rn-phone-frame {
+  width: 248px;
+  border-radius: 34px;
+  background: #0b0d0c;
+  border: 4px solid var(--rn-ink);
+  box-shadow: 10px 10px 0px var(--rn-green);
+  padding: 10px;
+  position: relative;
+}
+
+.rn-phone-notch {
+  width: 82px;
+  height: 16px;
+  border-radius: 999px;
+  background: #000;
+  margin: 0 auto 10px;
+}
+
+.rn-phone-screen {
+  border-radius: 24px;
+  background: #070808;
+  padding: 16px 14px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.rn-phone-logo {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2.5px solid var(--rn-green);
+  box-shadow: 0 0 18px rgba(5, 168, 106, 0.35);
+}
+
+.rn-phone-card {
+  width: 100%;
+  background: #121514;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  padding: 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+}
+
+.rn-phone-title {
+  color: #ffffff;
+  font-weight: 900;
+  font-size: 1.05rem;
+}
+
+.rn-phone-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rn-phone-field span {
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.rn-phone-field div {
+  background: #1b201e;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 0.7rem;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.rn-phone-btn {
+  margin-top: 2px;
+  background: var(--rn-green);
+  color: #ffffff;
+  font-weight: 900;
+  font-size: 0.7rem;
+  letter-spacing: 0.05em;
+  text-align: center;
+  padding: 9px;
+  border-radius: 10px;
+}
+
+@media (max-width: 859px) {
+  .rn-app-copy {
+    text-align: center;
+    align-items: center;
+  }
+  .rn-app-copy .rn-hero-ctas {
+    justify-content: center;
   }
 }
 

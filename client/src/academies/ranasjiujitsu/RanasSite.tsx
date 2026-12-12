@@ -7,7 +7,6 @@ import {
   Image as ImageIcon,
   Instagram,
   LogIn,
-  Mail,
   Menu,
   MessageCircle,
   Newspaper,
@@ -36,17 +35,20 @@ type CmsGalleryItem = {
   id?: string | number;
   img: string;
   size?: string;
+  caption?: string;
+  permalink?: string;
+  mediaType?: string;
 };
 
 const WHATSAPP_URL = 'https://wa.me/56939601560?text=Hola%20Ranas%20Jiu-Jitsu%2C%20quiero%20consultar%20por%20clases%20y%20horarios%20en%20Concepci%C3%B3n.';
 const INSTAGRAM_URL = 'https://www.instagram.com/ranasjiujitsu/';
 const PLAYSTORE_URL = 'https://play.google.com/store/apps/details?id=cl.ranasjiujitsu.ranapp';
 
-// 1. Videos EXCLUSIVOS del Header (Reels 9:16 — separados de la biblioteca privada de alumnos)
+// 1. Videos EXCLUSIVOS del Header (Reels 9:16 alojados en Cloudflare R2 — cero tráfico en Netlify/Supabase)
 const DEFAULT_HEADER_REELS = [
-  '/academies/ranasjiujitsu/reels/reel-1.mp4',
-  '/academies/ranasjiujitsu/reels/reel-2.mp4',
-  '/academies/ranasjiujitsu/reels/reel-3.mp4',
+  'https://pub-6d596121e3d94e2f9ffaee9587030c88.r2.dev/academias/4/hero-reel-1.mp4',
+  'https://pub-6d596121e3d94e2f9ffaee9587030c88.r2.dev/academias/4/hero-reel-2.mp4',
+  'https://pub-6d596121e3d94e2f9ffaee9587030c88.r2.dev/academias/4/hero-reel-3.mp4',
 ];
 
 // 2. Noticias EXCLUSIVAS de Diario Deportivo
@@ -144,18 +146,46 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
   const [newsIdx, setNewsIdx] = useState(0);
 
   const [gallery, setGallery] = useState<CmsGalleryItem[]>(FALLBACK_GALLERY);
+  const [igUsername, setIgUsername] = useState<string | null>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const igRailRef = useRef<HTMLDivElement | null>(null);
+
+  const scrollIgRail = (dir: -1 | 1) => {
+    const el = igRailRef.current;
+    if (!el) return;
+    const step = Math.max(280, Math.round(el.clientWidth * 0.8));
+    if (dir === 1 && el.scrollLeft + el.clientWidth >= el.scrollWidth - 12) {
+      el.scrollTo({ left: 0, behavior: 'smooth' });
+    } else if (dir === -1 && el.scrollLeft <= 12) {
+      el.scrollTo({ left: el.scrollWidth, behavior: 'smooth' });
+    } else {
+      el.scrollBy({ left: dir * step, behavior: 'smooth' });
+    }
+  };
 
   const [showRanapp, setShowRanapp] = useState(false);
   const [legalModal, setLegalModal] = useState<'terms' | 'privacy' | null>(null);
 
   useEffect(() => {
     document.title = 'Ranas Jiu Jitsu | Academia de Brazilian Jiu Jitsu en Concepción';
+    const prevIcon = document.querySelector<HTMLLinkElement>("link[rel*='icon']");
+    const prevHref = prevIcon?.getAttribute('href') || null;
+    if (prevIcon) {
+      prevIcon.setAttribute('href', logo);
+    } else {
+      const link = document.createElement('link');
+      link.rel = 'icon';
+      link.href = logo;
+      document.head.appendChild(link);
+    }
     const onScroll = () => setScrolled(window.scrollY > 24);
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (prevIcon && prevHref) prevIcon.setAttribute('href', prevHref);
+    };
+  }, [logo]);
 
   // Bloquear scroll del body cuando el menú lateral móvil está abierto
   useEffect(() => {
@@ -165,19 +195,38 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
     return () => { document.body.style.overflow = prev; };
   }, [drawerOpen]);
 
-  // Carga aislada de los 3 módulos públicos del sitio web de Ranas:
+  // Carga aislada de los módulos públicos del sitio web de Ranas:
   // 1) /api/hero-videos (Videos del header)
   // 2) /api/news (Noticias)
-  // 3) /api/gallery (Galería)
+  // 3) /api/instagram (Galería autoactualizable desde Instagram; fallback a /api/gallery)
   useEffect(() => {
     let active = true;
     const headers = { 'X-Academy-Slug': slug };
 
+    const fetchIg = async () => {
+      try {
+        const res = await fetch(`${apiUrl}/api/instagram?limit=12`, { headers });
+        if (res.ok) return await res.json();
+      } catch {
+        // fallback dev middleware
+      }
+      if (import.meta.env.DEV) {
+        try {
+          const devRes = await fetch('/__dev-instagram');
+          if (devRes.ok) return await devRes.json();
+        } catch {
+          // ignore
+        }
+      }
+      return null;
+    };
+
     Promise.all([
       fetch(`${apiUrl}/api/hero-videos`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
       fetch(`${apiUrl}/api/news`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
+      fetchIg(),
       fetch(`${apiUrl}/api/gallery`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
-    ]).then(([heroVidData, newsData, galData]) => {
+    ]).then(([heroVidData, newsData, igData, galData]) => {
       if (!active) return;
       if (Array.isArray(heroVidData) && heroVidData.length > 0) {
         const valid = heroVidData.filter((u: any) => typeof u === 'string' && /^https?:\/\//i.test(u));
@@ -187,7 +236,19 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
         const cleanNews = newsData.filter((n: any) => n && n.title && !String(n.title).startsWith('SYSTEM_'));
         if (cleanNews.length > 0) setNews(cleanNews);
       }
-      if (Array.isArray(galData) && galData.length > 0) {
+      if (igData?.connected && Array.isArray(igData.posts) && igData.posts.length > 0) {
+        setIgUsername(igData.username || null);
+        setGallery(
+          igData.posts.map((p: any, idx: number) => ({
+            id: p.id,
+            img: p.imageUrl,
+            size: idx === 0 ? 'large' : idx === 3 ? 'wide' : 'small',
+            caption: p.caption || '',
+            permalink: p.permalink || '',
+            mediaType: p.mediaType || 'IMAGE',
+          }))
+        );
+      } else if (Array.isArray(galData) && galData.length > 0) {
         setGallery(galData);
       }
     });
@@ -491,48 +552,96 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
       <section id="galeria" className="rn-section">
         <div className="rn-container">
           <div className="rn-sec-head is-center">
-            <span className="rn-kicker">Experiencia Ranas</span>
+            <span className="rn-kicker">{igUsername ? `@${igUsername}` : 'Experiencia Ranas'}</span>
             <h2 className="rn-h2">Galería de <span>Acción.</span></h2>
-            <p className="rn-lead">
-              Capturando los mejores momentos en el tatami, desde competencias internacionales hasta el día a día en el dojo.
-            </p>
+            {igUsername && (
+              <div style={{ marginTop: '0.75rem' }}>
+                <a
+                  href={`https://www.instagram.com/${igUsername}/`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rn-btn-outline"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}
+                >
+                  <Instagram size={16} /> @{igUsername}
+                </a>
+              </div>
+            )}
           </div>
 
-          <div className="rn-gallery-rail">
-            {gallery.map((item, idx) => (
-              <button
-                key={`${item.img}-${idx}`}
-                type="button"
-                className={`rn-cartoon-card rn-gallery-item ${item.size === 'large' ? 'is-large' : item.size === 'wide' ? 'is-wide' : ''}`}
-                onClick={() => setLightboxIdx(idx)}
-              >
-                <img src={resolveImg(item.img, apiUrl)} alt={`Ranas Jiu Jitsu ${idx + 1}`} loading="lazy" />
-              </button>
-            ))}
+          <div className="rn-ig-wrap">
+            {igUsername && gallery.length > 4 && (
+              <div className="rn-ig-controls">
+                <button type="button" className="rn-nav-circle" aria-label="Posts anteriores" onClick={() => scrollIgRail(-1)}>
+                  <ChevronLeft size={20} strokeWidth={3} />
+                </button>
+                <button type="button" className="rn-nav-circle" aria-label="Siguientes posts" onClick={() => scrollIgRail(1)}>
+                  <ChevronRight size={20} strokeWidth={3} />
+                </button>
+              </div>
+            )}
+            <div ref={igRailRef} className={`rn-gallery-rail${igUsername ? ' is-instagram' : ''}`}>
+              {gallery.map((item, idx) => (
+                <button
+                  key={`${item.id || item.img}-${idx}`}
+                  type="button"
+                  className={`rn-cartoon-card rn-gallery-item${!igUsername && item.size === 'large' ? ' is-large' : !igUsername && item.size === 'wide' ? ' is-wide' : ''}`}
+                  onClick={() => setLightboxIdx(idx)}
+                >
+                  <img src={resolveImg(item.img, apiUrl)} alt={item.caption || `Ranas Jiu Jitsu ${idx + 1}`} loading="lazy" />
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </section>
 
-      {/* 4. CONTACTO — ÚNETE AL PODER ANFIBIO */}
+      {/* 4. APP OFICIAL — RANAPP DESARROLLADA POR DP SISTEMAS */}
       <section id="contacto" className="rn-section is-alt">
         <div className="rn-container">
-          <div className="rn-cartoon-card rn-cta-box">
-            <img src="/academies/ranasjiujitsu/contact.jpeg" alt="Únete al Poder Anfibio" className="rn-cta-img" loading="lazy" />
-            <div className="rn-cta-content">
-              <span className="rn-kicker">Únete a Nosotros</span>
+          <div className="rn-cartoon-card rn-app-showcase">
+            <div className="rn-app-copy">
+              <span className="rn-kicker">Ranapp · Desarrollada por DP Sistemas</span>
               <h2>
-                ¿Quieres sumarte al <span>poder anfibio?</span>
+                Tu academia en tu <span>celular.</span>
               </h2>
               <p>
-                Forma parte de la comunidad de Jiu Jitsu más fuerte de Concepción. No importa tu nivel, solo tu determinación.
+                Horarios, pagos de mensualidad, grados y biblioteca privada de técnicas desde la app oficial de Ranas Jiu-Jitsu.
               </p>
               <div className="rn-hero-ctas">
-                <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer" className="rn-btn-cartoon">
-                  <MessageCircle size={18} /> WhatsApp
+                <button type="button" className="rn-btn-cartoon" onClick={() => setShowRanapp(true)}>
+                  <Smartphone size={18} /> Descargar Ranapp
+                </button>
+                <button type="button" className="rn-btn-outline" onClick={onLogin}>
+                  <LogIn size={17} /> Ingresar al Portal
+                </button>
+              </div>
+              <div className="rn-app-credit">
+                Tecnología y desarrollo por{' '}
+                <a href="https://dpsistemas.cl" target="_blank" rel="noopener noreferrer">
+                  {BRAND.company}
                 </a>
-                <a href="mailto:manuelplazaarenas@gmail.com" className="rn-btn-outline">
-                  <Mail size={17} /> Correo
-                </a>
+              </div>
+            </div>
+
+            <div className="rn-app-phone-wrap">
+              <div className="rn-phone-frame" aria-hidden="true">
+                <div className="rn-phone-notch" />
+                <div className="rn-phone-screen">
+                  <img src={logo} alt="" className="rn-phone-logo" />
+                  <div className="rn-phone-card">
+                    <div className="rn-phone-title">Acceso</div>
+                    <div className="rn-phone-field">
+                      <span>CORREO ELECTRÓNICO</span>
+                      <div>alumno@ranasjiujitsu.cl</div>
+                    </div>
+                    <div className="rn-phone-field">
+                      <span>CONTRASEÑA</span>
+                      <div>••••••••</div>
+                    </div>
+                    <div className="rn-phone-btn">INICIAR SESIÓN</div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -620,12 +729,27 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
           >
             <ChevronLeft size={22} />
           </button>
-          <img
-            src={resolveImg(gallery[lightboxIdx].img, apiUrl)}
-            alt="Foto Ranas Jiu Jitsu"
-            className="rn-lightbox-img"
+          <div
+            style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.85rem', maxWidth: '88vw' }}
             onClick={(e) => e.stopPropagation()}
-          />
+          >
+            <img
+              src={resolveImg(gallery[lightboxIdx].img, apiUrl)}
+              alt={gallery[lightboxIdx].caption || 'Foto Ranas Jiu Jitsu'}
+              className="rn-lightbox-img"
+            />
+            {gallery[lightboxIdx].permalink && (
+              <a
+                href={gallery[lightboxIdx].permalink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rn-btn-cartoon"
+                style={{ fontSize: '0.85rem', padding: '0.55rem 1.1rem' }}
+              >
+                <Instagram size={16} /> Ver en Instagram <ExternalLink size={14} />
+              </a>
+            )}
+          </div>
           <button
             type="button"
             className="rn-nav-circle"

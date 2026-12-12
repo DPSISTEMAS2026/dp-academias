@@ -25,6 +25,12 @@ import {
     isDpMarketingHost,
 } from './tenantAuth.js';
 import { createPresignedPut, putAcademyFile, globalMaxBytes, maxFileBytes, r2Configured } from './r2.js';
+import {
+    getAcademyInstagramFeed,
+    connectAcademyInstagram,
+    buildInstagramOAuthUrl,
+    exchangeInstagramOAuthCode,
+} from './instagram.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -988,6 +994,145 @@ app.post('/api/gallery', async (req, res) => {
         res.status(200).json(req.body);
     } catch (error) {
         res.status(500).json({ error: error.message });
+    }
+});
+
+// Instagram Auto-Sync Feed (aislado por academia, caché 4h en Supabase)
+app.get('/api/instagram', async (req, res) => {
+    try {
+        const academiaId = await publicAcademyId(req);
+        if (!academiaId) {
+            return sendPublicJson(req, res, { connected: false, username: null, posts: [], lastSyncedAt: null });
+        }
+        const limit = Math.min(Math.max(Number(req.query.limit) || 12, 1), 24);
+        const feed = await getAcademyInstagramFeed(supabase, academiaId, { limit });
+        sendPublicJson(req, res, {
+            connected: feed.connected,
+            username: feed.username,
+            accountName: feed.accountName,
+            followersCount: feed.followersCount,
+            posts: feed.posts,
+            lastSyncedAt: feed.lastSyncedAt,
+        });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+app.get('/api/admin/instagram', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const feed = await getAcademyInstagramFeed(supabase, academiaId, { limit: 12 });
+        res.json({
+            connected: feed.connected,
+            igUserId: feed.igUserId || null,
+            username: feed.username,
+            accountName: feed.accountName,
+            followersCount: feed.followersCount,
+            postsCount: (feed.posts || []).length,
+            posts: feed.posts || [],
+            lastSyncedAt: feed.lastSyncedAt,
+        });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+app.put('/api/admin/instagram', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        if (await demoLockedFor(academiaId)) return demoForbidden(res, 'website');
+        const { igUserId, accessToken } = req.body || {};
+        const result = await connectAcademyInstagram(supabase, academiaId, { igUserId, accessToken });
+        res.json(result);
+    } catch (error) {
+        res.status(400).json({ error: error.message });
+    }
+});
+
+app.post('/api/admin/instagram/sync', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const feed = await getAcademyInstagramFeed(supabase, academiaId, { forceRefresh: true, limit: 12 });
+        res.json({
+            connected: feed.connected,
+            igUserId: feed.igUserId || null,
+            username: feed.username,
+            accountName: feed.accountName,
+            followersCount: feed.followersCount,
+            postsCount: (feed.posts || []).length,
+            posts: feed.posts || [],
+            lastSyncedAt: feed.lastSyncedAt,
+        });
+    } catch (error) {
+        res.status(400).json({ error: error.message });
+    }
+});
+
+app.delete('/api/admin/instagram', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        if (await demoLockedFor(academiaId)) return demoForbidden(res, 'website');
+        const { error } = await supabase.from('instagram_integrations').delete().eq('academia_id', academiaId);
+        if (error) throw error;
+        res.json({ ok: true, connected: false });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// OAuth 1-clic aislado por academia (state firmado con academiaId)
+app.get('/api/admin/instagram/oauth-url', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const appId = process.env.META_APP_ID || '';
+        const appSecret = process.env.META_APP_SECRET || '';
+        const configId = process.env.META_CONFIG_ID || '';
+        const redirectUri = process.env.META_REDIRECT_URI || 'https://dp-academias.onrender.com/api/instagram/callback';
+        if (!appId || !appSecret || !configId) {
+            return res.json({ configured: false, url: null });
+        }
+        const returnUrl = typeof req.query.returnUrl === 'string' ? req.query.returnUrl : '';
+        const state = signToken({ purpose: 'ig_oauth', academiaId, returnUrl }, '20m');
+        const url = buildInstagramOAuthUrl({ appId, configId, redirectUri, state });
+        res.json({ configured: true, url });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+app.get('/api/instagram/callback', async (req, res) => {
+    const renderPopupClose = (ok, message, username = '') => {
+        const payload = JSON.stringify({ type: 'dp-instagram-oauth', ok, message, username });
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.send(`<!doctype html><html><body style="font-family:system-ui,sans-serif;background:#0a0a0c;color:#fff;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center"><div><h2 style="margin:0 0 8px">${ok ? 'Instagram conectado' : 'No se pudo conectar'}</h2><p style="opacity:.8;margin:0 0 16px">${String(message).replace(/</g, '&lt;')}</p><button onclick="window.close()" style="padding:10px 18px;border-radius:10px;border:0;background:#10b981;color:#fff;font-weight:700;cursor:pointer">Cerrar ventana</button></div><script>try{if(window.opener){window.opener.postMessage(${payload},'*');setTimeout(function(){window.close()},900);}}catch(e){}</script></body></html>`);
+    };
+
+    try {
+        const code = String(req.query.code || '');
+        const state = String(req.query.state || '');
+        const oauthErr = String(req.query.error_description || req.query.error || '');
+        if (oauthErr) return renderPopupClose(false, oauthErr);
+        if (!code || !state) return renderPopupClose(false, 'Faltan parámetros de autorización.');
+
+        const decoded = verifyToken(state);
+        if (!decoded || decoded.purpose !== 'ig_oauth' || !decoded.academiaId) {
+            return renderPopupClose(false, 'Sesión de autorización expirada o inválida.');
+        }
+
+        const appId = process.env.META_APP_ID || '';
+        const appSecret = process.env.META_APP_SECRET || '';
+        const redirectUri = process.env.META_REDIRECT_URI || 'https://dp-academias.onrender.com/api/instagram/callback';
+        const { igUserId, accessToken } = await exchangeInstagramOAuthCode({ appId, appSecret, redirectUri, code });
+        const result = await connectAcademyInstagram(supabase, Number(decoded.academiaId), { igUserId, accessToken });
+        return renderPopupClose(true, `Conectado a @${result.username || igUserId} (${result.postsCount} publicaciones).`, result.username || '');
+    } catch (error) {
+        return renderPopupClose(false, error.message || 'Error conectando Instagram.');
     }
 });
 

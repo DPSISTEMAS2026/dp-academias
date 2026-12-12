@@ -31,6 +31,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Browser } from '@capacitor/browser';
 import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
+import InstagramGalleryCard from './components/InstagramGalleryCard';
 import type {
   Belt,
   UserRole,
@@ -4815,8 +4816,14 @@ const App: React.FC = () => {
 
               {webTab === 'gallery' && (
               <div>
+                <InstagramGalleryCard
+                  apiUrl={API_URL}
+                  authToken={localStorage.getItem('dp_token') || sessionStorage.getItem('dp_token')}
+                  demoLocked={DEMO_LOCK}
+                  onDemoBlocked={() => demoAlert('website')}
+                />
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem', gap: '0.8rem', flexWrap: 'wrap' }}>
-                  <h3 style={{ fontSize: '1.2rem', fontWeight: 900 }}>Galería de Fotos <br/><span style={{ fontSize: '0.7rem', opacity: 0.5 }}>(Mosaico de Inicio)</span></h3>
+                  <h3 style={{ fontSize: '1.2rem', fontWeight: 900 }}>Galería Manual (Respaldo) <br/><span style={{ fontSize: '0.7rem', opacity: 0.5 }}>(Solo se usa si Instagram no está conectado)</span></h3>
                   <button className="btn-primary" style={{ padding: '0.5rem 1.2rem', fontSize: '0.7rem', background: 'var(--logo-green)' }} onClick={() => {
                     setNewGalleryData({ img: '', size: 'small' });
                     setIsAddingGallery(true);

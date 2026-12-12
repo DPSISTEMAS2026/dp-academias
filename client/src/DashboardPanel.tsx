@@ -62,18 +62,11 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
   const maxBelt = Math.max(1, ...BELTS.map((b) => students.filter((s) => s.belt === b.id).length));
 
   const [tab, setTab] = useState<'hoy' | 'pagos' | 'academia'>('hoy');
-
-  const cap = studentSoftCap || 120;
-  const totalAlumnos = academyStudentCount || students.length;
-  const overSoftCap = totalAlumnos >= cap;
+  void studentSoftCap;
+  void academyStudentCount;
 
   return (
     <div className="dash-wrap">
-      {overSoftCap ? (
-        <div className="dash-cap-note">
-          Llevas {totalAlumnos} alumnos (aviso a {cap}). El alta no se corta. Las sedes tampoco: si una sede cobra en otro perfil de Mercado Pago, esa sede paga su propia mensualidad de DP.
-        </div>
-      ) : null}
       <div className="dash-kpis">
         <button type="button" className="dash-kpi" onClick={() => onGo('students')}>
           <Users size={18} />

@@ -3886,35 +3886,37 @@ const App: React.FC = () => {
                       value={studentSearchTerm} onChange={e => setStudentSearchTerm(e.target.value)} />
                   </div>
                 )}
-                <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', alignItems: 'center' }}>
-                  {([
-                    { id: 'ALL', label: 'Todas las disciplinas' },
-                    { id: 'BJJ', label: 'BJJ' },
-                    { id: 'MMA', label: 'MMA' },
-                    { id: 'BOTH', label: 'Ambas' },
-                  ] as const).map((opt) => {
-                    const active = studentFilterDiscipline === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setStudentFilterDiscipline(opt.id)}
-                        style={{
-                          padding: isMobile ? '0.55rem 0.85rem' : '0.65rem 1rem',
-                          borderRadius: '100px',
-                          border: active ? '1px solid var(--logo-green)' : '1px solid var(--panel-border)',
-                          background: active ? 'var(--logo-green)' : 'var(--panel-surface)',
-                          color: active ? '#fff' : 'var(--panel-text)',
-                          fontWeight: 800,
-                          fontSize: isMobile ? '0.75rem' : '0.82rem',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                {publicAcademy?.slug === 'northsidefightclub' && (
+                  <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                    {([
+                      { id: 'ALL', label: 'Todas las disciplinas' },
+                      { id: 'BJJ', label: 'BJJ' },
+                      { id: 'MMA', label: 'MMA' },
+                      { id: 'BOTH', label: 'Ambas' },
+                    ] as const).map((opt) => {
+                      const active = studentFilterDiscipline === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setStudentFilterDiscipline(opt.id)}
+                          style={{
+                            padding: isMobile ? '0.55rem 0.85rem' : '0.65rem 1rem',
+                            borderRadius: '100px',
+                            border: active ? '1px solid var(--logo-green)' : '1px solid var(--panel-border)',
+                            background: active ? 'var(--logo-green)' : 'var(--panel-surface)',
+                            color: active ? '#fff' : 'var(--panel-text)',
+                            fontWeight: 800,
+                            fontSize: isMobile ? '0.75rem' : '0.82rem',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
                 <select className="glass" style={{ padding: '0.7rem 1rem', borderRadius: '1rem', background: 'var(--panel-surface)', color: 'var(--panel-text)', border: '1px solid var(--panel-border)', outline: 'none', fontWeight: 700, fontSize: isMobile ? '0.75rem' : '0.85rem', flex: isMobile ? '1 1 45%' : 'none', minWidth: 0 }}
                   value={studentFilterBelt} onChange={e => setStudentFilterBelt(e.target.value as any)}>
@@ -4504,12 +4506,14 @@ const App: React.FC = () => {
                     { id: 'hero', label: 'Portada' },
                     { id: 'news', label: 'Noticias' },
                     { id: 'gallery', label: 'Galería' },
-                    { id: 'products', label: 'Productos' },
+                    ...(publicAcademy?.slug === 'ranasjiujitsu' ? [] : [{ id: 'products', label: 'Productos' }]),
                   ]}
                 />
                 <div className="dp-body">
               {webTab === 'hero' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1.8rem' }}>
+                {publicAcademy?.slug !== 'ranasjiujitsu' && (
+                <>
                 <div className="glass" style={{ padding: '1.8rem', borderRadius: '1.6rem', background: 'var(--panel-card)', border: '1px solid var(--panel-border)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
                   <div style={{ gridColumn: '1 / -1' }}>
                     <h3 style={{ fontSize: '1.15rem', fontWeight: 900, margin: 0 }}>Identidad y Redes del Sitio</h3>
@@ -4580,13 +4584,13 @@ const App: React.FC = () => {
 
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem' }}>
                     <input
-                      placeholder="Titular línea 1 (ej: NORTHSIDE)"
+                      placeholder="Titular línea 1 (ej: NOMBRE DE TU ACADEMIA)"
                       value={newSlideDraft.titleTop}
                       onChange={(e) => setNewSlideDraft({ ...newSlideDraft, titleTop: e.target.value })}
                       style={{ padding: '0.7rem 0.9rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)', fontWeight: 700 }}
                     />
                     <input
-                      placeholder="Titular línea 2 (ej: FIGHT CLUB)"
+                      placeholder="Titular línea 2 (ej: CLUB DEPORTIVO)"
                       value={newSlideDraft.titleAccent}
                       onChange={(e) => setNewSlideDraft({ ...newSlideDraft, titleAccent: e.target.value })}
                       style={{ padding: '0.7rem 0.9rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)', fontWeight: 700 }}
@@ -4732,15 +4736,24 @@ const App: React.FC = () => {
                     </div>
                   )}
                 </div>
+                </>
+                )}
 
                 <div className="glass" style={{ padding: '1.8rem', borderRadius: '1.6rem', background: 'var(--panel-card)', border: '1px solid var(--panel-border)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.4rem' }}>
-                    <h3 style={{ fontSize: '1.15rem', fontWeight: 900, margin: 0 }}>Videos de YouTube</h3>
+                    <h3 style={{ fontSize: '1.15rem', fontWeight: 900, margin: 0 }}>
+                      {publicAcademy?.slug === 'ranasjiujitsu' ? 'Reels de Portada (Slider Principal)' : 'Videos de YouTube'}
+                    </h3>
                     <button className="btn-primary" style={{ padding: '0.5rem 1rem', fontSize: '0.7rem' }} onClick={() => {
-                      const url = window.prompt('Pega el enlace de YouTube. No subas el archivo al servidor.');
+                      const isRanas = publicAcademy?.slug === 'ranasjiujitsu';
+                      const url = window.prompt(isRanas ? 'Pega la URL del video MP4 (Cloudflare R2) o enlace público.' : 'Pega el enlace de YouTube. No subas el archivo al servidor.');
                       if (!url) return;
-                      if (!/youtu\.?be/i.test(url)) {
+                      if (!isRanas && !/youtu\.?be/i.test(url)) {
                         alert('Usa un enlace de YouTube. Los videos no se alojan en el servidor.');
+                        return;
+                      }
+                      if (isRanas && !/^https?:\/\//i.test(url.trim())) {
+                        alert('Ingresa una URL válida que empiece con https://');
                         return;
                       }
                       const updated = [...liveHeroVideos, url.trim()];
@@ -4904,7 +4917,7 @@ const App: React.FC = () => {
                   <div>
                     <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.72rem', fontWeight: 800, color: 'var(--panel-muted)', textTransform: 'uppercase' }}>Nombre del producto</label>
                     <input
-                      placeholder="Ej: Rashguard Oficial Northside"
+                      placeholder="Ej: Polera o Rashguard Oficial"
                       value={newProductDraft.name}
                       onChange={(e) => setNewProductDraft({ ...newProductDraft, name: e.target.value })}
                       style={{ width: '100%', padding: '0.75rem 1rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)', fontWeight: 700 }}

@@ -1000,13 +1000,13 @@ const App: React.FC = () => {
     }
   }, [sedes, activeSedeId, role, currentUser]);
 
-  // Si es una sede secundaria, no permitir estar en Biblioteca (videos) ni Sitio Web (website)
+  // Si es una sede secundaria (solo cuando la academia tiene más de 1 sede), no permitir Biblioteca ni Sitio Web
   useEffect(() => {
-    const isSecondarySede = role === 'admin' && activeSedeId !== 1;
+    const isSecondarySede = role === 'admin' && sedes.length > 1 && Number(activeSedeId) !== Number(sedes[0]?.id);
     if (isSecondarySede && ['videos', 'website'].includes(activeTab)) {
       setActiveTab('dashboard');
     }
-  }, [activeSedeId, role, activeTab]);
+  }, [activeSedeId, role, activeTab, sedes]);
 
   // Detectar cuando el usuario vuelve a la app desde Mercado Pago (Capacitor in-app browser)
   // Cierra el browser y refresca los datos automáticamente

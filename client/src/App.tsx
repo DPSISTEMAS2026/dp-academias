@@ -4,7 +4,6 @@ import { createPortal } from 'react-dom';
 import {
   Users,
   CreditCard,
-  QrCode,
   TrendingUp,
   Search,
   Plus,
@@ -3287,12 +3286,6 @@ const App: React.FC = () => {
             {activeTab === 'dashboard' && <div style={{ width: '4px', height: '4px', borderRadius: '50%', background: 'var(--logo-green)' }} />}
           </motion.button>
 
-          <motion.div whileTap={{ scale: 0.92 }} onClick={() => {
-            setShowStudentAccess(true);
-          }} style={{ width: '60px', height: '60px', borderRadius: '50%', background: 'linear-gradient(135deg, #006970, #1aa3ab)', color: '#fff', outline: '8px solid var(--panel-sidebar)', marginTop: '-30px', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 10px 20px rgba(0,105,112,0.3)', cursor: 'pointer' }}>
-            <QrCode size={24} />
-          </motion.div>
-
           <motion.button whileTap={{ scale: 0.82 }} onClick={() => setActiveTab('settings')}
             style={{ background: 'none', border: 'none', color: activeTab === 'settings' ? 'var(--logo-green)' : 'var(--panel-muted)', padding: '0.8rem', cursor: 'pointer', position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px' }}>
             <Settings size={20} />
@@ -3650,17 +3643,22 @@ const App: React.FC = () => {
 
       {/* Sidebar */}
       {(() => {
-        const isDarkSidebar = publicAcademy?.slug === 'northsidefightclub' || publicAcademy?.slug === 'boxingclubnavarrete';
+        const isRanasSidebar = publicAcademy?.slug === 'ranasjiujitsu';
+        const isDarkSidebar = publicAcademy?.slug === 'northsidefightclub' || publicAcademy?.slug === 'boxingclubnavarrete' || isRanasSidebar;
         const sbAccent = publicAcademy?.slug === 'boxingclubnavarrete'
           ? '#DC1E26'
-          : isDarkSidebar
-            ? '#B82626'
-            : 'var(--logo-green, #006970)';
+          : isRanasSidebar
+            ? '#05A86A'
+            : isDarkSidebar
+              ? '#B82626'
+              : 'var(--logo-green, #006970)';
         const sbActiveBg = publicAcademy?.slug === 'boxingclubnavarrete'
           ? 'rgba(220, 30, 38, 0.22)'
-          : isDarkSidebar
-            ? 'rgba(184, 38, 38, 0.22)'
-            : 'var(--logo-green-soft, rgba(0,105,112,0.1))';
+          : isRanasSidebar
+            ? 'rgba(5, 168, 106, 0.22)'
+            : isDarkSidebar
+              ? 'rgba(184, 38, 38, 0.22)'
+              : 'var(--logo-green-soft, rgba(0,105,112,0.1))';
         return (
       <motion.nav
         initial={{ x: -350, opacity: 0 }}
@@ -3726,7 +3724,6 @@ const App: React.FC = () => {
           {[
             { id: 'dashboard', label: 'Resumen', icon: <TrendingUp size={17} /> },
             { id: 'schedule', label: 'Horarios', icon: <Clock size={17} /> },
-            { id: 'attendance', label: 'Asistencia', icon: <QrCode size={17} /> },
             { id: 'students', label: 'Alumnos', icon: <Users size={17} /> },
             { id: 'grades', label: 'Grados', icon: <Award size={17} /> },
             { id: 'events', label: 'Eventos', icon: <Ticket size={17} /> },
@@ -3736,7 +3733,7 @@ const App: React.FC = () => {
             { id: 'website', label: 'Sitio Web', icon: <Monitor size={17} /> },
             { id: 'settings', label: 'Ajustes', icon: <Settings size={17} /> },
           ].filter(item => {
-            const isSecondarySede = role === 'admin' && activeSedeId !== 1;
+            const isSecondarySede = role === 'admin' && sedes.length > 1 && Number(activeSedeId) !== Number(sedes[0]?.id);
             if (isSecondarySede && ['videos', 'website'].includes(item.id)) return false;
             return true;
           }).map(item => (
@@ -3745,7 +3742,7 @@ const App: React.FC = () => {
               whileHover={{ x: 2 }}
               whileTap={{ scale: 0.98 }}
               onClick={() => { setActiveTab(item.id as any); setIsMobileMenuOpen(false); }}
-              style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.68rem 0.8rem', borderRadius: '0.7rem', border: 'none', background: activeTab === item.id ? sbActiveBg : 'transparent', color: activeTab === item.id ? (isDarkSidebar ? '#ffffff' : sbAccent) : (isDarkSidebar ? '#e2e8f0' : '#334155'), fontWeight: activeTab === item.id ? 800 : 600, fontSize: '0.84rem', cursor: 'pointer', textAlign: 'left', position: 'relative', overflow: 'hidden', width: '100%', flexShrink: 0, fontFamily: 'inherit' }}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.68rem 0.8rem', borderRadius: '0.7rem', border: 'none', background: activeTab === item.id ? sbActiveBg : 'transparent', color: activeTab === item.id ? (isDarkSidebar ? '#ffffff' : sbAccent) : (isDarkSidebar ? '#ffffff' : '#334155'), fontWeight: activeTab === item.id ? 800 : 600, fontSize: '0.84rem', cursor: 'pointer', textAlign: 'left', position: 'relative', overflow: 'hidden', width: '100%', flexShrink: 0, fontFamily: 'inherit' }}
             >
               {activeTab === item.id && (
                 <motion.div
@@ -4533,7 +4530,7 @@ const App: React.FC = () => {
                   <div>
                     <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.72rem', fontWeight: 800, color: 'var(--panel-muted)', textTransform: 'uppercase' }}>Lema / Frase del club</label>
                     <input
-                      placeholder="Ej: «La obsesión vence al talento»"
+                      placeholder="Ej: Disciplina, técnica y comunidad"
                       value={liveSiteConfig.motto}
                       onChange={(e) => setLiveSiteConfig({ ...liveSiteConfig, motto: e.target.value })}
                       style={{ width: '100%', padding: '0.75rem 1rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)', fontWeight: 600 }}

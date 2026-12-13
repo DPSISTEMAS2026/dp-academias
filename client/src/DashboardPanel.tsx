@@ -120,7 +120,7 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
               </div>
             ))}
             <div className="dp-body">
-              <button type="button" className="dash-link" onClick={() => onGo('attendance')}>Tomar asistencia</button>
+              <button type="button" className="dash-link" onClick={() => onGo('schedule')}>Ver horarios</button>
             </div>
           </div>
         )}

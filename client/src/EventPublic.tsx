@@ -17,6 +17,8 @@ const BELTS: Belt[] = ['GRAY', 'WHITE', 'BLUE', 'PURPLE', 'BROWN', 'BLACK'];
 
 function currentStudent(): Student | null {
   try {
+    const role = localStorage.getItem('userRole');
+    if (role && role !== 'student') return null;
     const raw = localStorage.getItem('currentUser');
     if (!raw) return null;
     const user = JSON.parse(raw);
@@ -70,14 +72,13 @@ export default function EventPublic({ slug, apiUrl }: Props) {
     fetchPublicAcademy(apiUrl).then(setAcademy).catch(() => {});
   }, [apiUrl]);
 
-  // Refrescar datos completos del alumno si tiene sesión activa (token en localStorage)
+  // Refrescar datos completos del alumno SOLO si tiene sesión activa de alumno (nunca si es admin/superadmin)
   useEffect(() => {
     const localS = currentStudent();
-    if (localS) {
-      setStudent(localS);
-      setKind('student');
-      setForm(fillFromStudent(localS));
-    }
+    if (!localS?.id) return;
+    setStudent(localS);
+    setKind('student');
+    setForm(fillFromStudent(localS));
     const token = localStorage.getItem('authToken') || localStorage.getItem('dp_auth_token');
     if (!token) return;
     fetch(`${apiUrl}/api/students`, {
@@ -86,7 +87,7 @@ export default function EventPublic({ slug, apiUrl }: Props) {
       .then((r) => (r.ok ? r.json() : null))
       .then((list) => {
         if (!Array.isArray(list) || !list.length) return;
-        const match = (localS?.id ? list.find((s: Student) => String(s.id) === String(localS.id)) : null) || list[0];
+        const match = list.find((s: Student) => String(s.id) === String(localS.id));
         if (match?.id) {
           setStudent(match);
           setKind('student');

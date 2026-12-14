@@ -148,6 +148,234 @@
   color: var(--logo-green);
 }
 
+/* Dark Theme para Panel de Administración (todos los módulos y fichas) */
+.dp-admin-dark {
+  --panel-bg: #080b10;
+  --panel-surface: #151b28;
+  --panel-sidebar: #0a0b0f;
+  --panel-border: rgba(255, 255, 255, 0.09);
+  --panel-border-light: rgba(255, 255, 255, 0.06);
+  --panel-text: #ffffff;
+  --panel-muted: #cbd5e1;
+  --panel-muted-soft: #94a3b8;
+  --panel-card: #10141e;
+  --panel-card-hover: #171d2b;
+  --panel-green-bg: rgba(16, 185, 129, 0.12);
+  --panel-green-border: rgba(16, 185, 129, 0.3);
+  --panel-red-bg: rgba(239, 68, 68, 0.12);
+  --panel-red-border: rgba(239, 68, 68, 0.28);
+  --panel-purple-bg: rgba(124, 58, 237, 0.12);
+  --panel-purple-border: rgba(167, 139, 250, 0.24);
+  --panel-orb-opacity: 0.7;
+  --panel-grid-dot: rgba(255, 255, 255, 0.04);
+  --panel-input-bg: #151b28;
+  --panel-input-border: rgba(255, 255, 255, 0.14);
+  --bg-main: #080b10;
+  --bg-surface: #151b28;
+  --bg-subtle: #080b10;
+  --text-main: #ffffff;
+  --text-muted: #cbd5e1;
+  --tatami-black: #ffffff;
+  color-scheme: dark;
+}
+
+.dp-admin-dark .main-content {
+  background: #080b10 !important;
+  color: #ffffff;
+}
+
+.dp-admin-dark select option {
+  background: #10141e;
+  color: #ffffff;
+}
+
+.dp-admin-dark .dp-wrap,
+.dp-admin-dark .lb-wrap,
+.dp-admin-dark .dash-wrap,
+.dp-admin-dark .pay-wrap,
+.dp-admin-dark .sch-wrap,
+.dp-admin-dark .gr-wrap,
+.dp-admin-dark .ev-wrap {
+  color: #ffffff;
+}
+
+.dp-admin-dark .dp-card,
+.dp-admin-dark .dash-card,
+.dp-admin-dark .dash-kpi,
+.dp-admin-dark .dash-row,
+.dp-admin-dark .pay-card,
+.dp-admin-dark .sch-card,
+.dp-admin-dark .gr-card,
+.dp-admin-dark .ev-card,
+.dp-admin-dark .ev-actions,
+.dp-admin-dark .lb-card,
+.dp-admin-dark .lb-item {
+  background: var(--panel-card) !important;
+  border-color: var(--panel-border) !important;
+  color: #ffffff !important;
+}
+
+.dp-admin-dark .dash-kpi.warn {
+  background: rgba(239, 68, 68, 0.12) !important;
+  border-color: rgba(239, 68, 68, 0.32) !important;
+}
+
+.dp-admin-dark .dash-kpi.warn svg,
+.dp-admin-dark .dash-kpi.warn b {
+  color: #f87171 !important;
+}
+
+.dp-admin-dark .dash-kpi.warn span {
+  color: #fecaca !important;
+}
+
+.dp-admin-dark .pay-stat,
+.dp-admin-dark .ev-stat,
+.dp-admin-dark .lb-stat,
+.dp-admin-dark .dp-chip,
+.dp-admin-dark .sch-grid .cell,
+.dp-admin-dark .sch-btn,
+.dp-admin-dark .ev-btn.ghost,
+.dp-admin-dark .ev-filters button,
+.dp-admin-dark .ev-cats button,
+.dp-admin-dark .lb-btn.ghost,
+.dp-admin-dark .lb-belts button {
+  background: var(--panel-surface) !important;
+  border-color: var(--panel-border) !important;
+  color: #ffffff !important;
+}
+
+.dp-admin-dark .ev-btn.danger {
+  background: rgba(239, 68, 68, 0.12) !important;
+  border-color: rgba(239, 68, 68, 0.3) !important;
+  color: #f87171 !important;
+}
+
+.dp-admin-dark .sch-add-row button {
+  background: rgba(255, 255, 255, 0.04) !important;
+  border-color: var(--panel-border) !important;
+  color: #ffffff !important;
+}
+
+.dp-admin-dark .dp-tabs {
+  border-bottom-color: var(--panel-border) !important;
+}
+
+.dp-admin-dark .dp-tabs button {
+  color: #cbd5e1 !important;
+}
+
+.dp-admin-dark .dp-tabs button.is-on {
+  color: var(--logo-green) !important;
+}
+
+.dp-admin-dark .dp-head h2,
+.dp-admin-dark .lb-head h2,
+.dp-admin-dark .dash-head h2,
+.dp-admin-dark .dash-card h3,
+.dp-admin-dark .pay-card h2,
+.dp-admin-dark .sch-card h2,
+.dp-admin-dark .gr-card h2,
+.dp-admin-dark .ev-card h2 {
+  color: #ffffff !important;
+}
+
+.dp-admin-dark .dp-lead,
+.dp-admin-dark .dash-kpi span,
+.dp-admin-dark .dash-who span,
+.dp-admin-dark .dash-belt em,
+.dp-admin-dark .dash-row span,
+.dp-admin-dark .dash-empty,
+.dp-admin-dark .pay-plan span,
+.dp-admin-dark .pay-stat span,
+.dp-admin-dark .pay-table th,
+.dp-admin-dark .sch-time span,
+.dp-admin-dark .gr-rank,
+.dp-admin-dark .ev-when,
+.dp-admin-dark .ev-hint,
+.dp-admin-dark .ev-sub,
+.dp-admin-dark .ev-stat span,
+.dp-admin-dark .ev-chip span,
+.dp-admin-dark .lb-item span,
+.dp-admin-dark .lb-stat span,
+.dp-admin-dark .lb-table th,
+.dp-admin-dark .lb-fields label,
+.dp-admin-dark .lb-body > label,
+.dp-admin-dark .dp-chip span {
+  color: #e2e8f0 !important;
+}
+
+.dp-admin-dark .pay-highlight {
+  color: #ffffff !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  border-color: var(--panel-border) !important;
+}
+
+.dp-admin-dark .pay-plan {
+  background: var(--panel-surface) !important;
+  border: 1px solid var(--panel-border) !important;
+  color: #ffffff !important;
+}
+
+.dp-admin-dark .pay-toggle.off {
+  background: var(--panel-surface) !important;
+  color: #e2e8f0 !important;
+  border: 1px solid var(--panel-border) !important;
+}
+
+.dp-admin-dark .ev-kicker {
+  color: var(--logo-green) !important;
+}
+
+.dp-admin-dark .ev-head h2,
+.dp-admin-dark .ev-tabs button.is-on,
+.dp-admin-dark .ev-chip,
+.dp-admin-dark .ev-chip strong,
+.dp-admin-dark .sch-grid .cell,
+.dp-admin-dark .gr-name,
+.dp-admin-dark table td {
+  color: #ffffff !important;
+}
+
+.dp-admin-dark .ev-tabs button,
+.dp-admin-dark .sch-wrap p,
+.dp-admin-dark .sch-wrap small {
+  color: #e2e8f0 !important;
+}
+
+.dp-admin-dark .ev-chip {
+  background: var(--panel-surface) !important;
+  border-color: var(--panel-border) !important;
+}
+
+.dp-admin-dark table td,
+.dp-admin-dark table th {
+  border-color: var(--panel-border) !important;
+}
+
+.dp-admin-dark .dash-row {
+  border-top-color: var(--panel-border) !important;
+}
+
+.dp-admin-dark .dash-avatar {
+  background: var(--panel-surface) !important;
+  border-color: var(--panel-border) !important;
+  color: #ffffff !important;
+}
+
+.dp-admin-dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+.dp-admin-dark select,
+.dp-admin-dark textarea {
+  background: var(--panel-input-bg);
+  border-color: var(--panel-input-border);
+  color: #ffffff;
+}
+
+.dp-admin-dark input::placeholder,
+.dp-admin-dark textarea::placeholder {
+  color: #94a3b8;
+}
+
 @media (max-width: 1024px) {
   :root {
     --section-padding: 4rem;

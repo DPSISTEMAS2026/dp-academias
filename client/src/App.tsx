@@ -797,6 +797,20 @@ const App: React.FC = () => {
       return next;
     });
   };
+  const [adminDarkMode, setAdminDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('dp_admin_theme') === 'dark';
+    } catch {
+      return false;
+    }
+  });
+  const toggleAdminDarkMode = () => {
+    setAdminDarkMode((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('dp_admin_theme', next ? 'dark' : 'light'); } catch { /* ignore */ }
+      return next;
+    });
+  };
 
   // Body scroll lock effect for iOS / Web to prevent background scroll and WebKit crashes
   useEffect(() => {
@@ -4003,11 +4017,12 @@ const App: React.FC = () => {
   return (
     <motion.div
       key="app-admin"
+      className={adminDarkMode ? 'dp-admin-dark' : ''}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.25 }}
-      style={{ background: 'var(--panel-bg)', height: '100dvh', minHeight: 0, display: 'flex', color: 'var(--panel-text)', overflow: 'hidden' }}>
+      style={{ background: 'var(--panel-bg)', height: '100dvh', minHeight: 0, display: 'flex', color: 'var(--panel-text)', overflow: 'hidden', transition: 'background 0.25s ease, color 0.25s ease' }}>
 
 
       {/* BG */}
@@ -4020,7 +4035,7 @@ const App: React.FC = () => {
       {/* Sidebar */}
       {(() => {
         const isRanasSidebar = publicAcademy?.slug === 'ranasjiujitsu';
-        const isDarkSidebar = publicAcademy?.slug === 'northsidefightclub' || publicAcademy?.slug === 'boxingclubnavarrete' || isRanasSidebar;
+        const isDarkSidebar = adminDarkMode || publicAcademy?.slug === 'northsidefightclub' || publicAcademy?.slug === 'boxingclubnavarrete' || isRanasSidebar;
         const sbAccent = publicAcademy?.slug === 'boxingclubnavarrete'
           ? '#DC1E26'
           : isRanasSidebar
@@ -4172,7 +4187,28 @@ const App: React.FC = () => {
               <h1 style={{ fontSize: '2rem', fontWeight: 900, letterSpacing: '-1px', color: 'var(--logo-green)' }}>{tabLabels[activeTab]}</h1>
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }} className="mobile-hide">
+          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }} className="mobile-hide">
+            <motion.button
+              whileTap={{ scale: 0.92 }}
+              onClick={toggleAdminDarkMode}
+              aria-label={adminDarkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+              title={adminDarkMode ? 'Modo claro' : 'Modo oscuro'}
+              style={{
+                width: '40px',
+                height: '40px',
+                borderRadius: '12px',
+                background: 'var(--panel-card)',
+                border: '1px solid var(--panel-border)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                color: adminDarkMode ? '#fbbf24' : 'var(--panel-text)',
+                flexShrink: 0,
+              }}
+            >
+              {adminDarkMode ? <Sun size={17} /> : <Moon size={17} />}
+            </motion.button>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', padding: '0.6rem 1.4rem', background: 'var(--panel-card)', border: '1px solid var(--panel-border)', borderRadius: '100px' }}>
               <Search size={15} style={{ color: 'var(--logo-green)', opacity: 0.7 }} />
               <input type="text" placeholder="Buscar..."
@@ -4199,12 +4235,37 @@ const App: React.FC = () => {
               <Plus size={16} /> Nuevo Alumno
             </motion.button>
           </div>
-          {isMobile && ['students'].includes(activeTab) && (
-            <motion.button whileTap={{ scale: 0.95 }}
-              onClick={() => handleOpenAddStudent()}
-              style={{ background: 'var(--logo-green)', border: 'none', borderRadius: '12px', width: '45px', height: '45px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', cursor: 'pointer', boxShadow: '0 4px 10px rgba(22,196,122,0.3)', flexShrink: 0 }}>
-              <Plus size={20} />
-            </motion.button>
+          {isMobile && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>
+              <motion.button
+                whileTap={{ scale: 0.92 }}
+                onClick={toggleAdminDarkMode}
+                aria-label={adminDarkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+                title={adminDarkMode ? 'Modo claro' : 'Modo oscuro'}
+                style={{
+                  width: '42px',
+                  height: '42px',
+                  borderRadius: '12px',
+                  background: 'var(--panel-card)',
+                  border: '1px solid var(--panel-border)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  color: adminDarkMode ? '#fbbf24' : 'var(--panel-text)',
+                  flexShrink: 0,
+                }}
+              >
+                {adminDarkMode ? <Sun size={18} /> : <Moon size={18} />}
+              </motion.button>
+              {['students'].includes(activeTab) && (
+                <motion.button whileTap={{ scale: 0.95 }}
+                  onClick={() => handleOpenAddStudent()}
+                  style={{ background: 'var(--logo-green)', border: 'none', borderRadius: '12px', width: '42px', height: '42px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', cursor: 'pointer', boxShadow: '0 4px 10px rgba(22,196,122,0.3)', flexShrink: 0 }}>
+                  <Plus size={20} />
+                </motion.button>
+              )}
+            </div>
           )}
         </motion.header>
 

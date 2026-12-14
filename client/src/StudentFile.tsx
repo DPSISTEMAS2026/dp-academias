@@ -91,6 +91,8 @@ export default function StudentFile({
 }: Props) {
   const isNorthside = String(academySlug || '').toLowerCase() === 'northsidefightclub';
   const isRanas = String(academySlug || '').toLowerCase() === 'ranasjiujitsu';
+  const isNavarrete = String(academySlug || '').toLowerCase() === 'boxingclubnavarrete';
+  const visibleTabs = isNavarrete ? TABS.filter((t) => t.id !== 'progreso') : TABS;
   const [tab, setTab] = useState<Tab>('datos');
   const [draft, setDraft] = useState<Student>(student);
   const [saving, setSaving] = useState(false);
@@ -227,10 +229,10 @@ export default function StudentFile({
               </button>
             )}
             <div className="sf-chips">
-              <span>{draft.allergies || 'Sin alergias'}</span>
-              <span>{draft.discipline || 'Sin disciplina'}</span>
-              <span>{beltLabels[draft.belt] || draft.belt}</span>
-              <span>{sedeName}</span>
+              {draft.allergies && <span>{draft.allergies}</span>}
+              <span>{draft.discipline || (isNavarrete ? 'Boxeo' : 'Sin disciplina')}</span>
+              {!isNavarrete && <span>{beltLabels[draft.belt] || draft.belt}</span>}
+              {sedeName && <span>{sedeName}</span>}
             </div>
             {age !== null && (
               <p className="sf-meta">
@@ -242,7 +244,7 @@ export default function StudentFile({
         </div>
 
         <nav className="sf-tabs" aria-label="Secciones de la ficha">
-          {TABS.map((item) => (
+          {visibleTabs.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -294,14 +296,16 @@ export default function StudentFile({
                   </select>
                 </label>
               )}
-              <label>
-                Cinturón
-                <select value={draft.belt} onChange={(e) => setField('belt', e.target.value as Belt)} disabled={!isAdmin}>
-                  {Object.entries(beltLabels).map(([key, label]) => (
-                    <option key={key} value={key}>{label}</option>
-                  ))}
-                </select>
-              </label>
+              {!isNavarrete && (
+                <label>
+                  Cinturón
+                  <select value={draft.belt} onChange={(e) => setField('belt', e.target.value as Belt)} disabled={!isAdmin}>
+                    {Object.entries(beltLabels).map(([key, label]) => (
+                      <option key={key} value={key}>{label}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label>
                 Peso (kg)
                 <input type="number" value={draft.weight || ''} onChange={(e) => setField('weight', parseFloat(e.target.value) || 0)} disabled={!isAdmin} />
@@ -431,6 +435,24 @@ export default function StudentFile({
                         ))}
                       </select>
                     </label>
+                  ) : isNavarrete ? (
+                    <label>
+                      Plan
+                      <select
+                        value={draft.plan || 'Boxeo'}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setDraft((prev) => ({
+                            ...prev,
+                            plan: val,
+                            discipline: 'Boxeo',
+                            monthlyFee: prev.monthlyFee || 15000,
+                          }));
+                        }}
+                      >
+                        <option value="Boxeo">Boxeo — $15.000</option>
+                      </select>
+                    </label>
                   ) : (
                     <label>
                       Plan
@@ -533,19 +555,19 @@ export default function StudentFile({
         <footer className="sf-foot">
           {isAdmin && (
             <>
-              <button type="button" className="sf-btn ghost" onClick={onAddFamily}>Añadir familiar</button>
-              <button type="button" className="sf-btn primary" disabled={saving} onClick={saveFicha}>
-                <Save size={16} /> {saving ? 'Guardando…' : saveHint === 'Ficha guardada' ? 'Guardada' : 'Guardar ficha'}
+              <button
+                type="button"
+                className={allowDelete ? 'sf-btn danger sf-trash' : 'sf-btn ghost sf-trash'}
+                onClick={onDelete}
+                title="Eliminar alumno"
+                aria-label="Eliminar alumno"
+              >
+                <Trash2 size={16} />
               </button>
-              {allowDelete ? (
-                <button type="button" className="sf-btn danger" onClick={onDelete}>
-                  <Trash2 size={16} />
-                </button>
-              ) : (
-                <button type="button" className="sf-btn ghost" onClick={onDelete} title="Eliminar alumno">
-                  <Trash2 size={16} />
-                </button>
-              )}
+              <button type="button" className="sf-btn ghost" onClick={onAddFamily}>+ Familiar</button>
+              <button type="button" className="sf-btn primary" disabled={saving} onClick={saveFicha}>
+                <Save size={15} /> {saving ? 'Guardando…' : saveHint === 'Ficha guardada' ? 'Guardada' : 'Guardar ficha'}
+              </button>
             </>
           )}
         </footer>

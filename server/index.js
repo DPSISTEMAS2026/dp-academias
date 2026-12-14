@@ -155,7 +155,7 @@ function parseBelts(raw, fallback) {
         } catch (_) {}
         return [raw];
     }
-    return fallback ? [fallback] : [];
+    return fallback && String(fallback).toUpperCase() !== 'ALL' ? [fallback] : [];
 }
 
 function mapVideo(v) {

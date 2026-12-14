@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -21,6 +21,9 @@ type CmsGalleryItem = {
   id?: string | number;
   img: string;
   size?: string;
+  caption?: string;
+  permalink?: string;
+  mediaType?: string;
 };
 
 type CmsNewsItem = {
@@ -85,6 +88,21 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
   const [slots, setSlots] = useState<ClassSlot[]>(FALLBACK_SLOTS);
   const [monthlyFee, setMonthlyFee] = useState<number>(15000);
   const [gallery, setGallery] = useState<CmsGalleryItem[]>(FALLBACK_GALLERY);
+  const [igUsername, setIgUsername] = useState<string | null>(null);
+  const igRailRef = useRef<HTMLDivElement | null>(null);
+
+  const scrollIgRail = (dir: -1 | 1) => {
+    const el = igRailRef.current;
+    if (!el) return;
+    const step = Math.max(280, Math.round(el.clientWidth * 0.8));
+    if (dir === 1 && el.scrollLeft + el.clientWidth >= el.scrollWidth - 12) {
+      el.scrollTo({ left: 0, behavior: 'smooth' });
+    } else if (dir === -1 && el.scrollLeft <= 12) {
+      el.scrollTo({ left: el.scrollWidth, behavior: 'smooth' });
+    } else {
+      el.scrollBy({ left: dir * step, behavior: 'smooth' });
+    }
+  };
   const [news, setNews] = useState<CmsNewsItem[]>([]);
   const [events, setEvents] = useState<CmsEventItem[]>([]);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
@@ -126,10 +144,11 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
     Promise.all([
       fetch(`${apiUrl}/api/schedule`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
       fetch(`${apiUrl}/api/public/enrollment-info?slug=${encodeURIComponent(slug)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(`${apiUrl}/api/instagram?limit=12`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       fetch(`${apiUrl}/api/gallery`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
       fetch(`${apiUrl}/api/news`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
       fetch(`${apiUrl}/api/events/public`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
-    ]).then(([schedData, enrollData, galData, newsData, evData]) => {
+    ]).then(([schedData, enrollData, igData, galData, newsData, evData]) => {
       if (!active) return;
 
       if (Array.isArray(schedData) && schedData.length > 0) {
@@ -140,7 +159,18 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
         const firstFee = Number(feeObj['Ilimitado'] || feeObj['3'] || feeObj['2'] || feeObj['1'] || 15000);
         if (firstFee > 0) setMonthlyFee(firstFee);
       }
-      if (Array.isArray(galData) && galData.length > 0) {
+      if (igData?.connected && Array.isArray(igData.posts) && igData.posts.length > 0) {
+        setIgUsername(igData.username || null);
+        setGallery(
+          igData.posts.map((p: any) => ({
+            id: p.id,
+            img: p.imageUrl,
+            caption: p.caption || '',
+            permalink: p.permalink || '',
+            mediaType: p.mediaType || 'IMAGE',
+          }))
+        );
+      } else if (Array.isArray(galData) && galData.length > 0) {
         setGallery(galData);
       }
       if (Array.isArray(newsData) && newsData.length > 0) {
@@ -374,25 +404,37 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
         </div>
       </section>
 
-      {/* ROUND 02 — Galería del Gimnasio (Conectada a /api/gallery + Lightbox) */}
+      {/* ROUND 02 — Galería del Gimnasio (Conectada a /api/instagram con fallback a /api/gallery) */}
       <section id="galeria" className="nv-section">
         <div className="nv-container">
-          <div className="nv-sec-head">
-            <span className="nv-round-tag">Round 02 · Sobre el Ring</span>
-            <h2 className="nv-h2">Galería del Club</h2>
+          <div className="nv-sec-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: '1rem', flexWrap: 'wrap' }}>
+            <div>
+              <span className="nv-round-tag">Round 02 · Sobre el Ring</span>
+              <h2 className="nv-h2">Galería del Club</h2>
+            </div>
+            {igUsername && gallery.length > 4 && (
+              <div className="nv-ig-controls">
+                <button type="button" className="nv-ig-nav" aria-label="Fotos anteriores" onClick={() => scrollIgRail(-1)}>
+                  <ChevronLeft size={18} />
+                </button>
+                <button type="button" className="nv-ig-nav" aria-label="Siguientes fotos" onClick={() => scrollIgRail(1)}>
+                  <ChevronRight size={18} />
+                </button>
+              </div>
+            )}
           </div>
 
-          <div className="nv-gallery-rail">
+          <div ref={igRailRef} className={`nv-gallery-rail${igUsername ? ' is-instagram' : ''}`}>
             {gallery.map((item, idx) => (
               <button
-                key={`${item.img}-${idx}`}
+                key={`${item.id || item.img}-${idx}`}
                 type="button"
-                className={`nv-gallery-item ${idx === 0 ? 'is-featured' : ''}`}
+                className={`nv-gallery-item${!igUsername && idx === 0 ? ' is-featured' : ''}`}
                 onClick={() => setLightboxIdx(idx)}
               >
                 <img
                   src={resolveImg(item.img, apiUrl)}
-                  alt={`Boxing Club Navarrete ${idx + 1}`}
+                  alt={item.caption || `Boxing Club Navarrete ${idx + 1}`}
                   loading="lazy"
                 />
               </button>
@@ -570,12 +612,26 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
           >
             <ChevronLeft size={22} />
           </button>
-          <img
-            src={resolveImg(gallery[lightboxIdx].img, apiUrl)}
-            alt="Boxing Club Navarrete"
-            className="nv-lightbox-img"
+          <div
+            style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.85rem', maxWidth: '88vw' }}
             onClick={(e) => e.stopPropagation()}
-          />
+          >
+            <img
+              src={resolveImg(gallery[lightboxIdx].img, apiUrl)}
+              alt={gallery[lightboxIdx].caption || 'Boxing Club Navarrete'}
+              className="nv-lightbox-img"
+            />
+            {gallery[lightboxIdx].permalink && (
+              <a
+                href={gallery[lightboxIdx].permalink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="nv-btn-access is-red"
+              >
+                <Instagram size={15} /> Ver en Instagram <ExternalLink size={14} />
+              </a>
+            )}
+          </div>
           <button
             type="button"
             className="nv-lightbox-btn"

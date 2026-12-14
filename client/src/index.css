@@ -59,6 +59,95 @@
   --belt-gray: #94a3b8;
 }
 
+/* Dark Theme para Portal del Alumno (activable con botón Luna/Sol en todas las academias) */
+.dp-student-dark {
+  --panel-bg: #080b10;
+  --panel-surface: #151b28;
+  --panel-sidebar: #0a0e16;
+  --panel-border: rgba(255, 255, 255, 0.09);
+  --panel-border-light: rgba(255, 255, 255, 0.06);
+  --panel-text: #ffffff;
+  --panel-muted: #cbd5e1;
+  --panel-muted-soft: #94a3b8;
+  --panel-card: #10141e;
+  --panel-card-hover: #171d2b;
+  --panel-green-bg: rgba(16, 185, 129, 0.12);
+  --panel-green-border: rgba(16, 185, 129, 0.3);
+  --panel-red-bg: rgba(239, 68, 68, 0.1);
+  --panel-red-border: rgba(239, 68, 68, 0.25);
+  --panel-purple-bg: rgba(124, 58, 237, 0.12);
+  --panel-purple-border: rgba(167, 139, 250, 0.22);
+  --panel-orb-opacity: 0.95;
+  --panel-input-bg: #151b28;
+  --panel-input-border: rgba(255, 255, 255, 0.14);
+  --text-main: #ffffff;
+  --text-muted: #cbd5e1;
+  color-scheme: dark;
+}
+
+.dp-student-dark select option {
+  background: #10141e;
+  color: #ffffff;
+}
+
+.dp-student-dark .lb-card,
+.dp-student-dark .dp-card {
+  background: var(--panel-card);
+  border-color: var(--panel-border);
+  color: var(--panel-text);
+}
+
+.dp-student-dark .lb-head h2,
+.dp-student-dark .dp-head h2,
+.dp-student-dark .lb-item strong {
+  color: #ffffff;
+}
+
+.dp-student-dark .lb-body {
+  color: var(--panel-muted);
+}
+
+.dp-student-dark .lb-body input,
+.dp-student-dark .lb-body textarea,
+.dp-student-dark .lb-fields input,
+.dp-student-dark .lb-fields select {
+  background: var(--panel-input-bg);
+  border-color: var(--panel-input-border);
+  color: #ffffff;
+}
+
+.dp-student-dark .lb-body input::placeholder {
+  color: #94a3b8;
+}
+
+.dp-student-dark .lb-item {
+  background: var(--panel-card);
+  border-top-color: var(--panel-border);
+  color: #ffffff;
+}
+
+.dp-student-dark .lb-item span {
+  color: var(--panel-muted);
+}
+
+.dp-student-dark .lb-btn.ghost {
+  background: var(--panel-surface);
+  color: #ffffff;
+  border-color: var(--panel-border);
+}
+
+.dp-student-dark .dp-tabs {
+  border-bottom-color: var(--panel-border);
+}
+
+.dp-student-dark .dp-tabs button {
+  color: #cbd5e1;
+}
+
+.dp-student-dark .dp-tabs button.is-on {
+  color: var(--logo-green);
+}
+
 @media (max-width: 1024px) {
   :root {
     --section-padding: 4rem;

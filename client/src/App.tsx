@@ -24,7 +24,9 @@ import {
   Monitor,
   Phone,
   Ticket,
-  Link2
+  Link2,
+  Moon,
+  Sun
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Browser } from '@capacitor/browser';
@@ -171,6 +173,7 @@ const _isLocalWebHost = typeof window !== 'undefined' && (
   window.location.hostname === 'localhost'
   || window.location.hostname.endsWith('.localhost')
   || window.location.hostname === '127.0.0.1'
+  || window.location.hostname.startsWith('192.168.')
 );
 
 function readLocalPreviewAcademy(): PublicAcademy | null {
@@ -780,6 +783,20 @@ const App: React.FC = () => {
   const [, setIsEditingStudent] = useState(false);
   const [studentNewPassword, setStudentNewPassword] = useState('');
   const [studentScheduleDay, setStudentScheduleDay] = useState<string>('ALL');
+  const [studentDarkMode, setStudentDarkMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('dp_student_theme') === 'dark';
+    } catch {
+      return false;
+    }
+  });
+  const toggleStudentDarkMode = () => {
+    setStudentDarkMode((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('dp_student_theme', next ? 'dark' : 'light'); } catch { /* ignore */ }
+      return next;
+    });
+  };
 
   // Body scroll lock effect for iOS / Web to prevent background scroll and WebKit crashes
   useEffect(() => {
@@ -2668,11 +2685,12 @@ const App: React.FC = () => {
     return (
       <motion.div
         key="app-student"
+        className={studentDarkMode ? 'dp-student-dark' : ''}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.25 }}
-        style={{ background: 'var(--panel-bg)', minHeight: '100vh', color: 'var(--panel-text)', overflowX: 'hidden' }}>
+        style={{ background: 'var(--panel-bg)', height: '100dvh', display: 'flex', flexDirection: 'column', color: 'var(--panel-text)', overflow: 'hidden', position: 'relative', transition: 'background 0.25s ease, color 0.25s ease' }}>
         {/* Waiver / Terms Modal Check */}
         {currentUser && !currentUser.terms_accepted && (
           <AcceptTermsModal
@@ -2691,10 +2709,11 @@ const App: React.FC = () => {
 
         {/* BG Orbs */}
         <div style={{ position: 'fixed', inset: 0, zIndex: 0, pointerEvents: 'none' }}>
-          <div style={{ position: 'absolute', top: '-10%', right: '-10%', width: '500px', height: '500px', borderRadius: '50%', background: 'radial-gradient(circle, rgba(5,168,106,0.12) 0%, transparent 70%)', opacity: 'var(--panel-orb-opacity)' }} />
-          <div style={{ position: 'absolute', bottom: '10%', left: '-5%', width: '350px', height: '350px', borderRadius: '50%', background: 'radial-gradient(circle, rgba(5,168,106,0.08) 0%, transparent 70%)', opacity: 'var(--panel-orb-opacity)' }} />
+          <div style={{ position: 'absolute', top: '-12%', left: '50%', transform: 'translateX(-50%)', width: '560px', height: '420px', borderRadius: '50%', background: 'radial-gradient(circle, color-mix(in srgb, var(--logo-green) 16%, transparent) 0%, transparent 70%)', opacity: 'var(--panel-orb-opacity)' }} />
+          <div style={{ position: 'absolute', bottom: '8%', left: '-8%', width: '360px', height: '360px', borderRadius: '50%', background: 'radial-gradient(circle, color-mix(in srgb, var(--logo-green) 10%, transparent) 0%, transparent 70%)', opacity: 'var(--panel-orb-opacity)' }} />
         </div>
-        <div style={{ maxWidth: '520px', margin: '0 auto', padding: '1.25rem 1rem 6.2rem', position: 'relative', zIndex: 1 }}>
+        <div id="student-scroll-area" style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', WebkitOverflowScrolling: 'touch', position: 'relative', zIndex: 1 }}>
+          <div style={{ maxWidth: '520px', margin: '0 auto', padding: '1.25rem 1rem 2rem' }}>
 
           {/* Header centrado mobile-first */}
           <motion.header
@@ -2712,6 +2731,30 @@ const App: React.FC = () => {
           >
             <motion.button
               whileTap={{ scale: 0.9 }}
+              onClick={toggleStudentDarkMode}
+              aria-label={studentDarkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+              title={studentDarkMode ? 'Modo claro' : 'Modo oscuro'}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: '38px',
+                height: '38px',
+                borderRadius: '11px',
+                background: 'var(--panel-card)',
+                border: '1px solid var(--panel-border)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                color: studentDarkMode ? '#fbbf24' : 'var(--panel-text)',
+              }}
+            >
+              {studentDarkMode ? <Sun size={16} /> : <Moon size={16} />}
+            </motion.button>
+
+            <motion.button
+              whileTap={{ scale: 0.9 }}
               onClick={handleLogout}
               aria-label="Cerrar sesión"
               style={{
@@ -2727,7 +2770,7 @@ const App: React.FC = () => {
                 alignItems: 'center',
                 justifyContent: 'center',
                 cursor: 'pointer',
-                color: 'var(--panel-muted)',
+                color: studentDarkMode ? '#ffffff' : 'var(--panel-muted)',
               }}
             >
               <LogOut size={16} />
@@ -3006,6 +3049,121 @@ const App: React.FC = () => {
                         </div>
                       </div>
                     </motion.section>
+                    );
+                  })()}
+
+                  {/* Tarjeta de Entrenamiento / Próximas Clases para academias sin cinturones (Boxeo) */}
+                  {publicAcademy?.slug === 'boxingclubnavarrete' && (() => {
+                    const sede = Number(currentUser?.sedeId || currentUser?.sede_id);
+                    const mySlots = classSlots.filter((s) => !(sede && Number(s.sedeId) && Number(s.sedeId) !== sede));
+                    const groupedBox = groupByDay(mySlots, calculateAge(currentUser?.birthDate || null) < 18 ? 'KIDS' : 'ADULTS');
+                    const flatClasses = groupedBox.flatMap((g: any) =>
+                      (g.classes || []).map((c: any) => ({ day: g.day, ...c }))
+                    ).slice(0, 3);
+                    const cWeekStart = getWeekStart(new Date());
+
+                    return (
+                      <motion.section
+                        initial={{ opacity: 0, y: 16 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.22 }}
+                        style={{ marginBottom: '1.5rem' }}
+                      >
+                        <div style={{ padding: '1.35rem', background: 'var(--panel-card)', borderRadius: '1.2rem', border: '1px solid var(--panel-border)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                            <span style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--logo-green)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
+                              Tu Entrenamiento
+                            </span>
+                            <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--panel-muted)' }}>
+                              {planLabel(currentUser?.plan)}
+                            </span>
+                          </div>
+                          <div style={{ fontWeight: 900, fontSize: '1.05rem', color: 'var(--panel-text)', marginBottom: '0.2rem' }}>
+                            Próximas clases de Boxeo
+                          </div>
+                          <div style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--panel-muted)', marginBottom: '1rem' }}>
+                            {currentUser?.joinDate ? `Socio desde ${formatDate(currentUser.joinDate, 'short')} · ` : ''}Reserva tu cupo en 1 toque
+                          </div>
+
+                          {flatClasses.length === 0 ? (
+                            <div style={{ padding: '0.9rem', background: 'var(--panel-surface)', borderRadius: '0.85rem', border: '1px solid var(--panel-border)', fontSize: '0.8rem', color: 'var(--panel-muted)', textAlign: 'center' }}>
+                              Revisa los horarios disponibles en la pestaña Horarios.
+                            </div>
+                          ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                              {flatClasses.map((cls: any, i: number) => {
+                                const isBooked = (currentUser?.scheduledClasses || []).some(
+                                  (sc: any) => sc.timestamp >= cWeekStart && sc.day === cls.day && sc.time === cls.time
+                                );
+                                return (
+                                  <button
+                                    key={i}
+                                    type="button"
+                                    onClick={() => handleBookClass(cls.day, cls.time, cls.name)}
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'space-between',
+                                      gap: '0.75rem',
+                                      width: '100%',
+                                      textAlign: 'left',
+                                      padding: '0.75rem 0.9rem',
+                                      background: isBooked ? 'var(--logo-green)' : 'var(--panel-surface)',
+                                      borderRadius: '0.85rem',
+                                      border: isBooked ? '1px solid var(--logo-green)' : '1px solid var(--panel-border)',
+                                      cursor: 'pointer',
+                                      fontFamily: 'inherit',
+                                    }}
+                                  >
+                                    <div style={{ minWidth: 0 }}>
+                                      <div style={{ fontSize: '0.65rem', fontWeight: 800, color: isBooked ? 'rgba(255,255,255,0.85)' : 'var(--logo-green)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                                        {cls.day} · {cls.time}{cls.endTime ? ` - ${cls.endTime}` : ''}
+                                      </div>
+                                      <div style={{ fontWeight: 800, fontSize: '0.86rem', color: isBooked ? '#ffffff' : 'var(--panel-text)', marginTop: '2px' }}>
+                                        {cls.name}
+                                      </div>
+                                    </div>
+                                    <span style={{
+                                      flexShrink: 0,
+                                      padding: '0.3rem 0.65rem',
+                                      borderRadius: '999px',
+                                      fontSize: '0.68rem',
+                                      fontWeight: 800,
+                                      background: isBooked ? 'rgba(255,255,255,0.22)' : 'color-mix(in srgb, var(--logo-green) 14%, transparent)',
+                                      color: isBooked ? '#ffffff' : 'var(--logo-green)',
+                                    }}>
+                                      {isBooked ? '✓ Reservada' : 'Reservar'}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('schedule');
+                              document.getElementById('student-scroll-area')?.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            style={{
+                              width: '100%',
+                              marginTop: '0.85rem',
+                              padding: '0.68rem',
+                              borderRadius: '0.8rem',
+                              background: 'transparent',
+                              border: '1px solid var(--panel-border)',
+                              color: 'var(--panel-text)',
+                              fontSize: '0.76rem',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              fontFamily: 'inherit',
+                            }}
+                          >
+                            Ver horario completo →
+                          </button>
+                        </div>
+                      </motion.section>
                     );
                   })()}
 
@@ -3423,12 +3581,13 @@ const App: React.FC = () => {
               )}
             </AnimatePresence>
           </div>
+        </div>
 
-        {/* Bottom Navigation Bar fija al borde inferior con cambio real de pestañas */}
+        {/* Bottom Navigation Bar en flujo flex (sin position:fixed — imposible que el contenido pase por debajo en iOS Safari) */}
         {(() => {
           const goStudentTab = (tab: 'dashboard' | 'schedule' | 'videos' | 'settings') => {
             setActiveTab(tab);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+            document.getElementById('student-scroll-area')?.scrollTo({ top: 0, behavior: 'smooth' });
           };
           const navItems: { id: 'dashboard' | 'schedule' | 'videos' | 'settings'; label: string; icon: (active: boolean) => React.ReactNode }[] = [
             { id: 'dashboard', label: 'Inicio', icon: (a) => <Users size={20} strokeWidth={a ? 2.3 : 1.9} /> },
@@ -3440,31 +3599,15 @@ const App: React.FC = () => {
             <nav
               aria-label="Navegación del alumno"
               style={{
-                position: 'fixed',
-                bottom: 0,
-                left: 0,
-                right: 0,
-                zIndex: 1000,
-                background: 'var(--panel-card, #ffffff)',
+                flexShrink: 0,
+                position: 'relative',
+                zIndex: 20,
+                background: studentDarkMode ? '#0a0e16' : 'var(--panel-card, #ffffff)',
                 borderTop: '1px solid var(--panel-border, #e2e8f0)',
-                boxShadow: '0 -6px 24px rgba(15, 23, 42, 0.08)',
+                boxShadow: studentDarkMode ? '0 -4px 20px rgba(0, 0, 0, 0.45)' : '0 -4px 18px rgba(15, 23, 42, 0.06)',
                 paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-                transform: 'translate3d(0,0,0)',
               }}
             >
-              {/* Faldón sólido inferior para iOS Safari (barra flotante Liquid Glass) — impide ver texto pasando por debajo */}
-              <div
-                aria-hidden="true"
-                style={{
-                  position: 'absolute',
-                  top: '100%',
-                  left: 0,
-                  right: 0,
-                  height: '140px',
-                  background: 'var(--panel-card, #ffffff)',
-                  pointerEvents: 'none',
-                }}
-              />
               <div
                 style={{
                   maxWidth: '640px',
@@ -3486,7 +3629,7 @@ const App: React.FC = () => {
                         position: 'relative',
                         background: 'transparent',
                         border: 'none',
-                        color: active ? 'var(--logo-green)' : '#0f172a',
+                        color: active ? 'var(--logo-green)' : (studentDarkMode ? '#ffffff' : '#0f172a'),
                         display: 'flex',
                         flexDirection: 'column',
                         alignItems: 'center',

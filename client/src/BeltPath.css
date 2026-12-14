@@ -1,4 +1,4 @@
-﻿.bp {
+.bp {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -22,7 +22,7 @@
   left: calc(50% + 16px);
   right: calc(-50% + 16px);
   height: 2px;
-  background: rgba(22, 22, 22, 0.1);
+  background: var(--panel-border, rgba(22, 22, 22, 0.1));
 }
 
 .bp-step.is-done:not(:last-child)::after,
@@ -60,7 +60,7 @@
 
 .bp-step.is-done .bp-label,
 .bp-step.is-now .bp-label {
-  color: #161616;
+  color: var(--panel-text, #161616);
 }
 
 .bp-stripes {
@@ -73,7 +73,7 @@
   width: 7px;
   height: 4px;
   border-radius: 2px;
-  background: rgba(22, 22, 22, 0.12);
+  background: var(--panel-border, rgba(22, 22, 22, 0.12));
 }
 
 .bp-stripes i.on {

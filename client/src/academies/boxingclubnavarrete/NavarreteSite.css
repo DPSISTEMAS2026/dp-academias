@@ -785,6 +785,63 @@
   }
 }
 
+/* Variante Feed Instagram (carrusel 4:5 sin recortes) */
+.nv-ig-controls {
+  display: none;
+}
+
+.nv-ig-nav {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: #121216;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.nv-ig-nav:hover {
+  border-color: #e11d24;
+  background: #e11d24;
+}
+
+.nv-gallery-rail.is-instagram {
+  display: flex;
+  gap: 0.95rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  padding-bottom: 0.6rem;
+  scrollbar-width: none;
+}
+
+.nv-gallery-rail.is-instagram .nv-gallery-item {
+  flex: 0 0 76%;
+  aspect-ratio: 4 / 5;
+  scroll-snap-align: start;
+}
+
+@media (min-width: 820px) {
+  .nv-ig-controls {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .nv-gallery-rail.is-instagram {
+    display: flex;
+    gap: 1rem;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    padding-bottom: 0.4rem;
+  }
+  .nv-gallery-rail.is-instagram .nv-gallery-item {
+    flex: 0 0 calc((100% - 3rem) / 4);
+    aspect-ratio: 4 / 5;
+  }
+}
+
 /* ── ROUND 03: Noticias & Eventos (dinámicos desde el panel) ─────────────── */
 .nv-cards-grid {
   display: grid;

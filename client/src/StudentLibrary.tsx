@@ -20,7 +20,7 @@ export default function StudentLibrary({ apiUrl, student, videos, onOpen }: Prop
 
   const visible = useMemo(() => {
     return videos.filter((v) => {
-      const belts = v.belts || [];
+      const belts = (v.belts || []).filter((b) => String(b).toUpperCase() !== 'ALL');
       if (belts.length && !belts.includes(student.belt)) return false;
       if (kind !== 'all' && (v.format || 'video') !== kind) return false;
       if (q && !`${v.title} ${v.category} ${v.discipline}`.toLowerCase().includes(q.toLowerCase())) return false;
@@ -65,7 +65,7 @@ export default function StudentLibrary({ apiUrl, student, videos, onOpen }: Prop
   };
 
   return (
-    <section className="lb-card" style={{ marginBottom: '6rem' }}>
+    <section className="lb-card" style={{ marginBottom: '1.5rem' }}>
       <div className="lb-head">
         <div>
           <div className="lb-kicker">Biblioteca</div>

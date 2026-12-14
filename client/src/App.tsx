@@ -779,6 +779,7 @@ const App: React.FC = () => {
   const [authPassword, setAuthPassword] = useState('');
   const [, setIsEditingStudent] = useState(false);
   const [studentNewPassword, setStudentNewPassword] = useState('');
+  const [studentScheduleDay, setStudentScheduleDay] = useState<string>('ALL');
 
   // Body scroll lock effect for iOS / Web to prevent background scroll and WebKit crashes
   useEffect(() => {
@@ -2693,34 +2694,75 @@ const App: React.FC = () => {
           <div style={{ position: 'absolute', top: '-10%', right: '-10%', width: '500px', height: '500px', borderRadius: '50%', background: 'radial-gradient(circle, rgba(5,168,106,0.12) 0%, transparent 70%)', opacity: 'var(--panel-orb-opacity)' }} />
           <div style={{ position: 'absolute', bottom: '10%', left: '-5%', width: '350px', height: '350px', borderRadius: '50%', background: 'radial-gradient(circle, rgba(5,168,106,0.08) 0%, transparent 70%)', opacity: 'var(--panel-orb-opacity)' }} />
         </div>
-        <div style={{ maxWidth: '480px', margin: '0 auto', padding: '2rem 1.5rem 8rem', position: 'relative', zIndex: 1 }}>
+        <div style={{ maxWidth: '520px', margin: '0 auto', padding: '1.25rem 1rem 6.2rem', position: 'relative', zIndex: 1 }}>
 
-          {/* Header */}
-          <motion.header initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }}
-            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-              <button
-                type="button"
-                className="dp-avatar-btn"
-                style={{ width: '52px', height: '52px' }}
-                onClick={() => {
-                  setPhotoLightboxStudent(currentUser);
-                }}
-                aria-label="Ver foto de perfil"
+          {/* Header centrado mobile-first */}
+          <motion.header
+            initial={{ opacity: 0, y: -14 }}
+            animate={{ opacity: 1, y: 0 }}
+            style={{
+              position: 'relative',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              textAlign: 'center',
+              padding: '0.35rem 0 1.4rem',
+              marginBottom: '0.35rem',
+            }}
+          >
+            <motion.button
+              whileTap={{ scale: 0.9 }}
+              onClick={handleLogout}
+              aria-label="Cerrar sesión"
+              style={{
+                position: 'absolute',
+                top: 0,
+                right: 0,
+                width: '38px',
+                height: '38px',
+                borderRadius: '11px',
+                background: 'var(--panel-card)',
+                border: '1px solid var(--panel-border)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                color: 'var(--panel-muted)',
+              }}
+            >
+              <LogOut size={16} />
+            </motion.button>
+
+            <button
+              type="button"
+              className="dp-avatar-btn"
+              style={{
+                width: '84px',
+                height: '84px',
+                border: '3px solid var(--logo-green)',
+                boxShadow: '0 8px 22px rgba(0,0,0,0.12)',
+                marginBottom: '0.7rem',
+              }}
+              onClick={() => setPhotoLightboxStudent(currentUser)}
+              aria-label="Ver foto de perfil"
+            >
+              <img src={studentPhoto(currentUser)} alt="" onError={(e) => { e.currentTarget.src = BRAND.mascotAvatar; }} />
+            </button>
+
+            <div style={{ fontSize: '0.66rem', fontWeight: 900, color: 'var(--logo-green)', letterSpacing: '0.24em', textTransform: 'uppercase' }}>
+              Bienvenido
+            </div>
+            <div style={{ fontSize: '1.55rem', fontWeight: 900, letterSpacing: '-0.02em', lineHeight: 1.15, marginTop: '0.15rem' }}>
+              {currentUser?.name?.split(' ')[0]}
+            </div>
+            {publicAcademy?.slug !== 'boxingclubnavarrete' && (
+              <div
+                className={`belt-badge belt-${currentUser?.belt || 'WHITE'}`}
+                style={{ fontSize: '0.62rem', padding: '0.24rem 0.65rem', marginTop: '0.45rem', display: 'inline-block' }}
               >
-                <img src={studentPhoto(currentUser)} alt="" />
-              </button>
-              <div>
-                <div style={{ fontSize: '0.6rem', fontWeight: 900, color: 'var(--logo-green)', letterSpacing: '0.3em', textTransform: 'uppercase' }}>Bienvenido</div>
-                <div style={{ fontSize: '1.5rem', fontWeight: 900, letterSpacing: '-0.5px', marginBottom: '4px' }}>{currentUser?.name?.split(' ')[0]}</div>
-                <div className={`belt-badge belt-${currentUser?.belt || 'WHITE'}`} style={{ fontSize: '0.55rem', padding: '0.2rem 0.5rem', display: 'inline-block' }}>{beltLabels[currentUser?.belt || 'WHITE']}</div>
+                {beltLabels[currentUser?.belt || 'WHITE']}
               </div>
-            </div>
-            <div style={{ display: 'flex', gap: '0.6rem' }}>
-              <motion.button whileTap={{ scale: 0.88 }} onClick={handleLogout} style={{ width: '40px', height: '40px', borderRadius: '11px', background: 'var(--panel-card)', border: '1px solid var(--panel-border)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--panel-muted)' }}>
-                <LogOut size={17} />
-              </motion.button>
-            </div>
+            )}
           </motion.header>
 
           {/* Main Views */}
@@ -2935,88 +2977,13 @@ const App: React.FC = () => {
                     </>
                   );
                 })()}
-                {/* Weekly Schedule Subsystem */}
-                 <motion.section initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}
-                   style={{ marginBottom: '1.5rem' }}>
-                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.2rem' }}>
-                     <h3 style={{ fontWeight: 900, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}><Calendar size={18} style={{ color: 'var(--logo-green)' }} /> Horario de Clases</h3>
-                     <div style={{ fontSize: '0.7rem', color: 'var(--panel-muted)', fontWeight: 700 }}>
-                       {publicAcademy?.slug === 'northsidefightclub' ? (currentUser?.plan || 'Tu plan') : 'Esta Semana'}
-                     </div>
-                   </div>
 
-                   <div style={{ display: 'flex', overflowX: 'auto', gap: '0.8rem', paddingBottom: '1rem', margin: '0 -1.5rem', padding: '0 1.5rem', WebkitOverflowScrolling: 'touch' }} className="no-scrollbar">
-                     {(() => {
-                       const isNorthsideFixed = publicAcademy?.slug === 'northsidefightclub';
-                       const rawPlan = String(currentUser?.plan || '').toLowerCase();
-                       const isBjjOnly = isNorthsideFixed && rawPlan.includes('bjj') && !rawPlan.includes('mma') && !rawPlan.includes('ambas');
-                       const isMmaOnly = isNorthsideFixed && rawPlan.includes('mma') && !rawPlan.includes('bjj') && !rawPlan.includes('ambas');
-                       const filteredSlots = classSlots.filter((s) => {
-                         const sede = Number(currentUser?.sedeId || currentUser?.sede_id);
-                         if (sede && Number(s.sedeId) && Number(s.sedeId) !== sede) return false;
-                         const cname = String(s.name || '').toLowerCase();
-                         if (isBjjOnly) return cname.includes('bjj') || cname.includes('sparring') || cname.includes('luchas');
-                         if (isMmaOnly) return cname.includes('mma') || (cname.includes('sparring') && !cname.includes('solo bjj'));
-                         return true;
-                       });
-                       return groupByDay(
-                         filteredSlots,
-                         calculateAge(currentUser?.birthDate || null) < 18 ? 'KIDS' : 'ADULTS'
-                       ).map((dayItem: any, idx: number) => (
-                       <div key={idx} style={{ flexShrink: 0, width: '168px', background: 'var(--panel-card)', border: '1px solid var(--panel-border)', borderRadius: '1.2rem', padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
-                         <div style={{ fontSize: '0.75rem', fontWeight: 900, color: 'var(--logo-green)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>{dayItem.day}</div>
-                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                           {dayItem.classes.map((cls: any, cIdx: number) => {
-                             if (isNorthsideFixed) {
-                               return (
-                                 <div key={cIdx} style={{ background: 'var(--panel-surface)', borderRadius: '0.8rem', padding: '0.8rem', textAlign: 'left', width: '100%' }}>
-                                   <div style={{ fontSize: '0.95rem', fontWeight: 900, color: 'var(--panel-text)', marginBottom: '2px' }}>{cls.time}{cls.endTime ? `–${cls.endTime}` : ''}</div>
-                                   <div style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--panel-muted)', textTransform: 'uppercase' }}>{cls.name}</div>
-                                   <div style={{ fontSize: '0.58rem', fontWeight: 800, marginTop: '0.35rem', color: 'var(--logo-green)' }}>Incluida en tu plan</div>
-                                 </div>
-                               );
-                             }
-                             const cWeekStart = getWeekStart(new Date());
-                             const isBooked = (currentUser?.scheduledClasses || []).some((sc: any) => sc.timestamp >= cWeekStart && sc.day === dayItem.day && sc.time === cls.time);
-                             const enrolled = students.filter((st) => (st.scheduledClasses || []).some((sc) => sc.timestamp >= cWeekStart && sc.day === dayItem.day && sc.time === cls.time)).length;
-                             const cap = cls.capacity as number | null;
-                             const isFull = !!(cap && cap > 0 && enrolled >= cap);
-                             const openMat = isOpenMat(cls.name);
-                             const planMax = planWeeklyMax(currentUser?.plan);
-                             const planUsed = (currentUser?.scheduledClasses || []).filter((sc) => sc.timestamp >= cWeekStart && !isOpenMat(sc.name)).length;
-                             const planLocked = !isBooked && !openMat && planUsed >= planMax && planMax < 99;
-                             const remaining = cap && cap > 0 ? Math.max(0, cap - enrolled) : null;
-                             const blocked = !isBooked && (isFull || planLocked);
-
-                             return (
-                               <motion.button key={cIdx} whileTap={{ scale: blocked ? 1 : 0.95 }}
-                                 onClick={() => handleBookClass(dayItem.day, cls.time, cls.name)}
-                                 style={{
-                                   background: isBooked ? 'var(--logo-green)' : isFull ? 'rgba(239,68,68,0.08)' : 'var(--panel-surface)',
-                                   borderRadius: '0.8rem', padding: '0.8rem', border: isFull && !isBooked ? '1px solid rgba(239,68,68,0.25)' : 'none',
-                                   cursor: blocked ? 'not-allowed' : 'pointer', textAlign: 'left', width: '100%', opacity: planLocked ? 0.7 : 1
-                                 }}>
-                                 <div style={{ fontSize: '0.95rem', fontWeight: 900, color: isBooked ? '#000' : 'var(--panel-text)', marginBottom: '2px' }}>{cls.time}{cls.endTime ? `–${cls.endTime}` : ''}</div>
-                                 <div style={{ fontSize: '0.6rem', fontWeight: 700, color: isBooked ? 'rgba(0,0,0,0.6)' : 'var(--panel-muted)', textTransform: 'uppercase' }}>{cls.name}</div>
-                                 <div style={{ fontSize: '0.58rem', fontWeight: 800, marginTop: '0.35rem', color: isBooked ? 'rgba(0,0,0,0.55)' : isFull ? '#b91c1c' : planLocked ? '#b91c1c' : 'var(--logo-green)' }}>
-                                   {isBooked ? 'Reservada' : isFull ? `Clase completa · ${enrolled}/${cap}` : planLocked ? 'Límite semanal' : openMat || remaining == null ? 'Sin límite de cupos' : `${remaining} cupos disponibles`}
-                                 </div>
-                               </motion.button>
-                             );
-                           })}
-                         </div>
-                       </div>
-                       ));
-                     })()}
-                   </div>
-                 </motion.section>
-
-                  {/* Graduaciones */}
-                  {(() => {
+                  {/* Graduaciones (oculto en academias de boxeo que no usan cinturones) */}
+                  {publicAcademy?.slug !== 'boxingclubnavarrete' && (() => {
                     const me = withProgress(currentUser);
                     const hist = me.progress?.history || [];
                     return (
-                    <motion.section initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.25 }}
+                    <motion.section initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22 }}
                       style={{ marginBottom: '1.5rem' }}>
                       <div style={{ padding: '1.5rem', background: 'var(--panel-card)', borderRadius: '1.2rem', border: '1px solid var(--panel-border)' }}>
                         <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--logo-green)', letterSpacing: '0.1em', marginBottom: '0.4rem', textTransform: 'uppercase' }}>Tu grado</div>
@@ -3043,7 +3010,181 @@ const App: React.FC = () => {
                   })()}
 
                 <OpenEventsCard apiUrl={API_URL} />
+              </motion.div>
+            )}
 
+            {activeTab === 'schedule' && (
+              <motion.div
+                key="student-schedule-tab"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.22 }}
+              >
+                {(() => {
+                  const isNorthsideFixed = publicAcademy?.slug === 'northsidefightclub';
+                  const rawPlan = String(currentUser?.plan || '').toLowerCase();
+                  const isBjjOnly = isNorthsideFixed && rawPlan.includes('bjj') && !rawPlan.includes('mma') && !rawPlan.includes('ambas');
+                  const isMmaOnly = isNorthsideFixed && rawPlan.includes('mma') && !rawPlan.includes('bjj') && !rawPlan.includes('ambas');
+                  const filteredSlots = classSlots.filter((s) => {
+                    const sede = Number(currentUser?.sedeId || currentUser?.sede_id);
+                    if (sede && Number(s.sedeId) && Number(s.sedeId) !== sede) return false;
+                    const cname = String(s.name || '').toLowerCase();
+                    if (isBjjOnly) return cname.includes('bjj') || cname.includes('sparring') || cname.includes('luchas');
+                    if (isMmaOnly) return cname.includes('mma') || (cname.includes('sparring') && !cname.includes('solo bjj'));
+                    return true;
+                  });
+                  const grouped = groupByDay(
+                    filteredSlots,
+                    calculateAge(currentUser?.birthDate || null) < 18 ? 'KIDS' : 'ADULTS'
+                  );
+
+                  const activeDay = studentScheduleDay === 'ALL' || grouped.some((g: any) => g.day === studentScheduleDay)
+                    ? studentScheduleDay
+                    : 'ALL';
+
+                  const visibleDays = activeDay === 'ALL'
+                    ? grouped
+                    : grouped.filter((g: any) => g.day === activeDay);
+
+                  return (
+                    <>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+                        <h3 style={{ margin: 0, fontWeight: 900, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                          <Calendar size={18} style={{ color: 'var(--logo-green)' }} /> Horario de Clases
+                        </h3>
+                        {grouped.length > 1 && (
+                          <select
+                            aria-label="Filtrar por día"
+                            value={activeDay}
+                            onChange={(e) => setStudentScheduleDay(e.target.value)}
+                            style={{
+                              padding: '0.45rem 0.75rem',
+                              borderRadius: '0.75rem',
+                              border: '1px solid var(--panel-border)',
+                              background: 'var(--panel-card)',
+                              color: 'var(--panel-text)',
+                              fontFamily: 'inherit',
+                              fontSize: '0.78rem',
+                              fontWeight: 800,
+                              outline: 'none',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <option value="ALL">Todos los días</option>
+                            {grouped.map((g: any) => (
+                              <option key={g.day} value={g.day}>{g.day}</option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+
+                      {visibleDays.length === 0 ? (
+                        <div style={{ padding: '1.5rem', background: 'var(--panel-card)', borderRadius: '1.2rem', border: '1px solid var(--panel-border)', color: 'var(--panel-muted)', fontSize: '0.88rem', fontWeight: 600, textAlign: 'center' }}>
+                          No hay clases programadas para este día.
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                          {visibleDays.map((dayItem: any, idx: number) => (
+                            <div key={idx} style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                              {activeDay === 'ALL' && (
+                                <div style={{ fontSize: '0.7rem', fontWeight: 900, color: 'var(--logo-green)', letterSpacing: '0.1em', textTransform: 'uppercase', paddingLeft: '0.2rem' }}>
+                                  {dayItem.day}
+                                </div>
+                              )}
+                              {dayItem.classes.map((cls: any, cIdx: number) => {
+                                if (isNorthsideFixed) {
+                                  return (
+                                    <div key={cIdx} style={{ display: 'flex', alignItems: 'center', gap: '0.9rem', background: 'var(--panel-card)', border: '1px solid var(--panel-border)', borderRadius: '1rem', padding: '0.85rem 1rem' }}>
+                                      <div style={{ minWidth: '64px', borderLeft: '3px solid var(--logo-green)', paddingLeft: '0.65rem' }}>
+                                        <div style={{ fontSize: '0.95rem', fontWeight: 900, color: 'var(--panel-text)', lineHeight: 1.1 }}>{cls.time}</div>
+                                        {cls.endTime && <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--panel-muted)' }}>{cls.endTime}</div>}
+                                      </div>
+                                      <div style={{ flex: 1, minWidth: 0 }}>
+                                        <div style={{ fontSize: '0.88rem', fontWeight: 800, color: 'var(--panel-text)', textTransform: 'uppercase' }}>{cls.name}</div>
+                                        <div style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--logo-green)', marginTop: '2px' }}>Incluida en tu plan</div>
+                                      </div>
+                                    </div>
+                                  );
+                                }
+
+                                const cWeekStart = getWeekStart(new Date());
+                                const isBooked = (currentUser?.scheduledClasses || []).some((sc: any) => sc.timestamp >= cWeekStart && sc.day === dayItem.day && sc.time === cls.time);
+                                const enrolled = students.filter((st) => (st.scheduledClasses || []).some((sc) => sc.timestamp >= cWeekStart && sc.day === dayItem.day && sc.time === cls.time)).length;
+                                const cap = cls.capacity as number | null;
+                                const isFull = !!(cap && cap > 0 && enrolled >= cap);
+                                const openMat = isOpenMat(cls.name);
+                                const planMax = planWeeklyMax(currentUser?.plan);
+                                const planUsed = (currentUser?.scheduledClasses || []).filter((sc) => sc.timestamp >= cWeekStart && !isOpenMat(sc.name)).length;
+                                const planLocked = !isBooked && !openMat && planUsed >= planMax && planMax < 99;
+                                const remaining = cap && cap > 0 ? Math.max(0, cap - enrolled) : null;
+                                const blocked = !isBooked && (isFull || planLocked);
+
+                                return (
+                                  <motion.button
+                                    key={cIdx}
+                                    type="button"
+                                    whileTap={{ scale: blocked ? 1 : 0.98 }}
+                                    onClick={() => handleBookClass(dayItem.day, cls.time, cls.name)}
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: '0.85rem',
+                                      width: '100%',
+                                      textAlign: 'left',
+                                      background: isBooked ? 'var(--logo-green)' : 'var(--panel-card)',
+                                      border: isBooked ? '1.5px solid var(--logo-green)' : isFull ? '1px solid rgba(239,68,68,0.3)' : '1px solid var(--panel-border)',
+                                      borderRadius: '1rem',
+                                      padding: '0.85rem 1rem',
+                                      cursor: blocked ? 'not-allowed' : 'pointer',
+                                      opacity: planLocked ? 0.65 : 1,
+                                      fontFamily: 'inherit',
+                                    }}
+                                  >
+                                    <div style={{ minWidth: '64px', borderLeft: `3px solid ${isBooked ? '#ffffff' : 'var(--logo-green)'}`, paddingLeft: '0.65rem' }}>
+                                      <div style={{ fontSize: '0.95rem', fontWeight: 900, color: isBooked ? '#ffffff' : 'var(--panel-text)', lineHeight: 1.1 }}>{cls.time}</div>
+                                      {cls.endTime && <div style={{ fontSize: '0.7rem', fontWeight: 700, color: isBooked ? 'rgba(255,255,255,0.82)' : 'var(--panel-muted)' }}>{cls.endTime}</div>}
+                                    </div>
+                                    <div style={{ flex: 1, minWidth: 0 }}>
+                                      <div style={{ fontSize: '0.88rem', fontWeight: 800, color: isBooked ? '#ffffff' : 'var(--panel-text)', textTransform: 'uppercase' }}>{cls.name}</div>
+                                      <div style={{ fontSize: '0.68rem', fontWeight: 700, marginTop: '2px', color: isBooked ? 'rgba(255,255,255,0.9)' : isFull || planLocked ? '#b91c1c' : 'var(--panel-muted)' }}>
+                                        {isFull ? `Completa · ${enrolled}/${cap}` : planLocked ? 'Límite semanal' : openMat || remaining == null ? 'Sin límite de cupos' : `${remaining} cupos disponibles`}
+                                      </div>
+                                    </div>
+                                    <div
+                                      style={{
+                                        flexShrink: 0,
+                                        padding: '0.35rem 0.65rem',
+                                        borderRadius: '999px',
+                                        fontSize: '0.68rem',
+                                        fontWeight: 800,
+                                        background: isBooked ? 'rgba(255,255,255,0.2)' : 'var(--logo-green-soft)',
+                                        color: isBooked ? '#ffffff' : isFull || planLocked ? '#b91c1c' : 'var(--logo-green)',
+                                      }}
+                                    >
+                                      {isBooked ? '✓ Reservada' : isFull ? 'Llena' : planLocked ? 'Límite' : 'Reservar'}
+                                    </div>
+                                  </motion.button>
+                                );
+                              })}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </motion.div>
+            )}
+
+            {activeTab === 'videos' && (
+              <motion.div
+                key="student-videos-tab"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.22 }}
+              >
                 <StudentLibrary
                   apiUrl={API_URL}
                   student={currentUser}
@@ -3064,114 +3205,121 @@ const App: React.FC = () => {
 
             {
               activeTab === 'settings' && (
-                <motion.div key="settings" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }} transition={{ duration: 0.3 }}>
-                  <div style={{ padding: '2rem', background: 'var(--panel-card)', borderRadius: '1.5rem', border: '1px solid var(--panel-border)' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '2rem' }}>
-                      <Settings size={28} style={{ color: 'var(--logo-green)' }} />
-                      <h3 style={{ fontWeight: 900, fontSize: '1.4rem' }}>Mi Perfil</h3>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem', marginBottom: '2.5rem', padding: '1rem' }}>
-                      <button
-                        type="button"
-                        className="dp-avatar-btn"
-                        style={{ width: '88px', height: '88px', border: '3px solid var(--logo-green)' }}
-                        onClick={() => {
-                          setPhotoLightboxStudent(currentUser);
+                <motion.div
+                  key="settings"
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.22 }}
+                  style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}
+                >
+                  {/* Tarjeta 1: Datos de cuenta + cambio de foto */}
+                  <div style={{ padding: '1.15rem', background: 'var(--panel-card)', borderRadius: '1.25rem', border: '1px solid var(--panel-border)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 900, color: 'var(--logo-green)', letterSpacing: '0.12em', textTransform: 'uppercase' }}>
+                        Mi Perfil
+                      </div>
+                      <motion.button
+                        whileTap={{ scale: 0.96 }}
+                        onClick={handleUploadAvatar}
+                        style={{
+                          background: 'var(--logo-green)',
+                          border: 'none',
+                          borderRadius: '0.65rem',
+                          padding: '0.42rem 0.85rem',
+                          color: '#fff',
+                          fontSize: '0.74rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.35rem',
                         }}
-                        aria-label="Ver foto de perfil"
                       >
-                        <img src={studentPhoto(currentUser)} alt="" onError={(e) => { e.currentTarget.src = BRAND.mascotAvatar; }} />
-                      </button>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                        <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)', letterSpacing: '0.1em' }}>TU FOTO DE PERFIL</div>
-                        <motion.button 
-                          whileHover={{ scale: 1.05 }} 
-                          whileTap={{ scale: 0.95 }}
-                          onClick={handleUploadAvatar}
-                          style={{ background: 'var(--logo-green)', border: 'none', borderRadius: '0.5rem', padding: '0.4rem 0.8rem', color: '#fff', fontSize: '0.75rem', fontWeight: 800, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem', alignSelf: 'flex-start' }}
-                        >
-                          Subir Foto
-                        </motion.button>
-                      </div>
+                        <Camera size={14} /> Cambiar foto
+                      </motion.button>
                     </div>
 
-                    <div style={{ display: 'grid', gap: '1.5rem', marginBottom: '2.5rem', padding: '1.5rem', background: 'var(--panel-surface)', borderRadius: '1.2rem', border: '1px solid var(--panel-border)' }}>
-                      <div>
-                        <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)', letterSpacing: '0.1em', marginBottom: '0.3rem' }}>NOMBRE</div>
-                        <div style={{ fontWeight: 900, fontSize: '1.1rem' }}>{currentUser.name}</div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                      <div style={{ padding: '0.8rem 0.95rem', background: 'var(--panel-surface)', borderRadius: '0.9rem', border: '1px solid var(--panel-border)' }}>
+                        <div style={{ fontSize: '0.64rem', fontWeight: 800, color: 'var(--panel-muted)', letterSpacing: '0.08em', textTransform: 'uppercase' }}>Nombre completo</div>
+                        <div style={{ fontWeight: 800, fontSize: '0.98rem', marginTop: '0.15rem' }}>{currentUser.name}</div>
                       </div>
-                      <div>
-                        <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)', letterSpacing: '0.1em', marginBottom: '0.3rem' }}>PLAN DE ENTRENAMIENTO</div>
-                        <div style={{ fontWeight: 900, fontSize: '1.1rem' }}>{currentUser.plan && planLabels[currentUser.plan.toString()] ? planLabels[currentUser.plan.toString()] : (currentUser.plan || 'Plan Normal')}</div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+                        <div style={{ padding: '0.8rem 0.9rem', background: 'var(--panel-surface)', borderRadius: '0.9rem', border: '1px solid var(--panel-border)', minWidth: 0 }}>
+                          <div style={{ fontSize: '0.62rem', fontWeight: 800, color: 'var(--panel-muted)', letterSpacing: '0.08em', textTransform: 'uppercase' }}>Plan</div>
+                          <div style={{ fontWeight: 800, fontSize: '0.9rem', marginTop: '0.15rem', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {currentUser.plan && planLabels[currentUser.plan.toString()] ? planLabels[currentUser.plan.toString()] : (currentUser.plan || 'Plan Normal')}
+                          </div>
+                        </div>
+                        <div style={{ padding: '0.8rem 0.9rem', background: 'var(--panel-surface)', borderRadius: '0.9rem', border: '1px solid var(--panel-border)', minWidth: 0 }}>
+                          <div style={{ fontSize: '0.62rem', fontWeight: 800, color: 'var(--panel-muted)', letterSpacing: '0.08em', textTransform: 'uppercase' }}>Mensualidad</div>
+                          <div style={{ fontWeight: 900, fontSize: '0.95rem', marginTop: '0.15rem', color: 'var(--logo-green)' }}>
+                            {formatCLP(currentUser.monthlyFee || 0)}
+                          </div>
+                        </div>
                       </div>
-                      <div>
-                        <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)', letterSpacing: '0.1em', marginBottom: '0.3rem' }}>VALOR MENSUALIDAD</div>
-                        <div style={{ fontWeight: 900, fontSize: '1.1rem' }}>{formatCLP(currentUser.monthlyFee || 0)}</div>
-                      </div>
+
+                      {currentUser.joinDate && (
+                        <div style={{ padding: '0.75rem 0.95rem', background: 'var(--panel-surface)', borderRadius: '0.9rem', border: '1px solid var(--panel-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                          <span style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--panel-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Ingreso</span>
+                          <span style={{ fontWeight: 800, fontSize: '0.86rem', color: 'var(--panel-text)' }}>{formatDate(currentUser.joinDate, 'long')}</span>
+                        </div>
+                      )}
                     </div>
+                  </div>
 
-                    {/* Fecha de Ingreso */}
-                    {currentUser.joinDate && (
-                      <div style={{ marginBottom: '1.5rem', padding: '1.5rem', background: 'var(--panel-surface)', borderRadius: '1.2rem', border: '1px solid var(--panel-border)' }}>
-                        <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)', letterSpacing: '0.1em', marginBottom: '0.8rem' }}>FECHA DE INGRESO AL DOJO</div>
-                        <div style={{ fontWeight: 900, fontSize: '1.1rem', color: 'var(--panel-text)' }}>
-                          {formatDate(currentUser.joinDate, 'long')}
-                        </div>
+                  {/* Tarjeta 2: Categoría de Competición IBJJF (solo disciplinas BJJ/MMA, no boxeo) */}
+                  {currentUser && publicAcademy?.slug !== 'boxingclubnavarrete' && (
+                    <div style={{ padding: '1.15rem', background: 'var(--panel-card)', borderRadius: '1.25rem', border: '1px solid var(--panel-border)' }}>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 900, color: 'var(--logo-green)', letterSpacing: '0.12em', marginBottom: '0.95rem', textTransform: 'uppercase' }}>
+                        Categoría de Competición IBJJF
                       </div>
-                    )}
 
-                    {/* Categoría de Competición IBJJF */}
-                    {currentUser && (
-                      <div style={{ marginBottom: '2rem', padding: '1.5rem', background: 'var(--panel-surface)', borderRadius: '1.2rem', border: '1px solid var(--panel-border)' }}>
-                        <div style={{ fontSize: '0.75rem', fontWeight: 900, color: 'var(--logo-green)', letterSpacing: '0.12em', marginBottom: '1.2rem', textTransform: 'uppercase' }}>
-                          CATEGORÍA DE COMPETICIÓN IBJJF
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem', marginBottom: '0.95rem' }}>
+                        <div style={{ gridColumn: '1 / -1', minWidth: 0 }}>
+                          <label style={{ display: 'block', fontSize: '0.64rem', fontWeight: 800, color: 'var(--panel-muted)', marginBottom: '0.28rem', letterSpacing: '0.05em' }}>FECHA NACIMIENTO</label>
+                          <input type="date"
+                            style={{ width: '100%', boxSizing: 'border-box', padding: '0.68rem 0.75rem', background: 'var(--panel-input-bg)', border: '1px solid var(--panel-input-border)', borderRadius: '0.8rem', color: 'var(--panel-text)', fontSize: '0.88rem', fontWeight: 700, outline: 'none' }}
+                            value={currentUser.birthDate || ''}
+                            onChange={e => {
+                              const updated = { ...currentUser, birthDate: e.target.value };
+                              setCurrentUser(updated);
+                            }} />
                         </div>
 
-                        {/* Grid responsivo limpio */}
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '0.8rem', marginBottom: '1.2rem' }}>
-                          <div style={{ minWidth: 0 }}>
-                            <label style={{ display: 'block', fontSize: '0.65rem', fontWeight: 800, color: 'var(--panel-muted)', marginBottom: '0.3rem', letterSpacing: '0.05em' }}>FECHA NACIMIENTO</label>
-                            <input type="date"
-                              style={{ width: '100%', boxSizing: 'border-box', padding: '0.65rem 0.6rem', background: 'var(--panel-input-bg)', border: '1px solid var(--panel-input-border)', borderRadius: '0.8rem', color: 'var(--panel-text)', fontSize: '0.85rem', fontWeight: 700, outline: 'none' }}
-                              value={currentUser.birthDate || ''}
+                        <div style={{ minWidth: 0 }}>
+                          <label style={{ display: 'block', fontSize: '0.64rem', fontWeight: 800, color: 'var(--panel-muted)', marginBottom: '0.28rem', letterSpacing: '0.05em' }}>PESO KIMONO (KG)</label>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                            <input type="number" step="0.1" min="20" max="200" placeholder="Ej: 75.5"
+                              style={{ flex: 1, minWidth: 0, boxSizing: 'border-box', padding: '0.68rem 0.7rem', background: 'var(--panel-input-bg)', border: '1px solid var(--panel-input-border)', borderRadius: '0.8rem', color: 'var(--panel-text)', fontSize: '0.88rem', fontWeight: 700, outline: 'none' }}
+                              value={currentUser.weight || ''}
                               onChange={e => {
-                                const updated = { ...currentUser, birthDate: e.target.value };
+                                const val = parseFloat(e.target.value) || 0;
+                                const updated = { ...currentUser, weight: val };
                                 setCurrentUser(updated);
                               }} />
-                          </div>
-
-                          <div style={{ minWidth: 0 }}>
-                            <label style={{ display: 'block', fontSize: '0.65rem', fontWeight: 800, color: 'var(--panel-muted)', marginBottom: '0.3rem', letterSpacing: '0.05em' }}>PESO KIMONO (KG)</label>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                              <input type="number" step="0.1" min="20" max="200" placeholder="Ej: 75.5"
-                                style={{ flex: 1, minWidth: 0, boxSizing: 'border-box', padding: '0.65rem 0.6rem', background: 'var(--panel-input-bg)', border: '1px solid var(--panel-input-border)', borderRadius: '0.8rem', color: 'var(--panel-text)', fontSize: '0.85rem', fontWeight: 700, outline: 'none' }}
-                                value={currentUser.weight || ''}
-                                onChange={e => {
-                                  const val = parseFloat(e.target.value) || 0;
-                                  const updated = { ...currentUser, weight: val };
-                                  setCurrentUser(updated);
-                                }} />
-                              <span style={{ fontWeight: 800, fontSize: '0.8rem', color: 'var(--panel-text)' }}>kg</span>
-                            </div>
-                          </div>
-
-                          <div style={{ minWidth: 0 }}>
-                            <label style={{ display: 'block', fontSize: '0.65rem', fontWeight: 800, color: 'var(--panel-muted)', marginBottom: '0.3rem', letterSpacing: '0.05em' }}>GÉNERO</label>
-                            <select
-                              style={{ width: '100%', boxSizing: 'border-box', padding: '0.65rem 0.5rem', background: 'var(--panel-input-bg)', border: '1px solid var(--panel-input-border)', borderRadius: '0.8rem', color: 'var(--panel-text)', fontSize: '0.85rem', fontWeight: 700, outline: 'none', cursor: 'pointer' }}
-                              value={currentUser.gender || ''}
-                              onChange={e => {
-                                const val = e.target.value as 'MALE' | 'FEMALE';
-                                const updated = { ...currentUser, gender: val };
-                                setCurrentUser(updated);
-                              }}>
-                              <option value="">Seleccionar...</option>
-                              <option value="MALE">Masculino</option>
-                              <option value="FEMALE">Femenino</option>
-                            </select>
+                            <span style={{ fontWeight: 800, fontSize: '0.78rem', color: 'var(--panel-muted)' }}>kg</span>
                           </div>
                         </div>
+
+                        <div style={{ minWidth: 0 }}>
+                          <label style={{ display: 'block', fontSize: '0.64rem', fontWeight: 800, color: 'var(--panel-muted)', marginBottom: '0.28rem', letterSpacing: '0.05em' }}>GÉNERO</label>
+                          <select
+                            style={{ width: '100%', boxSizing: 'border-box', padding: '0.68rem 0.6rem', background: 'var(--panel-input-bg)', border: '1px solid var(--panel-input-border)', borderRadius: '0.8rem', color: 'var(--panel-text)', fontSize: '0.88rem', fontWeight: 700, outline: 'none', cursor: 'pointer' }}
+                            value={currentUser.gender || ''}
+                            onChange={e => {
+                              const val = e.target.value as 'MALE' | 'FEMALE';
+                              const updated = { ...currentUser, gender: val };
+                              setCurrentUser(updated);
+                            }}>
+                            <option value="">Seleccionar…</option>
+                            <option value="MALE">Masculino</option>
+                            <option value="FEMALE">Femenino</option>
+                          </select>
+                        </div>
+                      </div>
 
                         {/* Tarjeta de visualización minimalista */}
                         {(() => {
@@ -3254,44 +3402,115 @@ const App: React.FC = () => {
                       </div>
                     )}
 
-                    {/* Sección Seguridad Limpia y Ajustada */}
-                    <div style={{ marginBottom: '2rem', padding: '1.5rem', background: 'var(--panel-surface)', borderRadius: '1.2rem', border: '1px solid var(--panel-border)' }}>
-                      <div style={{ fontSize: '0.75rem', fontWeight: 900, color: 'var(--panel-muted)', letterSpacing: '0.12em', marginBottom: '1.2rem', textTransform: 'uppercase' }}>SEGURIDAD</div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+                    {/* Tarjeta 3: Seguridad */}
+                    <div style={{ padding: '1.15rem', background: 'var(--panel-card)', borderRadius: '1.25rem', border: '1px solid var(--panel-border)' }}>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 900, color: 'var(--panel-muted)', letterSpacing: '0.12em', marginBottom: '0.85rem', textTransform: 'uppercase' }}>Seguridad</div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
                         <input type="password" placeholder="Nueva contraseña"
-                          style={{ width: '100%', boxSizing: 'border-box', padding: '0.85rem 1rem', background: 'var(--panel-input-bg)', border: '1px solid var(--panel-input-border)', borderRadius: '0.8rem', color: 'var(--panel-text)', fontSize: '0.9rem', fontWeight: 600, outline: 'none' }}
+                          style={{ width: '100%', boxSizing: 'border-box', padding: '0.8rem 0.95rem', background: 'var(--panel-input-bg)', border: '1px solid var(--panel-input-border)', borderRadius: '0.8rem', color: 'var(--panel-text)', fontSize: '0.9rem', fontWeight: 600, outline: 'none' }}
                           value={studentNewPassword} onChange={e => setStudentNewPassword(e.target.value)} />
-                        <motion.button whileHover={{ scale: 1.01 }} whileTap={{ scale: 0.96 }}
-                          style={{ width: '100%', padding: '0.85rem', background: 'var(--logo-green)', border: 'none', borderRadius: '0.8rem', color: '#fff', fontWeight: 900, cursor: 'pointer', fontSize: '0.8rem', letterSpacing: '0.05em', textTransform: 'uppercase' }}
+                        <motion.button whileTap={{ scale: 0.97 }}
+                          style={{ width: '100%', padding: '0.82rem', background: 'var(--logo-green)', border: 'none', borderRadius: '0.8rem', color: '#fff', fontWeight: 900, cursor: 'pointer', fontSize: '0.8rem', letterSpacing: '0.05em', textTransform: 'uppercase' }}
                           onClick={handleUpdateStudentPassword}>Actualizar Contraseña</motion.button>
                       </div>
                     </div>
 
-                    <motion.button whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.95 }} onClick={handleLogout}
-                      style={{ width: '100%', padding: '1.2rem', borderRadius: '1rem', background: 'var(--panel-red-bg)', color: '#ef4444', border: '1px solid var(--panel-red-border)', fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', cursor: 'pointer' }}>
-                      <LogOut size={18} /> Cerrar Sesión
+                    <motion.button whileTap={{ scale: 0.97 }} onClick={handleLogout}
+                      style={{ width: '100%', padding: '1rem', borderRadius: '1rem', background: 'var(--panel-red-bg)', color: '#ef4444', border: '1px solid var(--panel-red-border)', fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+                      <LogOut size={17} /> Cerrar Sesión
                     </motion.button>
-                  </div>
                 </motion.div>
               )}
             </AnimatePresence>
           </div>
 
-        {/* Tab Bar */}
-        <motion.nav initial={{ y: 100, x: '-50%' }} animate={{ y: 0, x: '-50%' }} transition={{ delay: 0.5, type: 'spring', stiffness: 300, damping: 30 }}
-          style={{ position: 'fixed', bottom: '1.2rem', left: '50%', width: 'calc(100% - 2.5rem)', maxWidth: '440px', height: '66px', display: 'flex', justifyContent: 'space-around', alignItems: 'center', zIndex: 1000, borderRadius: '100px', background: 'var(--panel-sidebar)', backdropFilter: 'blur(30px)', border: '1px solid var(--panel-border)', boxShadow: '0 20px 60px rgba(0,0,0,0.5)' }}>
-          <motion.button whileTap={{ scale: 0.82 }} onClick={() => setActiveTab('dashboard')}
-            style={{ background: 'none', border: 'none', color: activeTab === 'dashboard' ? 'var(--logo-green)' : 'var(--panel-muted)', padding: '0.8rem', cursor: 'pointer', position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px' }}>
-            <Users size={20} />
-            {activeTab === 'dashboard' && <div style={{ width: '4px', height: '4px', borderRadius: '50%', background: 'var(--logo-green)' }} />}
-          </motion.button>
-
-          <motion.button whileTap={{ scale: 0.82 }} onClick={() => setActiveTab('settings')}
-            style={{ background: 'none', border: 'none', color: activeTab === 'settings' ? 'var(--logo-green)' : 'var(--panel-muted)', padding: '0.8rem', cursor: 'pointer', position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px' }}>
-            <Settings size={20} />
-            {activeTab === 'settings' && <div style={{ width: '4px', height: '4px', borderRadius: '50%', background: 'var(--logo-green)' }} />}
-          </motion.button>
-        </motion.nav>
+        {/* Bottom Navigation Bar fija al borde inferior con cambio real de pestañas */}
+        {(() => {
+          const goStudentTab = (tab: 'dashboard' | 'schedule' | 'videos' | 'settings') => {
+            setActiveTab(tab);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          };
+          const navItems: { id: 'dashboard' | 'schedule' | 'videos' | 'settings'; label: string; icon: (active: boolean) => React.ReactNode }[] = [
+            { id: 'dashboard', label: 'Inicio', icon: (a) => <Users size={20} strokeWidth={a ? 2.3 : 1.9} /> },
+            { id: 'schedule', label: 'Horarios', icon: (a) => <Calendar size={20} strokeWidth={a ? 2.3 : 1.9} /> },
+            ...(videos.length > 0 ? [{ id: 'videos' as const, label: 'Videos', icon: (a: boolean) => <Play size={20} strokeWidth={a ? 2.3 : 1.9} /> }] : []),
+            { id: 'settings', label: 'Perfil', icon: (a) => <Settings size={20} strokeWidth={a ? 2.3 : 1.9} /> },
+          ];
+          return (
+            <nav
+              aria-label="Navegación del alumno"
+              style={{
+                position: 'fixed',
+                bottom: 0,
+                left: 0,
+                right: 0,
+                zIndex: 1000,
+                background: 'var(--panel-card, #ffffff)',
+                borderTop: '1px solid var(--panel-border, #e2e8f0)',
+                boxShadow: '0 -6px 24px rgba(15, 23, 42, 0.08)',
+                paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+              }}
+            >
+              <div
+                style={{
+                  maxWidth: '640px',
+                  margin: '0 auto',
+                  height: '62px',
+                  display: 'grid',
+                  gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))`,
+                  alignItems: 'stretch',
+                }}
+              >
+                {navItems.map((item) => {
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => goStudentTab(item.id)}
+                      style={{
+                        position: 'relative',
+                        background: 'transparent',
+                        border: 'none',
+                        color: active ? 'var(--logo-green)' : '#0f172a',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '3px',
+                        cursor: 'pointer',
+                        fontFamily: 'inherit',
+                        fontSize: '0.68rem',
+                        fontWeight: active ? 800 : 600,
+                        letterSpacing: '0.01em',
+                        padding: '0.35rem 0.25rem',
+                        transition: 'color 0.18s ease',
+                      }}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="student-tab-indicator"
+                          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                          style={{
+                            position: 'absolute',
+                            top: 0,
+                            left: '22%',
+                            right: '22%',
+                            height: '3px',
+                            borderRadius: '0 0 4px 4px',
+                            background: 'var(--logo-green)',
+                          }}
+                        />
+                      )}
+                      {item.icon(active)}
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </nav>
+          );
+        })()}
 
         {/* Video Player Modal (Protected) */}
         <AnimatePresence>

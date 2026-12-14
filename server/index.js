@@ -319,7 +319,7 @@ function demoAccessBlocked(row) {
 }
 
 function sessionHours(row) {
-    if (!row?.access_until) return 12;
+    if (!row?.access_until) return 2160; // 90 días para sesiones estables en app móvil y web
     return Math.max(0.05, (new Date(row.access_until).getTime() - Date.now()) / 3600000);
 }
 
@@ -3412,7 +3412,7 @@ app.post('/api/public/students/register', async (req, res) => {
             academia_id: academiaId,
             sede_id: targetSedeId,
             user_id: newId,
-        }, 12);
+        }, 2160);
 
         res.status(201).json({
             success: true,

@@ -284,14 +284,37 @@ const VIDEO_CATEGORIES = [
   'Preparación'
 ];
 
+function isStoredJwtValid(token: string | null): boolean {
+  if (!token) return false;
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return false;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const json = JSON.parse(atob(base64));
+    if (typeof json?.exp === 'number' && json.exp * 1000 <= Date.now()) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const App: React.FC = () => {
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
-    const hasSession = Boolean(localStorage.getItem('authToken')) && localStorage.getItem('role') !== 'guest';
+    const rawToken = localStorage.getItem('authToken');
+    const tokenOk = isStoredJwtValid(rawToken);
+    if (rawToken && !tokenOk) {
+      localStorage.removeItem('authToken');
+      localStorage.setItem('role', 'guest');
+      localStorage.setItem('viewMode', 'auth');
+    }
+    const hasSession = tokenOk && localStorage.getItem('role') !== 'guest';
     const isPaymentReturn = typeof window !== 'undefined' && Boolean(new URLSearchParams(window.location.search).get('payment'));
     if (isPaymentReturn && hasSession) return 'app';
-    if (typeof window !== 'undefined' && isAuthRoute()) return 'auth';
     const savedMode = localStorage.getItem('viewMode') as ViewMode;
     if (_isAppMode) return savedMode === 'app' && hasSession ? 'app' : 'auth';
+    if (typeof window !== 'undefined' && isAuthRoute()) return 'auth';
     if (savedMode === 'app' && hasSession) return 'app';
     return 'landing';
   });
@@ -470,6 +493,8 @@ const App: React.FC = () => {
     clearPublicCache();
     if (_isAppMode) {
       if (savedMobile) saveMobileAcademy(savedMobile);
+      setAuthPassword('');
+      setDiscoverError('');
       setViewMode('auth');
       setAppAuthStep(savedMobile ? 'password' : 'email');
     } else {
@@ -549,6 +574,14 @@ const App: React.FC = () => {
 
   useEffect(() => {
     const onPop = () => {
+      if (_isAppMode) {
+        if (viewMode === 'auth' && appAuthStep !== 'email') {
+          resetAppAcademy();
+        } else if (viewMode !== 'app') {
+          setViewMode('auth');
+        }
+        return;
+      }
       if (isEventRoute() || isInternalRoute()) return;
       if (isCompanyRoute()) {
         setViewMode('landing');
@@ -559,7 +592,7 @@ const App: React.FC = () => {
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, [viewMode]);
+  }, [viewMode, appAuthStep]);
   const [, setActiveNews] = useState(0);
   const [playingVideo, setPlayingVideo] = useState<Video | null>(null);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'attendance' | 'students' | 'payments' | 'settings' | 'videos' | 'website' | 'communications' | 'schedule' | 'grades' | 'events'>(() => localStorage.getItem('activeTab') as any || 'dashboard');
@@ -767,6 +800,35 @@ const App: React.FC = () => {
     setIsDraggingCrop(false);
   };
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  // Botón "Atrás" nativo de Android: nunca saca al usuario hacia la página web de la academia
+  useEffect(() => {
+    if (!_isCapacitor) return;
+    let active = true;
+    let handle: { remove: () => void } | null = null;
+    CapApp.addListener('backButton', () => {
+      if (!active) return;
+      if (selectedStudent) { setSelectedStudent(null); return; }
+      if (playingVideo) { setPlayingVideo(null); return; }
+      if (photoLightboxStudent) { setPhotoLightboxStudent(null); return; }
+      if (showPaymentModal) { setShowPaymentModal(false); return; }
+      if (isMobileMenuOpen) { setIsMobileMenuOpen(false); return; }
+      if (viewMode === 'app' && activeTab !== 'dashboard') {
+        setActiveTab('dashboard');
+        document.getElementById('student-scroll-area')?.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      if (viewMode === 'auth' && appAuthStep !== 'email') {
+        resetAppAcademy();
+        return;
+      }
+      CapApp.minimizeApp().catch(() => {});
+    }).then((h) => { handle = h; }).catch(() => {});
+    return () => {
+      active = false;
+      handle?.remove();
+    };
+  }, [selectedStudent, playingVideo, photoLightboxStudent, showPaymentModal, isMobileMenuOpen, viewMode, activeTab, appAuthStep]);
   const [isSendingNotice, setIsSendingNotice] = useState(false);
   const [isAddingNews, setIsAddingNews] = useState(false);
   const [newNewsData, setNewNewsData] = useState({ 

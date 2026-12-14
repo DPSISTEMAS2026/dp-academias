@@ -37,14 +37,24 @@ function b64url(obj) {
   return Buffer.from(JSON.stringify(obj)).toString('base64url');
 }
 
-export function signToken(payload, hours = 12) {
+export function signToken(payload, hours = 720) {
   const secret = jwtSecret();
   if (!secret) throw new Error('Falta JWT_SECRET');
+  let ttlSec = Number(hours) * 3600;
+  if (!Number.isFinite(ttlSec) && typeof hours === 'string') {
+    const m = hours.trim().match(/^(\d+(?:\.\d+)?)\s*([mhd])$/i);
+    if (m) {
+      const n = Number(m[1]);
+      const u = m[2].toLowerCase();
+      ttlSec = u === 'm' ? n * 60 : u === 'd' ? n * 86400 : n * 3600;
+    }
+  }
+  if (!Number.isFinite(ttlSec) || ttlSec <= 0) ttlSec = 720 * 3600;
   const header = b64url({ alg: 'HS256', typ: 'JWT' });
   const body = b64url({
     ...payload,
     iat: Math.floor(Date.now() / 1000),
-    exp: Math.floor(Date.now() / 1000) + hours * 3600,
+    exp: Math.floor(Date.now() / 1000) + Math.round(ttlSec),
   });
   const sig = crypto.createHmac('sha256', secret).update(`${header}.${body}`).digest('base64url');
   return `${header}.${body}.${sig}`;

@@ -3449,8 +3449,22 @@ const App: React.FC = () => {
                 borderTop: '1px solid var(--panel-border, #e2e8f0)',
                 boxShadow: '0 -6px 24px rgba(15, 23, 42, 0.08)',
                 paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+                transform: 'translate3d(0,0,0)',
               }}
             >
+              {/* Faldón sólido inferior para iOS Safari (barra flotante Liquid Glass) — impide ver texto pasando por debajo */}
+              <div
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  top: '100%',
+                  left: 0,
+                  right: 0,
+                  height: '140px',
+                  background: 'var(--panel-card, #ffffff)',
+                  pointerEvents: 'none',
+                }}
+              />
               <div
                 style={{
                   maxWidth: '640px',

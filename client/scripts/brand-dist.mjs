@@ -36,6 +36,16 @@ const BRANDS = {
     iconType: 'image/png',
     ogImage: 'https://boxingclubnavarrete.netlify.app/academies/boxingclubnavarrete/Logos/Navarrete-Perfil.png',
   },
+  allianceprovidencia: {
+    siteName: 'Alliance Providencia',
+    title: 'Alliance Providencia | Panel de Gestión · Jiu-Jitsu Brasileño',
+    description: 'Panel de gestión y portal de alumnos de Alliance Providencia, Santiago.',
+    url: 'https://academias.dpsistemas.cl/acceso',
+    themeColor: '#C9A14E',
+    iconPath: '/academies/allianceprovidencia/logo-badge.png',
+    iconType: 'image/png',
+    ogImage: '/academies/allianceprovidencia/logo-badge.png',
+  },
 };
 
 const arg = process.argv.find((a) => a.startsWith('--academy=')) || '';

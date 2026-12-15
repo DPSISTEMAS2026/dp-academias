@@ -775,6 +775,31 @@ app.get('/api/admin/payments', async (req, res) => {
     }
 });
 
+// Control de versión mínima obligatoria para apps nativas (DP Academias y Ranapp)
+app.get('/api/app-version', (req, res) => {
+    const appId = String(req.query.appId || '').trim().toLowerCase();
+    const isRanapp = appId === 'cl.ranasjiujitsu.ranapp' || appId === 'ranapp';
+    const minVersion = isRanapp
+        ? String(process.env.MIN_APP_VERSION_RANAPP || '1.0.4').trim()
+        : String(process.env.MIN_APP_VERSION_DP || '1.0.4').trim();
+    const minBuild = Number(
+        isRanapp
+            ? (process.env.MIN_APP_BUILD_RANAPP || 0)
+            : (process.env.MIN_APP_BUILD_DP || 0)
+    ) || 0;
+    const storeUrl = isRanapp
+        ? 'https://play.google.com/store/apps/details?id=cl.ranasjiujitsu.ranapp&hl=es_419'
+        : 'https://play.google.com/store/apps/details?id=cl.dpsistemas.academias&hl=es_419';
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+        appId: isRanapp ? 'cl.ranasjiujitsu.ranapp' : 'cl.dpsistemas.academias',
+        appName: isRanapp ? 'Ranapp' : 'DP Academias',
+        minVersion,
+        minBuild,
+        storeUrl,
+    });
+});
+
 // Videos
 app.get('/api/videos', async (req, res) => {
     try {

@@ -66,6 +66,7 @@ export function academyLogoSrc(academy?: { logoUrl?: string | null; slug?: strin
         if (host.includes('northsidefightclub')) return '/academies/northsidefightclub/logo.png';
         if (host.includes('ranasjiujitsu')) return '/academies/ranasjiujitsu/logo.jpeg';
         if (host.includes('navarrete')) return '/academies/boxingclubnavarrete/Logos/Navarrete-Perfil.png';
+        if (host.includes('allianceprovidencia')) return '/academies/allianceprovidencia/logo-badge.png';
         return '';
       }
     }

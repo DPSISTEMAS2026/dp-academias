@@ -214,6 +214,17 @@ function readLocalPreviewAcademy(): PublicAcademy | null {
       tagline: 'Creando guerreros · Boxeo en Arica',
     };
   }
+  if (slug.includes('alliance')) {
+    return {
+      id: 6,
+      slug: 'allianceprovidencia',
+      name: 'Alliance Providencia',
+      logoUrl: '/academies/allianceprovidencia/logo-badge.png',
+      color: '#C9A14E',
+      siteMode: 'coming_soon',
+      tagline: 'Academia Oficial Alliance · Providencia, Santiago',
+    };
+  }
   return null;
 }
 let API_URL: string = import.meta.env.VITE_API_URL
@@ -300,7 +311,25 @@ function isStoredJwtValid(token: string | null): boolean {
   }
 }
 
+function compareSemver(current: string, minimum: string): number {
+  const a = String(current || '0').split('.').map((n) => parseInt(n, 10) || 0);
+  const b = String(minimum || '0').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const da = a[i] || 0;
+    const db = b[i] || 0;
+    if (da !== db) return da < db ? -1 : 1;
+  }
+  return 0;
+}
+
 const App: React.FC = () => {
+  const [forcedUpdate, setForcedUpdate] = useState<{
+    appName: string;
+    currentVersion: string;
+    minVersion: string;
+    storeUrl: string;
+  } | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const rawToken = localStorage.getItem('authToken');
     const tokenOk = isStoredJwtValid(rawToken);
@@ -1997,7 +2026,159 @@ const App: React.FC = () => {
     }
   };
 
+  // Actualización forzada nativa (Google Play) + recarga automática ante nuevos deploys web
+  useEffect(() => {
+    let cancelled = false;
+
+    const checkNativeUpdate = async () => {
+      if (!_isCapacitor) return;
+      try {
+        const info = await CapApp.getInfo();
+        const appId = String(info?.id || '').trim();
+        if (!appId) return;
+        const res = await fetch(`${API_URL}/api/app-version?appId=${encodeURIComponent(appId)}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (cancelled) return;
+        const versionTooOld = data?.minVersion && compareSemver(info.version || '0.0.0', data.minVersion) < 0;
+        const buildTooOld = Number(data?.minBuild) > 0 && (parseInt(String(info.build || '0'), 10) || 0) < Number(data.minBuild);
+        if (versionTooOld || buildTooOld) {
+          setForcedUpdate({
+            appName: data.appName || info.name || 'DP Academias',
+            currentVersion: info.version || '',
+            minVersion: data.minVersion || '',
+            storeUrl: data.storeUrl || 'https://play.google.com/store/apps/details?id=cl.dpsistemas.academias&hl=es_419',
+          });
+        }
+      } catch { /* ignore */ }
+    };
+
+    const checkWebFreshness = async () => {
+      if (_isLocalWebHost || typeof window === 'undefined') return;
+      try {
+        const currentScript = document.querySelector<HTMLScriptElement>('script[type="module"][src*="/assets/index-"]');
+        const currentMatch = currentScript?.getAttribute('src')?.match(/index-[A-Za-z0-9_-]+\.js/);
+        if (!currentMatch) return;
+        const res = await fetch(`/index.html?vcheck=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const html = await res.text();
+        const remoteMatch = html.match(/index-[A-Za-z0-9_-]+\.js/);
+        if (remoteMatch && remoteMatch[0] !== currentMatch[0]) {
+          const guardKey = `dp_reloaded_${remoteMatch[0]}`;
+          if (sessionStorage.getItem(guardKey)) return;
+          sessionStorage.setItem(guardKey, '1');
+          if ('caches' in window) {
+            const keys = await caches.keys();
+            await Promise.all(keys.map((k) => caches.delete(k)));
+          }
+          window.location.reload();
+        }
+      } catch { /* ignore */ }
+    };
+
+    checkNativeUpdate();
+    checkWebFreshness();
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        checkNativeUpdate();
+        checkWebFreshness();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    let capHandle: { remove: () => void } | null = null;
+    if (_isCapacitor) {
+      CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) {
+          checkNativeUpdate();
+          checkWebFreshness();
+        }
+      }).then((h) => { capHandle = h; }).catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+      capHandle?.remove();
+    };
+  }, []);
+
   // ── Splash Screen gate ──────────────────────────────────────────────────────
+  if (forcedUpdate) {
+    return (
+      <div
+        style={{
+          minHeight: '100dvh',
+          background: '#080b10',
+          color: '#ffffff',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '1.5rem',
+          fontFamily: 'Outfit, system-ui, sans-serif',
+        }}
+      >
+        <div
+          style={{
+            width: '100%',
+            maxWidth: '380px',
+            background: '#10141e',
+            border: '1px solid rgba(255,255,255,0.1)',
+            borderRadius: '24px',
+            padding: '2rem 1.6rem',
+            textAlign: 'center',
+            boxShadow: '0 24px 60px rgba(0,0,0,0.6)',
+          }}
+        >
+          <img
+            src={forcedUpdate.appName === 'Ranapp' ? '/academies/ranasjiujitsu/logo.png' : BRAND.logoMark}
+            alt={forcedUpdate.appName}
+            style={{ width: '76px', height: '76px', objectFit: 'contain', margin: '0 auto 1.1rem', display: 'block', borderRadius: '18px' }}
+          />
+          <div style={{ fontSize: '0.68rem', fontWeight: 800, letterSpacing: '0.16em', textTransform: 'uppercase', color: 'var(--logo-green, #006970)', marginBottom: '0.45rem' }}>
+            Actualización requerida
+          </div>
+          <h2 style={{ margin: '0 0 0.65rem', fontSize: '1.45rem', fontWeight: 900, color: '#ffffff' }}>
+            Nueva versión de {forcedUpdate.appName}
+          </h2>
+          <p style={{ margin: '0 0 1.4rem', fontSize: '0.9rem', lineHeight: 1.5, color: '#cbd5e1' }}>
+            Para continuar usando la aplicación con todas las mejoras y correcciones, actualiza a la versión{' '}
+            <strong style={{ color: '#ffffff' }}>{forcedUpdate.minVersion}</strong> en Google Play.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              if (_isCapacitor) {
+                Browser.open({ url: forcedUpdate.storeUrl }).catch(() => window.open(forcedUpdate.storeUrl, '_blank'));
+              } else {
+                window.open(forcedUpdate.storeUrl, '_blank');
+              }
+            }}
+            style={{
+              width: '100%',
+              padding: '0.95rem 1.2rem',
+              borderRadius: '14px',
+              border: 'none',
+              background: 'var(--logo-green, #006970)',
+              color: '#ffffff',
+              fontSize: '0.92rem',
+              fontWeight: 900,
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+            }}
+          >
+            Actualizar en Google Play
+          </button>
+          {forcedUpdate.currentVersion && (
+            <div style={{ marginTop: '0.9rem', fontSize: '0.74rem', color: '#94a3b8' }}>
+              Versión instalada: v{forcedUpdate.currentVersion}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
   const eventSlug = typeof window !== 'undefined'
     ? window.location.pathname.match(new RegExp(`^${appPath('/evento')}/([^/]+)`))?.[1]
     : null;
@@ -2135,29 +2316,33 @@ const App: React.FC = () => {
     const rawTenantColor = (isTenantAcademy(publicAcademy) ? publicAcademy.color : '') || '';
     const isRanasAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('ranas');
     const isNavarreteAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('navarrete');
+    const isAllianceAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('alliance');
     const isDarkAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && (
       ['#b82626', '#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#e11d24', '#09090b', '#000000', '#111111'].includes(rawTenantColor.toLowerCase())
       || publicAcademy.slug.toLowerCase().includes('northside')
       || isNavarreteAuth
       || isRanasAuth
+      || isAllianceAuth
     );
     const authAccent = isRanasAuth
       ? '#05A86A'
       : isNavarreteAuth
         ? '#DC1E26'
-        : isDarkAuth
-          ? (['#b82626', '#dc2626', '#b91c1c', '#d91e18'].includes(rawTenantColor.toLowerCase()) || publicAcademy?.slug?.toLowerCase().includes('northside')
-              ? '#B82626'
-              : (rawTenantColor || '#B82626'))
-          : 'var(--logo-green)';
+        : isAllianceAuth
+          ? '#C9A14E'
+          : isDarkAuth
+            ? (['#b82626', '#dc2626', '#b91c1c', '#d91e18'].includes(rawTenantColor.toLowerCase()) || publicAcademy?.slug?.toLowerCase().includes('northside')
+                ? '#B82626'
+                : (rawTenantColor || '#B82626'))
+            : 'var(--logo-green)';
     const authTransition = 'background 0.65s cubic-bezier(0.22, 1, 0.36, 1), color 0.5s ease, border-color 0.5s ease, box-shadow 0.5s ease';
-    const authPageBg = (isRanasAuth || isNavarreteAuth) ? '#000000' : (isDarkAuth ? '#040406' : '#ffffff');
-    const authLeftBg = (isRanasAuth || isNavarreteAuth) ? '#000000' : (isDarkAuth ? '#08090c' : '#ffffff');
-    const authCardBg = (isRanasAuth || isNavarreteAuth) ? 'rgba(10, 10, 12, 0.96)' : (isDarkAuth ? 'rgba(13, 14, 18, 0.94)' : '#ffffff');
-    const authCardBorder = isDarkAuth ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(17,17,17,0.08)';
-    const authCardShadow = (isRanasAuth || isNavarreteAuth) ? '0 24px 60px rgba(0,0,0,0.85)' : (isDarkAuth ? '0 32px 80px rgba(0,0,0,0.65)' : '0 24px 60px rgba(17,17,17,0.08)');
-    const authInputBg = (isRanasAuth || isNavarreteAuth) ? 'rgba(255,255,255,0.04)' : (isDarkAuth ? 'rgba(255,255,255,0.05)' : '#f8fafc');
-    const authInputBorder = (isRanasAuth || isNavarreteAuth) ? 'rgba(255,255,255,0.10)' : (isDarkAuth ? 'rgba(255,255,255,0.12)' : '#e2e8f0');
+    const authPageBg = (isRanasAuth || isNavarreteAuth) ? '#000000' : (isAllianceAuth ? '#0b0b0b' : (isDarkAuth ? '#040406' : '#ffffff'));
+    const authLeftBg = (isRanasAuth || isNavarreteAuth) ? '#000000' : (isAllianceAuth ? '#0b0b0b' : (isDarkAuth ? '#08090c' : '#ffffff'));
+    const authCardBg = (isRanasAuth || isNavarreteAuth || isAllianceAuth) ? 'rgba(12, 12, 14, 0.96)' : (isDarkAuth ? 'rgba(13, 14, 18, 0.94)' : '#ffffff');
+    const authCardBorder = isAllianceAuth ? '1px solid rgba(201,161,78,0.22)' : (isDarkAuth ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(17,17,17,0.08)');
+    const authCardShadow = (isRanasAuth || isNavarreteAuth || isAllianceAuth) ? '0 24px 60px rgba(0,0,0,0.85)' : (isDarkAuth ? '0 32px 80px rgba(0,0,0,0.65)' : '0 24px 60px rgba(17,17,17,0.08)');
+    const authInputBg = (isRanasAuth || isNavarreteAuth || isAllianceAuth) ? 'rgba(255,255,255,0.04)' : (isDarkAuth ? 'rgba(255,255,255,0.05)' : '#f8fafc');
+    const authInputBorder = (isRanasAuth || isNavarreteAuth || isAllianceAuth) ? 'rgba(255,255,255,0.10)' : (isDarkAuth ? 'rgba(255,255,255,0.12)' : '#e2e8f0');
     const authText = isDarkAuth ? '#ffffff' : '#111111';
     const authMuted = isNavarreteAuth ? '#ffffff' : (isDarkAuth ? 'rgba(255,255,255,0.58)' : 'rgba(17,17,17,0.55)');
     const authSubtle = isNavarreteAuth ? '#ffffff' : (isDarkAuth ? 'rgba(255,255,255,0.42)' : 'rgba(17,17,17,0.48)');
@@ -2188,9 +2373,11 @@ const App: React.FC = () => {
             pointerEvents: 'none',
             background: (isRanasAuth || isNavarreteAuth)
               ? 'none'
-              : isDarkAuth
-                ? 'radial-gradient(circle at 15% 22%, rgba(184, 38, 38, 0.18) 0%, transparent 45%), radial-gradient(circle at 85% 82%, rgba(184, 38, 38, 0.12) 0%, transparent 48%)'
-                : 'radial-gradient(circle at 15% 22%, rgba(0, 105, 112, 0.10) 0%, transparent 45%), radial-gradient(circle at 85% 82%, rgba(0, 105, 112, 0.08) 0%, transparent 48%)',
+              : isAllianceAuth
+                ? 'radial-gradient(circle at 18% 22%, rgba(201, 161, 78, 0.14) 0%, transparent 45%), radial-gradient(circle at 82% 82%, rgba(201, 161, 78, 0.10) 0%, transparent 48%)'
+                : isDarkAuth
+                  ? 'radial-gradient(circle at 15% 22%, rgba(184, 38, 38, 0.18) 0%, transparent 45%), radial-gradient(circle at 85% 82%, rgba(184, 38, 38, 0.12) 0%, transparent 48%)'
+                  : 'radial-gradient(circle at 15% 22%, rgba(0, 105, 112, 0.10) 0%, transparent 45%), radial-gradient(circle at 85% 82%, rgba(0, 105, 112, 0.08) 0%, transparent 48%)',
           }}
         />
 
@@ -2581,7 +2768,9 @@ const App: React.FC = () => {
                       cursor: isLoggingIn ? 'wait' : 'pointer',
                       boxShadow: (isRanasAuth || isNavarreteAuth)
                         ? 'none'
-                        : (isDarkAuth ? '0 14px 36px -10px rgba(184, 38, 38, 0.55)' : undefined)
+                        : isAllianceAuth
+                          ? '0 14px 36px -10px rgba(201, 161, 78, 0.45)'
+                          : (isDarkAuth ? '0 14px 36px -10px rgba(184, 38, 38, 0.55)' : undefined)
                     }}
                   >
                     {isLoggingIn ? (
@@ -4097,21 +4286,26 @@ const App: React.FC = () => {
       {/* Sidebar */}
       {(() => {
         const isRanasSidebar = publicAcademy?.slug === 'ranasjiujitsu';
-        const isDarkSidebar = adminDarkMode || publicAcademy?.slug === 'northsidefightclub' || publicAcademy?.slug === 'boxingclubnavarrete' || isRanasSidebar;
+        const isAllianceSidebar = publicAcademy?.slug === 'allianceprovidencia';
+        const isDarkSidebar = adminDarkMode || publicAcademy?.slug === 'northsidefightclub' || publicAcademy?.slug === 'boxingclubnavarrete' || isRanasSidebar || isAllianceSidebar;
         const sbAccent = publicAcademy?.slug === 'boxingclubnavarrete'
           ? '#DC1E26'
           : isRanasSidebar
             ? '#05A86A'
-            : isDarkSidebar
-              ? '#B82626'
-              : 'var(--logo-green, #006970)';
+            : isAllianceSidebar
+              ? '#C9A14E'
+              : isDarkSidebar
+                ? (publicAcademy?.slug === 'northsidefightclub' ? '#B82626' : (publicAcademy?.color || 'var(--logo-green, #006970)'))
+                : 'var(--logo-green, #006970)';
         const sbActiveBg = publicAcademy?.slug === 'boxingclubnavarrete'
           ? 'rgba(220, 30, 38, 0.22)'
           : isRanasSidebar
             ? 'rgba(5, 168, 106, 0.22)'
-            : isDarkSidebar
-              ? 'rgba(184, 38, 38, 0.22)'
-              : 'var(--logo-green-soft, rgba(0,105,112,0.1))';
+            : isAllianceSidebar
+              ? 'rgba(201, 161, 78, 0.20)'
+              : isDarkSidebar
+                ? (publicAcademy?.slug === 'northsidefightclub' ? 'rgba(184, 38, 38, 0.22)' : 'var(--logo-green-soft, rgba(0,105,112,0.18))')
+                : 'var(--logo-green-soft, rgba(0,105,112,0.1))';
         return (
       <motion.nav
         initial={{ x: -350, opacity: 0 }}

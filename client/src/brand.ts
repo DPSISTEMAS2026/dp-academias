@@ -51,6 +51,27 @@ export function whatsappHref(message: string = BRAND.whatsappMessage) {
   return `https://wa.me/${BRAND.whatsapp}?text=${encodeURIComponent(message)}`;
 }
 
+export function normalizeChileWhatsappPhone(raw?: string | null): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('56') && digits.length >= 11) return digits;
+  if (digits.startsWith('09') && digits.length === 10) return `56${digits.slice(1)}`;
+  if (digits.length === 9 && digits.startsWith('9')) return `56${digits}`;
+  if (digits.length === 8) return `569${digits}`;
+  return digits;
+}
+
+export function studentWhatsappHref(
+  student: { name?: string | null; phone?: string | null; tutorPhone?: string | null },
+  customMessage?: string
+): string | null {
+  const phone = normalizeChileWhatsappPhone(student.phone) || normalizeChileWhatsappPhone(student.tutorPhone);
+  if (!phone) return null;
+  const firstName = String(student.name || '').trim().split(/\s+/)[0] || '';
+  const text = customMessage ?? (firstName ? `Hola ${firstName}, ` : 'Hola, ');
+  return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+}
+
 export function avatarSrc(avatar?: string | null, apiUrl = '') {
   if (!avatar || avatar === BRAND.mascot || avatar.endsWith('mascota-dp.png')) return BRAND.mascotAvatar;
   if (avatar.startsWith('http') || avatar.startsWith('data:') || avatar.includes('/mascota') || avatar.includes('/logo') || avatar.startsWith('/academies/')) return avatar;

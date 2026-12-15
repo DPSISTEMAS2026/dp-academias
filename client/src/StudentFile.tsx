@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, DollarSign, Mail, Save, Trash2, X } from 'lucide-react';
+import { Camera, DollarSign, Mail, MessageCircle, Save, Trash2, X } from 'lucide-react';
 import { MpLogo } from './MpLogo';
-import { BRAND } from './brand';
+import { BRAND, studentWhatsappHref } from './brand';
 import type { Student, Belt, PlanFees } from './types';
 import { RANAS_PLANS, normalizeRanasPlan } from './data/plans';
 import BeltPath from './BeltPath';
@@ -223,11 +223,31 @@ export default function StudentFile({
             />
           </button>
           <div className="sf-hero-copy">
-            {isAdmin && (
-              <button type="button" className="sf-link" onClick={onChangePhoto}>
-                <Camera size={14} /> Cambiar foto
-              </button>
-            )}
+            <div className="sf-hero-actions">
+              {isAdmin && (
+                <button type="button" className="sf-link" onClick={onChangePhoto}>
+                  <Camera size={14} /> Cambiar foto
+                </button>
+              )}
+              {(() => {
+                const waUrl = studentWhatsappHref(draft);
+                return waUrl ? (
+                  <a
+                    href={waUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="sf-wa-btn"
+                    title={draft.phone ? `Escribir por WhatsApp a ${draft.name}` : `Escribir por WhatsApp al apoderado de ${draft.name}`}
+                  >
+                    <MessageCircle size={14} /> WhatsApp
+                  </a>
+                ) : (
+                  <span className="sf-wa-btn is-disabled" title="Agrega un teléfono en Datos para contactar por WhatsApp">
+                    <MessageCircle size={14} /> Sin teléfono
+                  </span>
+                );
+              })()}
+            </div>
             <div className="sf-chips">
               {draft.allergies && <span>{draft.allergies}</span>}
               <span>{draft.discipline || (isNavarrete ? 'Boxeo' : 'Sin disciplina')}</span>

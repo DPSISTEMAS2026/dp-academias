@@ -399,10 +399,18 @@ function sendPublicJson(req, res, body) {
 const app = express();
 const PORT = process.env.PORT || 3001;
 
-// Mercado Pago Configuration (Fallback global client)
+// Mercado Pago Configuration (Partner Integrator ID oficial DP Sistemas + Fallback global client)
+const MP_INTEGRATOR_ID = String(process.env.MP_INTEGRATOR_ID || 'dev_07ac67e6f8c611f19626d2e44709bdfe').trim();
+const MP_PLATFORM_ID = String(process.env.MP_PLATFORM_ID || '').trim();
+const mpClientOptions = {
+    timeout: 5000,
+    ...(MP_INTEGRATOR_ID ? { integratorId: MP_INTEGRATOR_ID } : {}),
+    ...(MP_PLATFORM_ID ? { platformId: MP_PLATFORM_ID } : {}),
+};
+
 const client = new MercadoPagoConfig({
     accessToken: process.env.VITE_MP_ACCESS_TOKEN || '',
-    options: { timeout: 5000 }
+    options: mpClientOptions
 });
 
 // Token de la sede, solo si pertenece a la academia. El sandbox global no se usa para otra academia.
@@ -419,7 +427,7 @@ async function getMPClientForSede(sedeId, academiaId) {
         if (sedeToken) {
             return new MercadoPagoConfig({
                 accessToken: sedeToken,
-                options: { timeout: 5000 }
+                options: mpClientOptions
             });
         }
         const globalToken = process.env.VITE_MP_ACCESS_TOKEN || '';

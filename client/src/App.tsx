@@ -22,9 +22,9 @@ import {
   ChevronLeft,
   Camera,
   Monitor,
-  Phone,
   Ticket,
   Link2,
+  MessageCircle,
   Moon,
   Sun
 } from 'lucide-react';
@@ -43,7 +43,7 @@ import type {
   AutomationConfig,
   ClassSlot
 } from './types';
-import { BRAND, avatarSrc, academyLogoSrc, appPath } from './brand';
+import { BRAND, avatarSrc, academyLogoSrc, appPath, studentWhatsappHref } from './brand';
 import { fetchPublicAcademy, isTenantAcademy, readCachedHostAcademy, readSavedMobileAcademy, saveMobileAcademy, type PublicAcademy } from './tenant';
 import AcademyLanding from './AcademyLanding';
 import AcademyComingSoon from './AcademyComingSoon';
@@ -4805,12 +4805,31 @@ const App: React.FC = () => {
                             title="Registrar pago manual">
                             <DollarSign size={15} />
                           </button>
-                          <button
-                            onClick={() => window.open(`https://wa.me/${student.phone?.replace(/\D/g, '')}?text=Hola ${student.name}...`)}
-                            style={{ background: 'rgba(37,211,102,0.1)', border: 'none', width: '34px', height: '34px', borderRadius: '8px', color: '#25D366', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
-                            title="WhatsApp">
-                            <Phone size={15} />
-                          </button>
+                          {(() => {
+                            const waUrl = studentWhatsappHref(student);
+                            return (
+                              <button
+                                type="button"
+                                disabled={!waUrl}
+                                onClick={() => waUrl && window.open(waUrl, '_blank', 'noopener,noreferrer')}
+                                style={{
+                                  background: waUrl ? 'rgba(37,211,102,0.14)' : 'rgba(148,163,184,0.12)',
+                                  border: waUrl ? '1px solid rgba(37,211,102,0.32)' : '1px solid transparent',
+                                  width: '34px',
+                                  height: '34px',
+                                  borderRadius: '8px',
+                                  color: waUrl ? '#25D366' : '#94a3b8',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  cursor: waUrl ? 'pointer' : 'not-allowed',
+                                  opacity: waUrl ? 1 : 0.55,
+                                }}
+                                title={waUrl ? `Contactar por WhatsApp a ${student.name}` : 'Sin teléfono registrado'}>
+                                <MessageCircle size={15} />
+                              </button>
+                            );
+                          })()}
                           <button
                             onClick={() => setSelectedStudent(student)}
                             style={{ background: 'none', border: '1px solid var(--panel-border)', height: '34px', paddingInline: '0.8rem', borderRadius: '8px', color: 'var(--panel-text)', fontSize: '0.65rem', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap' }}>
@@ -4938,9 +4957,33 @@ const App: React.FC = () => {
                                 }} style={{ background: 'rgba(5,168,106,0.1)', border: 'none', padding: '0.63rem', borderRadius: '0.8rem', color: 'var(--logo-green)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }} title="Registrar Pago Manual">
                                   <DollarSign size={15} />
                                 </button>
-                                <button onClick={() => window.open(`https://wa.me/${student.phone?.replace(/\D/g, '')}?text=Hola ${student.name}...`)} style={{ background: 'rgba(37,211,102,0.1)', border: 'none', padding: '0.63rem', borderRadius: '0.8rem', color: '#25D366', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }} title="WhatsApp">
-                                  <Phone size={15} />
-                                </button>
+                                {(() => {
+                                  const waUrl = studentWhatsappHref(student);
+                                  return (
+                                    <button
+                                      type="button"
+                                      disabled={!waUrl}
+                                      onClick={() => waUrl && window.open(waUrl, '_blank', 'noopener,noreferrer')}
+                                      style={{
+                                        background: waUrl ? 'rgba(37,211,102,0.14)' : 'rgba(148,163,184,0.12)',
+                                        border: waUrl ? '1px solid rgba(37,211,102,0.32)' : '1px solid transparent',
+                                        padding: '0.58rem 0.82rem',
+                                        borderRadius: '0.8rem',
+                                        color: waUrl ? '#25D366' : '#94a3b8',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '0.38rem',
+                                        fontSize: '0.72rem',
+                                        fontWeight: 800,
+                                        cursor: waUrl ? 'pointer' : 'not-allowed',
+                                        opacity: waUrl ? 1 : 0.55,
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                      title={waUrl ? `Contactar por WhatsApp a ${student.name}` : 'Sin teléfono registrado'}>
+                                      <MessageCircle size={15} /> WhatsApp
+                                    </button>
+                                  );
+                                })()}
                                 <button onClick={() => setSelectedStudent(student)} style={{ background: 'none', border: '1px solid var(--glass-border)', padding: '0.6rem 1.2rem', borderRadius: '0.8rem', color: 'var(--text-main)', fontSize: '0.7rem', fontWeight: 800, cursor: 'pointer' }}>DETALLES</button>
                               </div>
                             </td>

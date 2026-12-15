@@ -120,6 +120,45 @@
   flex: 1;
 }
 
+.sf-hero-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.sf-wa-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.34rem 0.72rem;
+  border-radius: 999px;
+  background: rgba(37, 211, 102, 0.14);
+  border: 1px solid rgba(37, 211, 102, 0.35);
+  color: #15803d;
+  font-size: 0.75rem;
+  font-weight: 800;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.sf-wa-btn:hover {
+  background: rgba(37, 211, 102, 0.24);
+}
+
+.panel-dark .sf-wa-btn {
+  color: #4ade80;
+}
+
+.sf-wa-btn.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  background: var(--panel-surface, #f1f5f9);
+  border-color: var(--panel-border, rgba(22, 22, 22, 0.1));
+  color: var(--panel-muted, #64748b);
+}
+
 .sf-link {
   align-self: flex-start;
   background: none;

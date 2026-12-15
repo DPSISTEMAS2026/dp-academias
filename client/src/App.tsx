@@ -48,6 +48,10 @@ import { fetchPublicAcademy, isTenantAcademy, readCachedHostAcademy, readSavedMo
 import AcademyLanding from './AcademyLanding';
 import AcademyComingSoon from './AcademyComingSoon';
 import { getCustomAcademySite } from './academies';
+import { isAllianceSlug } from './academies/allianceprovidencia/alliancePlans';
+
+const AllianceAutoPayPanel = React.lazy(() => import('./academies/allianceprovidencia/AllianceAutoPayPanel'));
+const AllianceStudentBillingModal = React.lazy(() => import('./academies/allianceprovidencia/AllianceStudentBillingModal'));
 import { saveAuthToken } from './authFetch';
 import { PHOTO_LOCK_MESSAGE, PHOTO_UPLOADS_ALLOWED, uploadAcademyDataUrl, uploadAcademyFile } from './uploadAcademyImage';
 import { studentSoftCap } from './founderPlan';
@@ -1437,9 +1441,65 @@ const App: React.FC = () => {
     }
   };
 
+  const handleSyncAllianceBilling = async (
+    studentId: string,
+    patch: {
+      plan?: string;
+      monthlyFee?: number;
+      isPaid?: boolean;
+      lastPaymentDate?: string;
+      lastPaymentMonth?: string;
+      paymentMethod?: string;
+    }
+  ) => {
+    const existing = students.find((s) => s.id === studentId) || (currentUser?.id === studentId ? currentUser : null);
+    const nextHistory = Array.isArray(existing?.history) ? [...existing.history] : [];
+    if (patch.isPaid && patch.paymentMethod && patch.lastPaymentDate) {
+      nextHistory.push({
+        date: patch.lastPaymentDate,
+        status: 'Completado',
+        amount: patch.monthlyFee ?? existing?.monthlyFee ?? 70000,
+        method: patch.paymentMethod,
+        transaction_id: `KLAP-SIM-${Date.now().toString().slice(-6)}`,
+      } as any);
+    }
+    const applyPatch = (s: Student): Student => ({
+      ...s,
+      ...(patch.plan !== undefined ? { plan: patch.plan } : {}),
+      ...(patch.monthlyFee !== undefined ? { monthlyFee: patch.monthlyFee } : {}),
+      ...(patch.isPaid !== undefined ? { isPaid: patch.isPaid } : {}),
+      ...(patch.lastPaymentDate !== undefined ? { lastPaymentDate: patch.lastPaymentDate } : {}),
+      ...(patch.lastPaymentMonth !== undefined ? { lastPaymentMonth: patch.lastPaymentMonth } : {}),
+      history: nextHistory,
+    });
+    setStudents((prev) => prev.map((s) => (s.id === studentId ? applyPatch(s) : s)));
+    if (currentUser && currentUser.id === studentId) {
+      const updated = applyPatch(currentUser);
+      setCurrentUser(updated);
+      localStorage.setItem('currentUser', JSON.stringify(updated));
+    }
+    try {
+      await fetch(`${API_URL}/api/students/${studentId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(patch.plan !== undefined ? { plan: patch.plan } : {}),
+          ...(patch.monthlyFee !== undefined ? { monthlyFee: patch.monthlyFee } : {}),
+          ...(patch.isPaid !== undefined ? { isPaid: patch.isPaid } : {}),
+          ...(patch.lastPaymentDate !== undefined ? { lastPaymentDate: patch.lastPaymentDate } : {}),
+          ...(patch.lastPaymentMonth !== undefined ? { lastPaymentMonth: patch.lastPaymentMonth } : {}),
+          history: nextHistory,
+        }),
+      });
+    } catch (e) {
+      console.error('Error syncing Alliance billing:', e);
+    }
+  };
+
   const handleOpenAddStudent = () => {
     const isNs = publicAcademy?.slug === 'northsidefightclub';
     const isRanas = publicAcademy?.slug === 'ranasjiujitsu';
+    const isAlliance = isAllianceSlug(publicAcademy?.slug);
     setNewStudentData({
       name: '',
       email: '',
@@ -1447,8 +1507,8 @@ const App: React.FC = () => {
       birthDate: '',
       documentId: '',
       belt: 'WHITE' as Belt,
-      plan: isNs ? 'BJJ' : (isRanas ? '2' : '3'),
-      monthlyFee: isNs ? 40000 : (isRanas ? (fees.adults['2'] || 35000) : (fees.adults['3'] || 40000)),
+      plan: isAlliance ? 'alliance_adult_auto_annual' : (isNs ? 'BJJ' : (isRanas ? '2' : '3')),
+      monthlyFee: isAlliance ? 70000 : (isNs ? 40000 : (isRanas ? (fees.adults['2'] || 35000) : (fees.adults['3'] || 40000))),
       discountCategory: '',
       discountPercentage: 0,
       sedeId: activeSedeId ? activeSedeId.toString() : '',
@@ -4015,6 +4075,19 @@ const App: React.FC = () => {
         <AnimatePresence>
         {showPaymentModal && paymentModalTarget && (() => {
           const studentsArr = Array.isArray(paymentModalTarget) ? paymentModalTarget : [paymentModalTarget];
+          if (isAllianceSlug(publicAcademy?.slug) && studentsArr[0]) {
+            return (
+              <Suspense fallback={null}>
+                <AllianceStudentBillingModal
+                  student={studentsArr[0]}
+                  fees={fees}
+                  formatCLP={formatCLP}
+                  onClose={closePaymentModal}
+                  onSyncStudentBilling={handleSyncAllianceBilling}
+                />
+              </Suspense>
+            );
+          }
           const isNorthsidePay = publicAcademy?.slug === 'northsidefightclub';
           const enrollmentCount = isNorthsidePay
             ? studentsArr.filter((s: any) => {
@@ -5165,16 +5238,31 @@ const App: React.FC = () => {
 
           {activeTab === 'payments' && (
             <motion.div key="payments" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }}>
-              <PaymentsPanel
-                students={students}
-                fees={fees}
-                automation={automation}
-                formatCLP={formatCLP}
-                academySlug={publicAcademy?.slug}
-                onSaveFees={(next) => { setFees(next); handleSaveFees(next); }}
-                onSaveAutomation={(next) => { setAutomation(next); handleSaveAutomation(next); }}
-                onRegisterPayment={(id, date) => handleManualPayment(id, date)}
-              />
+              {isAllianceSlug(publicAcademy?.slug) ? (
+                <Suspense fallback={<div style={{ padding: '2rem', color: '#a19e97', fontWeight: 700 }}>Cargando Pago Automático Alliance…</div>}>
+                  <AllianceAutoPayPanel
+                    students={students}
+                    fees={fees}
+                    automation={automation}
+                    formatCLP={formatCLP}
+                    onSaveFees={(next) => { setFees(next); handleSaveFees(next); }}
+                    onSaveAutomation={(next) => { setAutomation(next); handleSaveAutomation(next); }}
+                    onRegisterPayment={(id, date) => handleManualPayment(id, date)}
+                    onSyncStudentBilling={handleSyncAllianceBilling}
+                  />
+                </Suspense>
+              ) : (
+                <PaymentsPanel
+                  students={students}
+                  fees={fees}
+                  automation={automation}
+                  formatCLP={formatCLP}
+                  academySlug={publicAcademy?.slug}
+                  onSaveFees={(next) => { setFees(next); handleSaveFees(next); }}
+                  onSaveAutomation={(next) => { setAutomation(next); handleSaveAutomation(next); }}
+                  onRegisterPayment={(id, date) => handleManualPayment(id, date)}
+                />
+              )}
             </motion.div>
           )}
 
@@ -6285,6 +6373,19 @@ const App: React.FC = () => {
         {/* ====== DUAL PAYMENT MODAL ====== */}
         {showPaymentModal && paymentModalTarget && (() => {
           const studentsArr = Array.isArray(paymentModalTarget) ? paymentModalTarget : [paymentModalTarget];
+          if (isAllianceSlug(publicAcademy?.slug) && studentsArr[0]) {
+            return (
+              <Suspense fallback={null}>
+                <AllianceStudentBillingModal
+                  student={studentsArr[0]}
+                  fees={fees}
+                  formatCLP={formatCLP}
+                  onClose={closePaymentModal}
+                  onSyncStudentBilling={handleSyncAllianceBilling}
+                />
+              </Suspense>
+            );
+          }
           const isNorthsidePay = publicAcademy?.slug === 'northsidefightclub';
           const enrollmentCount = isNorthsidePay
             ? studentsArr.filter((s: any) => {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { CheckCircle2, ChevronDown, ChevronLeft, ChevronUp, Plus, Trash2, UserPlus, Users } from 'lucide-react';
 import { academyLogoSrc, appPath } from './brand';
 import { readPublicCache } from './publicCache';
-import type { PublicAcademy } from './tenant';
+import { saveMobileAcademy, type PublicAcademy } from './tenant';
 import type { Belt, PlanFees, Student } from './types';
 import './StudentSignup.css';
 
@@ -174,8 +174,19 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
   }, [apiUrl, slugParam]);
 
   const age = useMemo(() => calcAge(birthDate), [birthDate]);
-  const cachedAcademy = useMemo(() => readPublicCache<PublicAcademy>('academy'), []);
+  const cachedAcademy = useMemo(() => {
+    const cached = readPublicCache<PublicAcademy>('academy');
+    if (slugParam && cached?.slug?.toLowerCase() !== slugParam.toLowerCase()) return null;
+    return cached;
+  }, [slugParam]);
   const activeAcademy = info?.academy || cachedAcademy;
+
+  const goAcademyLogin = () => {
+    if (info?.academy?.slug) {
+      saveMobileAcademy(info.academy);
+    }
+    onGoLogin();
+  };
   const isMinor = age !== null && age < 18;
   const isComingSoon = activeAcademy?.siteMode === 'coming_soon';
   const hasOwnSite = Boolean(activeAcademy?.customDomain);
@@ -361,7 +372,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
             </a>
           )}
           {!isTrueComingSoon && (
-            <button type="button" onClick={onGoLogin} className="ss-btn-ghost">
+            <button type="button" onClick={goAcademyLogin} className="ss-btn-ghost">
               Ya tengo cuenta
             </button>
           )}
@@ -503,7 +514,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                   Entrar a mi portal →
                 </button>
               ) : (
-                <button type="button" className="ss-btn" onClick={onGoLogin}>
+                <button type="button" className="ss-btn" onClick={goAcademyLogin}>
                   Ir al acceso →
                 </button>
               )}

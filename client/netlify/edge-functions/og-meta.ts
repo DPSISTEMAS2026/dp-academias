@@ -36,9 +36,14 @@ export default async function handler(
 ) {
   const url = new URL(request.url);
   const host = url.hostname.toLowerCase().replace(/^www\./, "");
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const slugParam = (url.searchParams.get("slug") || "").trim().toLowerCase().replace(/[^a-z0-9-]/g, "");
+  const isMarketingHost = !host || DP_MARKETING_HOSTS.has(host);
+  const isAuth = path === "/acceso" || path === "/login";
 
-  // Marketing host keeps DP Sistemas metadata untouched
-  if (!host || DP_MARKETING_HOSTS.has(host)) {
+  // Marketing host without ?slug= keeps DP Sistemas landing metadata untouched,
+  // except /acceso which gets clean portal login metadata (no sales copy).
+  if (isMarketingHost && !slugParam && !isAuth) {
     return;
   }
 
@@ -46,6 +51,31 @@ export default async function handler(
   const contentType = response.headers.get("content-type") || "";
   if (!contentType.includes("text/html")) {
     return response;
+  }
+
+  // Clean portal preview for https://academias.dpsistemas.cl/acceso (universal login)
+  if (isMarketingHost && !slugParam && isAuth) {
+    const portalTitle = "Acceso | DP Academias";
+    const portalDesc = "Ingresa con tu correo para acceder al portal de tu academia.";
+    const portalUrl = `${url.origin}${path}`;
+    const portalImg = `${url.origin}/icon-512.png`;
+    let html = await response.text();
+    html = html.replace(/<script\s+type="application\/ld\+json">[\s\S]*?<\/script>/gi, "");
+    html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escHtml(portalTitle)}</title>`);
+    html = html.replace(/<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i, `<link rel="canonical" href="${escAttr(portalUrl)}" />`);
+    html = replaceMeta(html, "name", "description", portalDesc);
+    html = replaceMeta(html, "property", "og:url", portalUrl);
+    html = replaceMeta(html, "property", "og:title", portalTitle);
+    html = replaceMeta(html, "property", "og:description", portalDesc);
+    html = replaceMeta(html, "property", "og:image", portalImg);
+    html = replaceMeta(html, "property", "og:site_name", "DP Academias");
+    html = replaceMeta(html, "name", "twitter:title", portalTitle);
+    html = replaceMeta(html, "name", "twitter:description", portalDesc);
+    html = replaceMeta(html, "name", "twitter:image", portalImg);
+    const headers = new Headers(response.headers);
+    headers.delete("content-length");
+    headers.set("cache-control", "public, max-age=60, stale-while-revalidate=300");
+    return new Response(html, { status: response.status, headers });
   }
 
   const apiBase = (
@@ -64,9 +94,12 @@ export default async function handler(
   } | null = null;
 
   try {
-    const apiRes = await fetch(`${apiBase}/api/public/academy`, {
-      headers: { "X-Academy-Host": host },
-      signal: AbortSignal.timeout(4000),
+    const apiEndpoint = slugParam
+      ? `${apiBase}/api/public/academy?slug=${encodeURIComponent(slugParam)}`
+      : `${apiBase}/api/public/academy`;
+    const apiRes = await fetch(apiEndpoint, {
+      headers: slugParam ? {} : { "X-Academy-Host": host },
+      signal: AbortSignal.timeout(5500),
     });
     if (apiRes.ok) {
       const data = await apiRes.json();
@@ -82,9 +115,7 @@ export default async function handler(
     return response;
   }
 
-  const path = url.pathname.replace(/\/+$/, "") || "/";
   const isSignup = path === "/registro" || path === "/inscripcion";
-  const isAuth = path === "/acceso";
 
   const name = academy.name;
   const tagline = academy.tagline ? String(academy.tagline).trim() : "";
@@ -99,7 +130,7 @@ export default async function handler(
   const pageDesc = isSignup
     ? `Formulario de inscripción inicial de alumnos y familias de ${name}.`
     : academy.siteMode === "coming_soon"
-      ? `${tagline ? `${tagline} · ` : ""}Estamos configurando tu academia. Completa tu formulario de registro aquí.`
+      ? `${tagline ? `${tagline} · ` : ""}Portal oficial de alumnos de ${name}.`
       : `${tagline ? `${tagline} · ` : ""}Sitio oficial y portal de alumnos de ${name}.`;
 
   const rawLogo = academy.logoUrl || "";
@@ -108,7 +139,9 @@ export default async function handler(
     : `${url.origin}/icon-512.png`;
 
   const themeColor = academy.color || "#111111";
-  const canonicalUrl = `${url.origin}${url.pathname}`;
+  const canonicalUrl = slugParam
+    ? `${url.origin}${path}?slug=${encodeURIComponent(slugParam)}`
+    : `${url.origin}${path}`;
 
   let html = await response.text();
 

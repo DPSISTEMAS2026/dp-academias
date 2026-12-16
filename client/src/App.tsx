@@ -2340,6 +2340,7 @@ const App: React.FC = () => {
           const sId = student.sedeId || student.sede_id || 1;
           setActiveSedeId(sId);
           localStorage.setItem('activeSedeId', sId.toString());
+          localStorage.setItem('viewMode', 'app');
           window.history.pushState({}, '', _isHubHost ? appPath('/acceso') : (appPath('/') || '/'));
           setViewMode('app');
           fetchDataForSede(sId, true);

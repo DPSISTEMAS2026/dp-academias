@@ -2443,24 +2443,52 @@ const App: React.FC = () => {
 
         {/* Cortina cinemática de transición DP → Academia (Portal + CSS @keyframes 100% GPU, imposible de trabar en móvil) */}
         {morphAcademy && typeof document !== 'undefined' && createPortal(
-          <div
-            key={`curtain-${morphAcademy.slug}`}
-            className="dp-morph-curtain"
-            style={{
-              background: morphAcademy.slug === 'northsidefightclub'
-                ? 'linear-gradient(135deg, #050507 0%, #17090b 65%, #B82626 100%)'
-                : `linear-gradient(135deg, #050811 0%, ${morphAcademy.color || '#006970'} 100%)`,
-            }}
-          >
-            <img
-              src={academyLogoSrc(morphAcademy, API_URL)}
-              alt={morphAcademy.name || ''}
-              className="dp-morph-curtain-logo"
-            />
-            <span className="dp-morph-curtain-name">
-              {morphAcademy.name}
-            </span>
-          </div>,
+          (() => {
+            const morphSlug = String(morphAcademy.slug || '').toLowerCase();
+            const isMorphRanas = morphSlug.includes('ranas');
+            const isMorphAlliance = morphSlug.includes('alliance');
+            return (
+              <div
+                key={`curtain-${morphAcademy.slug}`}
+                className="dp-morph-curtain"
+                style={{
+                  background: isMorphRanas
+                    ? '#000000'
+                    : isMorphAlliance
+                      ? '#0b0b0b'
+                      : morphSlug === 'northsidefightclub'
+                        ? 'linear-gradient(135deg, #050507 0%, #17090b 65%, #B82626 100%)'
+                        : `linear-gradient(135deg, #050811 0%, ${morphAcademy.color || '#006970'} 100%)`,
+                }}
+              >
+                <img
+                  src={academyLogoSrc(morphAcademy, API_URL)}
+                  alt={morphAcademy.name || ''}
+                  className="dp-morph-curtain-logo"
+                  style={isMorphRanas
+                    ? {
+                        width: '132px',
+                        height: '132px',
+                        borderRadius: '50%',
+                        objectFit: 'cover',
+                        border: '3px solid #05A86A',
+                        boxShadow: '0 18px 50px rgba(0, 0, 0, 0.85)',
+                      }
+                    : isMorphAlliance
+                      ? {
+                          width: '132px',
+                          height: '132px',
+                          borderRadius: '50%',
+                          objectFit: 'cover',
+                        }
+                      : undefined}
+                />
+                <span className="dp-morph-curtain-name">
+                  {morphAcademy.name}
+                </span>
+              </div>
+            );
+          })(),
           document.body
         )}
 
@@ -4411,7 +4439,16 @@ const App: React.FC = () => {
             <img
               src={academyLogoSrc(publicAcademy, API_URL)}
               alt={publicAcademy?.name || 'Academia'}
-              style={{ width: isMobile ? '120px' : '148px', height: isMobile ? '114px' : '140px', objectFit: 'contain', display: 'block' }}
+              style={isRanasSidebar
+                ? {
+                    width: isMobile ? '106px' : '120px',
+                    height: isMobile ? '106px' : '120px',
+                    borderRadius: '50%',
+                    objectFit: 'cover',
+                    border: '2.5px solid #05A86A',
+                    display: 'block',
+                  }
+                : { width: isMobile ? '120px' : '148px', height: isMobile ? '114px' : '140px', objectFit: 'contain', display: 'block' }}
             />
             <div style={{ fontSize: '0.68rem', fontWeight: 700, color: isDarkSidebar ? '#ffffff' : '#64748b', letterSpacing: '0.12em', textTransform: 'uppercase', marginTop: '0.55rem' }}>
               {isTenantAcademy(publicAcademy) ? publicAcademy.name : 'Panel administración'}

@@ -164,6 +164,26 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
         if (data.academy?.name) {
           document.title = `Inscripción · ${data.academy.name}`;
         }
+        if (data.academy?.logoUrl) {
+          const favHref = academyLogoSrc(data.academy, apiUrl);
+          if (favHref) {
+            let iconEl = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+            if (!iconEl) {
+              iconEl = document.createElement('link');
+              iconEl.rel = 'icon';
+              document.head.appendChild(iconEl);
+            }
+            iconEl.setAttribute('href', favHref);
+            iconEl.removeAttribute('type');
+            let appleEl = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+            if (!appleEl) {
+              appleEl = document.createElement('link');
+              appleEl.rel = 'apple-touch-icon';
+              document.head.appendChild(appleEl);
+            }
+            appleEl.setAttribute('href', favHref);
+          }
+        }
         if (data.sedes?.length) {
           setSedeId(String(data.sedes[0].id));
         }

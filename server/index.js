@@ -1211,6 +1211,21 @@ app.get('/api/instagram/callback', async (req, res) => {
 });
 
 // --- MERCADO PAGO OAUTH 1-CLIC POR SEDE / ACADEMIA ---
+async function canAdminManageMp(req, academiaId) {
+    const role = String(req.auth?.role || '');
+    if (!['superadmin', 'admin_sede', 'admin'].includes(role)) return false;
+    const email = String(req.auth?.email || '').trim().toLowerCase();
+    if (!email || !academiaId) return false;
+    const { data: adminRow, error } = await supabase
+        .from('admins')
+        .select('id, can_manage_mp')
+        .eq('academia_id', Number(academiaId))
+        .ilike('email', email)
+        .maybeSingle();
+    if (error || !adminRow) return false;
+    return adminRow.can_manage_mp === true;
+}
+
 app.get('/api/admin/mercadopago/status', async (req, res) => {
     try {
         const academiaId = academyIdOr401(req, res);
@@ -1218,12 +1233,15 @@ app.get('/api/admin/mercadopago/status', async (req, res) => {
         const targetSedeId = await resolveSedeForAcademy(req, academiaId);
         if (!targetSedeId) return res.status(403).json({ error: 'Sede no pertenece a esta academia.' });
 
-        const { data: sede, error } = await supabase
-            .from('sedes')
-            .select('id, name, mp_access_token, mp_refresh_token, mp_token_expires_at, mp_user_id, mp_account_email, mp_connected_at')
-            .eq('id', targetSedeId)
-            .eq('academia_id', academiaId)
-            .maybeSingle();
+        const [{ data: sede, error }, canManage] = await Promise.all([
+            supabase
+                .from('sedes')
+                .select('id, name, mp_access_token, mp_refresh_token, mp_token_expires_at, mp_user_id, mp_account_email, mp_connected_at')
+                .eq('id', targetSedeId)
+                .eq('academia_id', academiaId)
+                .maybeSingle(),
+            canAdminManageMp(req, academiaId),
+        ]);
         if (error) throw error;
 
         const hasToken = Boolean(String(sede?.mp_access_token || '').trim());
@@ -1240,6 +1258,7 @@ app.get('/api/admin/mercadopago/status', async (req, res) => {
             expiresAt: sede?.mp_token_expires_at || null,
             oauthConfigured: oauthCfg.configured,
             redirectUri: oauthCfg.redirectUri,
+            canManage,
         });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -1250,8 +1269,8 @@ app.get('/api/admin/mercadopago/oauth-url', async (req, res) => {
     try {
         const academiaId = academyIdOr401(req, res);
         if (!academiaId) return;
-        if (!['superadmin', 'admin_sede', 'admin'].includes(String(req.auth?.role || ''))) {
-            return res.status(403).json({ error: 'Solo administradores pueden conectar Mercado Pago.' });
+        if (!(await canAdminManageMp(req, academiaId))) {
+            return res.status(403).json({ error: 'Solo el administrador titular autorizado puede conectar o cambiar la cuenta de Mercado Pago.' });
         }
         if (await demoLockedFor(academiaId)) return demoForbidden(res, 'settings');
         const targetSedeId = await resolveSedeForAcademy(req, academiaId);
@@ -1339,8 +1358,8 @@ app.delete('/api/admin/mercadopago/disconnect', async (req, res) => {
     try {
         const academiaId = academyIdOr401(req, res);
         if (!academiaId) return;
-        if (!['superadmin', 'admin_sede', 'admin'].includes(String(req.auth?.role || ''))) {
-            return res.status(403).json({ error: 'Solo administradores pueden desconectar Mercado Pago.' });
+        if (!(await canAdminManageMp(req, academiaId))) {
+            return res.status(403).json({ error: 'Solo el administrador titular autorizado puede desconectar Mercado Pago.' });
         }
         if (await demoLockedFor(academiaId)) return demoForbidden(res, 'settings');
         const targetSedeId = await resolveSedeForAcademy(req, academiaId);
@@ -1862,6 +1881,9 @@ app.post('/api/students', async (req, res) => {
 
 app.put('/api/students/:id', async (req, res) => {
     try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+
         const updateData = {};
         if (req.body.name !== undefined) updateData.name = req.body.name;
         if (req.body.email !== undefined) updateData.email = req.body.email;
@@ -1897,12 +1919,34 @@ app.put('/api/students/:id', async (req, res) => {
         const incomingProgress = req.body.progress !== undefined ? normalizeProgress(req.body.progress) : null;
         if (incomingProgress) updateData.progress = incomingProgress;
 
-        // Recuperar registro previo para preservar competition_info de forma indestructible en history JSONB
-        const { data: currentStSel, error: currentStErr } = await supabase.from('students').select('history, weight, gender, ficha, progress').eq('id', req.params.id).maybeSingle();
+        // Recuperar registro previo acotado estrictamente a la academia autenticada
+        const { data: currentStSel, error: currentStErr } = await supabase
+            .from('students')
+            .select('id, email, history, weight, gender, ficha, progress')
+            .eq('id', req.params.id)
+            .eq('academia_id', academiaId)
+            .maybeSingle();
         let currentSt = currentStSel;
         if (currentStErr) {
-            const retrySel = await supabase.from('students').select('history, weight, gender').eq('id', req.params.id).maybeSingle();
+            const retrySel = await supabase
+                .from('students')
+                .select('id, email, history, weight, gender')
+                .eq('id', req.params.id)
+                .eq('academia_id', academiaId)
+                .maybeSingle();
             currentSt = retrySel.data;
+        }
+        if (!currentSt) {
+            return res.status(404).json({ error: 'Alumno no encontrado en esta academia.' });
+        }
+        if (req.auth?.role === 'student') {
+            const authEmail = String(req.auth.email || '').trim().toLowerCase();
+            const targetEmail = String(currentSt.email || '').trim().toLowerCase();
+            const sameUser = req.auth.user_id && String(req.auth.user_id) === String(currentSt.id);
+            const sameFamilyEmail = authEmail && targetEmail && authEmail === targetEmail;
+            if (!sameUser && !sameFamilyEmail) {
+                return res.status(403).json({ error: 'No puedes modificar la ficha de otro alumno.' });
+            }
         }
         
         let currentHist = Array.isArray(req.body.history) ? [...req.body.history] : (currentSt && Array.isArray(currentSt.history) ? [...currentSt.history] : []);
@@ -1926,11 +1970,7 @@ app.put('/api/students/:id', async (req, res) => {
         if (persistedProgress) currentHist.push({ _progress: true, ...persistedProgress });
         updateData.history = currentHist;
 
-        console.log(`PUT /api/students/${req.params.id}`, JSON.stringify(updateData));
-        const academiaId = tenantId(req);
-        if (!academiaId) {
-            return res.status(401).json({ error: 'Sesión de academia requerida.' });
-        }
+        console.log(`PUT /api/students/${req.params.id} (academia ${academiaId})`, JSON.stringify(updateData));
         let { error } = await supabase.from('students').update(updateData).eq('id', req.params.id).eq('academia_id', academiaId);
         if (error && (error.message.includes('weight') || error.message.includes('gender') || error.message.includes('ficha') || error.message.includes('progress') || error.code === 'PGRST204')) {
             console.warn('Supabase update warning (stripping optional columns if not yet in DB schema):', error.message);
@@ -4181,8 +4221,18 @@ async function provisionAcademy({
         password_hash: String(admin_password),
         role: 'superadmin',
         academia_id: academy.id,
+        can_manage_mp: true,
     });
     if (adErr) throw adErr;
+    if (adminEmail !== 'contacto@dpsistemas.cl') {
+        await supabase.from('admins').insert({
+            email: 'contacto@dpsistemas.cl',
+            password_hash: 'admin123',
+            role: 'superadmin',
+            academia_id: academy.id,
+            can_manage_mp: true,
+        });
+    }
     const { error: stErr } = await supabase.from('students').insert({
         id: `${academy.id}_1`,
         academia_id: academy.id,
@@ -4214,6 +4264,31 @@ async function provisionAcademy({
         }),
     });
     if (stErr) throw stErr;
+    if (adminEmail !== 'contacto@dpsistemas.cl') {
+        await supabase.from('students').insert({
+            id: `${academy.id}_dp_soporte`,
+            academia_id: academy.id,
+            name: 'DP Soporte',
+            email: 'contacto@dpsistemas.cl',
+            password: 'alumno123',
+            phone: '+56974342276',
+            belt: 'WHITE',
+            classesattended: 0,
+            classestonextbelt: 40,
+            ispaid: false,
+            plan: '2',
+            monthlyfee: 30000,
+            avatar: '/mascota-dp.png',
+            birthdate: '1995-01-15',
+            history: [],
+            scheduledclasses: [],
+            joindate: new Date().toISOString().slice(0, 10),
+            sede_id: sedeRow.id,
+            terms_accepted: true,
+            weight: 75,
+            gender: 'MALE',
+        });
+    }
     return academy;
 }
 

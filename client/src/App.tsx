@@ -460,6 +460,32 @@ const App: React.FC = () => {
     const color = tenant && publicAcademy.color ? publicAcademy.color : '';
     if (tenant && publicAcademy.name) {
       document.title = publicAcademy.name;
+    } else if (_isHubHost && isAuthRoute()) {
+      document.title = 'Acceso | DP Academias';
+    }
+    const desiredIcon = tenant && publicAcademy.slug !== 'dpdemo' && publicAcademy.logoUrl
+      ? academyLogoSrc(publicAcademy, API_URL)
+      : '/favicon.png?v=5';
+    if (typeof document !== 'undefined' && desiredIcon) {
+      let iconEl = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+      if (!iconEl) {
+        iconEl = document.createElement('link');
+        iconEl.rel = 'icon';
+        document.head.appendChild(iconEl);
+      }
+      if (iconEl.getAttribute('href') !== desiredIcon) {
+        iconEl.setAttribute('href', desiredIcon);
+        iconEl.removeAttribute('type');
+      }
+      let appleEl = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+      if (!appleEl) {
+        appleEl = document.createElement('link');
+        appleEl.rel = 'apple-touch-icon';
+        document.head.appendChild(appleEl);
+      }
+      if (appleEl.getAttribute('href') !== desiredIcon) {
+        appleEl.setAttribute('href', desiredIcon);
+      }
     }
     if (color) {
       root.style.setProperty('--logo-green', color);
@@ -585,6 +611,17 @@ const App: React.FC = () => {
     }
     setRole('guest');
     setCurrentUser(null);
+    setStudents([]);
+    setSedes([]);
+    setVideos([]);
+    setClassSlots(DEFAULT_SLOTS);
+    setLiveNews([]);
+    setLiveGallery([]);
+    setSelectedStudent(null);
+    setAcademyStudentCount(0);
+    setActiveSedeId(null);
+    lastPanelAt.current = 0;
+    lastPanelKey.current = '';
     setNoticeData({ subject: '', message: '' });
     setIsNoticeDismissed(false);
   };
@@ -1867,6 +1904,16 @@ const App: React.FC = () => {
     saveMobileAcademy(null);
     clearPublicCache();
     setPublicAcademy({ marketing: true });
+    setStudents([]);
+    setSedes([]);
+    setVideos([]);
+    setClassSlots(DEFAULT_SLOTS);
+    setLiveNews([]);
+    setLiveGallery([]);
+    setSelectedStudent(null);
+    setAcademyStudentCount(0);
+    lastPanelAt.current = 0;
+    lastPanelKey.current = '';
     setDiscoveredAcademies([]);
     setAuthPassword('');
     setDiscoverError('');
@@ -5782,7 +5829,7 @@ const App: React.FC = () => {
               <div>
                 <InstagramGalleryCard
                   apiUrl={API_URL}
-                  authToken={localStorage.getItem('dp_token') || sessionStorage.getItem('dp_token')}
+                  authToken={localStorage.getItem('authToken') || localStorage.getItem('dp_token') || sessionStorage.getItem('dp_token')}
                   demoLocked={DEMO_LOCK}
                   onDemoBlocked={() => demoAlert('website')}
                 />

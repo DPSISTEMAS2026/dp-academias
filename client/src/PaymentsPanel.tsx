@@ -30,6 +30,7 @@ type MpStatus = {
   expiresAt?: string | null;
   oauthConfigured?: boolean;
   redirectUri?: string;
+  canManage?: boolean;
 };
 
 const RANAS_CHIGUAYANTE_PLANS = [
@@ -288,30 +289,36 @@ export default function PaymentsPanel({
                       : 'Vincula tu cuenta en 1 clic para recibir pagos de mensualidades y eventos directo en tu Mercado Pago.'}
                   </span>
                 </div>
-                <div className="pay-mp-connect-actions">
-                  <button
-                    type="button"
-                    className="pay-mp-btn"
-                    disabled={mpBusy}
-                    onClick={handleConnectMp}
-                  >
-                    {mpBusy
-                      ? 'Abriendo…'
-                      : mpStatus?.connected
-                        ? (mpStatus.mode === 'oauth' ? 'Reconectar cuenta' : 'Activar conexión 1-clic')
-                        : 'Conectar Mercado Pago'}
-                  </button>
-                  {mpStatus?.connected && (
+                {mpStatus?.canManage ? (
+                  <div className="pay-mp-connect-actions">
                     <button
                       type="button"
-                      className="pay-mp-btn-ghost"
+                      className="pay-mp-btn"
                       disabled={mpBusy}
-                      onClick={handleDisconnectMp}
+                      onClick={handleConnectMp}
                     >
-                      Desconectar
+                      {mpBusy
+                        ? 'Abriendo…'
+                        : mpStatus?.connected
+                          ? (mpStatus.mode === 'oauth' ? 'Reconectar cuenta' : 'Activar conexión 1-clic')
+                          : 'Conectar Mercado Pago'}
                     </button>
-                  )}
-                </div>
+                    {mpStatus?.connected && (
+                      <button
+                        type="button"
+                        className="pay-mp-btn-ghost"
+                        disabled={mpBusy}
+                        onClick={handleDisconnectMp}
+                      >
+                        Desconectar
+                      </button>
+                    )}
+                  </div>
+                ) : mpStatus ? (
+                  <div style={{ fontSize: '0.78rem', opacity: 0.72, fontWeight: 600 }}>
+                    Solo el administrador titular autorizado puede vincular o cambiar la cuenta de Mercado Pago.
+                  </div>
+                ) : null}
                 {mpMsg ? <div className="pay-mp-msg">{mpMsg}</div> : null}
               </div>
             )}

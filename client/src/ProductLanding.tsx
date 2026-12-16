@@ -285,7 +285,10 @@ export default function ProductLanding({ onEnter, apiUrl }: Props) {
           <a className="dp-nav-link" href="#plataforma">Qué es</a>
           <a className="dp-nav-link" href="#planes">Planes</a>
           <a className="dp-nav-link" href={companyHref('/preguntas')}>Preguntas</a>
-          <a className="dp-btn dp-btn-ghost" href={whatsappHref()} target="_blank" rel="noopener noreferrer">Solicitar acceso</a>
+          <a className="dp-nav-link" href="#acceso">Solicitar demo</a>
+          <button className="dp-btn dp-btn-solid dp-nav-login" type="button" onClick={onEnter}>
+            Ingresar
+          </button>
         </div>
       </nav>
 
@@ -363,7 +366,7 @@ export default function ProductLanding({ onEnter, apiUrl }: Props) {
               Escribir a DP Sistemas <ArrowRight size={18} />
             </a>
             <button className="dp-btn dp-btn-line" type="button" onClick={onEnter}>
-              Ya me habilitaron el acceso
+              Ingresar con mi correo
             </button>
           </div>
           <p className="dp-access-note">{BRAND.email}</p>

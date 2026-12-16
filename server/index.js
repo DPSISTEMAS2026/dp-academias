@@ -2228,6 +2228,7 @@ app.post('/api/checkout', async (req, res) => {
             2
         );
         const rtParam = encodeURIComponent(returnToken);
+        const returnBasePath = acRow?.custom_domain ? '' : '/acceso';
         const result = await preference.create({
             body: {
                 items: items,
@@ -2237,9 +2238,9 @@ app.post('/api/checkout', async (req, res) => {
                 external_reference: isGroup ? students.map(s => s.id).join(',') : student.id.toString(),
                 metadata: { academia_id: academiaId, sede_id: targetSedeId },
                 back_urls: {
-                    success: `${returnOrigin}/?payment=success&rt=${rtParam}`,
-                    failure: `${returnOrigin}/?payment=failure&rt=${rtParam}`,
-                    pending: `${returnOrigin}/?payment=pending&rt=${rtParam}`
+                    success: `${returnOrigin}${returnBasePath}/?payment=success&rt=${rtParam}`.replace('/acceso/?', '/acceso?'),
+                    failure: `${returnOrigin}${returnBasePath}/?payment=failure&rt=${rtParam}`.replace('/acceso/?', '/acceso?'),
+                    pending: `${returnOrigin}${returnBasePath}/?payment=pending&rt=${rtParam}`.replace('/acceso/?', '/acceso?')
                 },
                 auto_return: "approved",
                 notification_url: webhookUrl
@@ -2743,7 +2744,7 @@ app.post('/api/webhooks', async (req, res) => {
 // Confirmación inmediata + restauración de sesión al volver de Mercado Pago (?payment=success&payment_id=...&rt=...)
 app.post('/api/payments/confirm-return', async (req, res) => {
     try {
-        let academiaId = req.auth?.academiaId || null;
+        let academiaId = req.auth?.academia_id || req.auth?.academiaId || null;
         let returnStudentId = null;
         let returnSedeId = req.body?.sedeId ? Number(req.body.sedeId) : null;
 
@@ -2850,10 +2851,13 @@ app.post('/api/payments/confirm-return', async (req, res) => {
             }
         }
 
+        const { data: acRow } = await supabase.from('academias').select('*').eq('id', academiaId).maybeSingle();
+
         res.json({
             confirmed,
             status: confirmed ? 'approved' : 'pending',
             students: updatedStudents,
+            academy: acRow ? publicAcademyPayload(acRow) : null,
             ...(restoredSession ? { token: restoredSession.token, student: restoredSession.student } : {}),
         });
     } catch (error) {
@@ -4098,6 +4102,24 @@ app.get('/api/public/academy', async (req, res) => {
     }
 });
 
+// Academia autenticada desde el JWT (auto-repara branding en academias sin dominio propio en el hub)
+app.get('/api/auth/academy', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const { data: academy, error } = await supabase
+            .from('academias')
+            .select('*')
+            .eq('id', academiaId)
+            .maybeSingle();
+        if (error) return res.status(500).json({ error: error.message });
+        if (!academy) return res.status(404).json({ error: 'Academia no encontrada' });
+        res.json({ academy: publicAcademyPayload(academy) });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
 function cleanCustomDomain(raw) {
     if (!raw) return null;
     const cleaned = String(raw).trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
@@ -4560,7 +4582,7 @@ app.post('/api/onboarding/:token', async (req, res) => {
     }
 });
 
-// Descubre la(s) academia(s) asociadas a un correo para la app móvil DP Academias
+// Descubre la(s) academia(s) asociadas a un correo para el login universal DP Academias (incluye Demo si está habilitado y vigente)
 app.post('/api/auth/discover', async (req, res) => {
     try {
         const lowerEmail = String(req.body?.email || '').trim().toLowerCase();
@@ -4569,18 +4591,44 @@ app.post('/api/auth/discover', async (req, res) => {
         }
 
         const [adminsRes, studentsRes] = await Promise.all([
-            supabase.from('admins').select('academia_id').ilike('email', lowerEmail),
-            supabase.from('students').select('academia_id').ilike('email', lowerEmail),
+            supabase.from('admins').select('academia_id, access_until').ilike('email', lowerEmail),
+            supabase.from('students').select('academia_id, access_until').ilike('email', lowerEmail),
         ]);
         if (adminsRes.error) throw adminsRes.error;
         if (studentsRes.error) throw studentsRes.error;
 
-        const ids = Array.from(new Set([
-            ...(adminsRes.data || []).map((r) => Number(r.academia_id)),
-            ...(studentsRes.data || []).map((r) => Number(r.academia_id)),
-        ].filter((n) => Number.isFinite(n) && n > 0)));
+        const allRows = [...(adminsRes.data || []), ...(studentsRes.data || [])];
+        const activeIdSet = new Set();
+        const expiredIdSet = new Set();
+        for (const r of allRows) {
+            const aid = Number(r.academia_id);
+            if (!Number.isFinite(aid) || aid <= 0) continue;
+            if (demoAccessBlocked(r)) {
+                expiredIdSet.add(aid);
+            } else {
+                activeIdSet.add(aid);
+            }
+        }
 
+        const staffEmail = (process.env.DP_STAFF_EMAIL || '').trim().toLowerCase();
+        if (staffEmail && lowerEmail === staffEmail && activeIdSet.size === 0) {
+            const { data: demoRow } = await supabase
+                .from('academias')
+                .select('id')
+                .eq('slug', demoAcademySlug())
+                .maybeSingle();
+            if (demoRow?.id) activeIdSet.add(Number(demoRow.id));
+        }
+
+        const ids = Array.from(activeIdSet);
         if (!ids.length) {
+            if (expiredIdSet.size > 0) {
+                return res.json({
+                    academies: [],
+                    expired: true,
+                    message: 'Tu acceso de 24 horas a la demo venció. Escríbenos a DP Sistemas para habilitarlo nuevamente.',
+                });
+            }
             return res.json({ academies: [] });
         }
 
@@ -4653,6 +4701,7 @@ app.post('/api/auth/login', async (req, res) => {
                     sedeId: admin.sede_id,
                     email: admin.email,
                     academiaId: academy.id,
+                    academy: publicAcademyPayload(academy),
                     token,
                 });
             }
@@ -4692,6 +4741,7 @@ app.post('/api/auth/login', async (req, res) => {
                     role: 'student',
                     token: formattedOptions[0].token,
                     academiaId: academy.id,
+                    academy: publicAcademyPayload(academy),
                     student: formattedOptions[0],
                     students: formattedOptions,
                 });

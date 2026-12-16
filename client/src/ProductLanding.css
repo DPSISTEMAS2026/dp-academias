@@ -118,6 +118,11 @@
   background: rgba(242, 244, 247, 0.04);
 }
 
+.dp-nav-login {
+  padding: 0.68rem 1.25rem;
+  font-size: 0.78rem;
+}
+
 .dp-btn-solid {
   background: var(--dp-teal);
   color: #fff;

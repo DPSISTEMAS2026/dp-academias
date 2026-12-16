@@ -39,7 +39,10 @@ export default function CompanyPage({ page, onLogin }: Props) {
           <a className="dp-nav-link" href={`${appPath('/')}#plataforma`}>Qué es</a>
           <a className="dp-nav-link" href={`${appPath('/')}#planes`}>Planes</a>
           <a className="dp-nav-link" href={companyHref('/preguntas')}>Preguntas</a>
-          <a className="dp-btn dp-btn-ghost" href={whatsappHref()} target="_blank" rel="noopener noreferrer">Solicitar acceso</a>
+          <a className="dp-nav-link" href={`${appPath('/')}#acceso`}>Solicitar demo</a>
+          <button className="dp-btn dp-btn-solid dp-nav-login" type="button" onClick={onLogin}>
+            Ingresar
+          </button>
         </div>
       </nav>
 

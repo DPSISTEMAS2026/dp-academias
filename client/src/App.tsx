@@ -165,10 +165,18 @@ const _isCapacitor = typeof window !== 'undefined' && (
   Capacitor.isNativePlatform() ||
   window.location.href.includes('capacitor://')
 );
-const _isDpHubAuth = typeof window !== 'undefined' && (
-  window.location.hostname.toLowerCase().replace(/^www\./, '') === 'academias.dpsistemas.cl'
-  && isAuthRoute()
+const _hostNorm = typeof window !== 'undefined' ? window.location.hostname.toLowerCase().replace(/^www\./, '') : '';
+const _isHubHost = _hostNorm === 'academias.dpsistemas.cl' || _hostNorm === 'localhost' || _hostNorm === '127.0.0.1';
+const _savedHubTenant = typeof window !== 'undefined' && _isHubHost ? readSavedMobileAcademy() : null;
+const _hasActiveHubTenantSession = Boolean(
+  typeof window !== 'undefined'
+  && _isHubHost
+  && (
+    (_savedHubTenant && _savedHubTenant.slug && localStorage.getItem('viewMode') === 'app' && localStorage.getItem('authToken'))
+    || new URLSearchParams(window.location.search).has('payment')
+  )
 );
+const _isDpHubAuth = typeof window !== 'undefined' && _isHubHost && (isAuthRoute() || _hasActiveHubTenantSession);
 const _isAppMode = _isCapacitor || (typeof window !== 'undefined' && (
   isAppRoute() || _isDpHubAuth || new URLSearchParams(window.location.search).get('app') === '1'
 ));
@@ -234,18 +242,6 @@ function readLocalPreviewAcademy(): PublicAcademy | null {
 let API_URL: string = import.meta.env.VITE_API_URL
   ? import.meta.env.VITE_API_URL
   : ((_isCapacitor || !_isLocalWebHost) ? DEFAULT_PROD_API : 'http://localhost:3002');
-
-const studentPhoto = (student?: { avatar?: string | null } | null) => avatarSrc(student?.avatar, API_URL);
-
-function avatarOnError(e: React.SyntheticEvent<HTMLImageElement>) {
-  const img = e.currentTarget;
-  if (img.dataset.fb === '1') {
-    img.onerror = null;
-    return;
-  }
-  img.dataset.fb = '1';
-  img.src = BRAND.mascotAvatar;
-}
 
 const newsItems = [
   {
@@ -411,6 +407,53 @@ const App: React.FC = () => {
     fetchPublicAcademy(API_URL, _isAppMode).then(setPublicAcademy).catch(() => setPublicAcademy({ marketing: true }));
   }, []);
 
+  // Auto-repara el branding desde el JWT cuando hay sesión activa en una academia del hub sin dominio propio
+  useEffect(() => {
+    if (viewMode !== 'app') return;
+    if (isTenantAcademy(publicAcademy)) return;
+    const token = localStorage.getItem('authToken');
+    if (!isStoredJwtValid(token)) return;
+    let cancelled = false;
+    fetch(`${API_URL}/api/auth/academy`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.academy?.slug) return;
+        const ac = data.academy as PublicAcademy;
+        if (_isHubHost || _isAppMode) {
+          saveMobileAcademy(ac);
+          if (!isAuthRoute()) {
+            window.history.replaceState({}, '', appPath('/acceso'));
+          }
+        }
+        setPublicAcademy(ac);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [viewMode, publicAcademy?.slug]);
+
+  const tenantAvatarFallback =
+    isTenantAcademy(publicAcademy) && publicAcademy.slug !== 'dpdemo'
+      ? (academyLogoSrc(publicAcademy, API_URL) || BRAND.mascotAvatar)
+      : BRAND.mascotAvatar;
+
+  const studentPhoto = (student?: { avatar?: string | null } | null) => {
+    const raw = student?.avatar;
+    if (!raw || raw === BRAND.mascot || raw.endsWith('mascota-dp.png')) {
+      return tenantAvatarFallback;
+    }
+    return avatarSrc(raw, API_URL);
+  };
+
+  const avatarOnError = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    const img = e.currentTarget;
+    if (img.dataset.fb === '1') {
+      img.onerror = null;
+      return;
+    }
+    img.dataset.fb = '1';
+    img.src = tenantAvatarFallback;
+  };
+
   useEffect(() => {
     const root = document.documentElement;
     const tenant = isTenantAcademy(publicAcademy);
@@ -520,15 +563,21 @@ const App: React.FC = () => {
   };
 
   const handleLogout = () => {
-    const savedMobile = _isAppMode ? readSavedMobileAcademy() : null;
+    const activeTenant = readSavedMobileAcademy() || (isTenantAcademy(publicAcademy) ? publicAcademy : null);
+    const keepInHubAuth = _isAppMode || (_isHubHost && Boolean(activeTenant && activeTenant.slug !== 'dpdemo'));
+    const savedMobile = keepInHubAuth ? activeTenant : null;
     localStorage.clear();
     localStorage.setItem('__dp_storage_version', DP_STORAGE_VERSION);
     clearPublicCache();
-    if (_isAppMode) {
-      if (savedMobile) saveMobileAcademy(savedMobile);
+    if (keepInHubAuth) {
+      if (savedMobile) {
+        saveMobileAcademy(savedMobile);
+        setPublicAcademy(savedMobile);
+      }
       setAuthPassword('');
       setDiscoverError('');
       setViewMode('auth');
+      goAuthUrl();
       setAppAuthStep(savedMobile ? 'password' : 'email');
     } else {
       setViewMode('landing');
@@ -555,7 +604,7 @@ const App: React.FC = () => {
     if (isEventRoute() || isInternalRoute() || isCompanyRoute() || isStudentSignupRoute() || onboardingTokenFromPath()) return;
     if (viewMode === 'auth') goAuthUrl();
     if (viewMode === 'landing') goHomeUrl();
-    if (viewMode === 'app' && isAuthRoute()) goHomeUrl();
+    if (viewMode === 'app' && isAuthRoute() && !_isHubHost) goHomeUrl();
   }, [viewMode]);
 
   // Confirmación inmediata + restauración automática de sesión al volver desde Mercado Pago (?payment=success&payment_id=...&rt=...)
@@ -567,8 +616,8 @@ const App: React.FC = () => {
     const paymentId = params.get('payment_id') || params.get('collection_id') || '';
     const returnToken = params.get('rt') || '';
     const token = localStorage.getItem('authToken');
-    // Limpiar parámetros sensibles de la URL inmediatamente
-    window.history.replaceState({}, '', window.location.pathname || '/');
+    // Limpiar parámetros sensibles de la URL inmediatamente (en hub mantener /acceso)
+    window.history.replaceState({}, '', _isHubHost ? appPath('/acceso') : (window.location.pathname || '/'));
     if ((token && paymentId) || returnToken) {
       fetch(`${API_URL}/api/payments/confirm-return`, {
         method: 'POST',
@@ -582,6 +631,10 @@ const App: React.FC = () => {
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
           if (!data) return;
+          if (data.academy && data.academy.slug) {
+            saveMobileAcademy(data.academy);
+            setPublicAcademy(data.academy);
+          }
           if (data.token && data.student) {
             saveAuthToken(data.token);
             setRole('student');
@@ -590,6 +643,12 @@ const App: React.FC = () => {
             localStorage.setItem('currentUser', JSON.stringify(data.student));
             localStorage.setItem('viewMode', 'app');
             setViewMode('app');
+            const restoredSede = data.student.sedeId || data.student.sede_id || activeSedeId || null;
+            if (restoredSede) {
+              setActiveSedeId(Number(restoredSede));
+              localStorage.setItem('activeSedeId', String(restoredSede));
+            }
+            fetchDataForSede(restoredSede ? Number(restoredSede) : null, true);
           }
           if (Array.isArray(data.students) && data.students.length > 0) {
             const byId = new Map<string, Student>(data.students.map((s: Student) => [String(s.id), s]));
@@ -1735,6 +1794,12 @@ const App: React.FC = () => {
 
       if (response.ok && data.success) {
         saveAuthToken(data.token);
+        if (data.academy && data.academy.slug) {
+          if (_isHubHost || _isAppMode) {
+            saveMobileAcademy(data.academy);
+          }
+          setPublicAcademy(data.academy);
+        }
         if (data.role === 'dp_staff') {
           window.location.assign(appPath('/interno'));
           return;
@@ -1832,7 +1897,7 @@ const App: React.FC = () => {
         setDiscoveredAcademies(list);
         setAppAuthStep('pick');
       } else {
-        setDiscoverError('No encontramos una academia activa asociada a ese correo. Verifica con tu academia.');
+        setDiscoverError(data.message || 'No encontramos una academia activa asociada a ese correo. Verifica con tu academia o solicita acceso a la demo.');
       }
     } catch (e: any) {
       setDiscoverError(e?.message || 'Error de conexión al buscar tu academia.');
@@ -2257,11 +2322,16 @@ const App: React.FC = () => {
       <StudentSignup
         apiUrl={API_URL}
         onGoLogin={() => {
+          if (_isHubHost && !_isAppMode) {
+            window.location.assign(appPath('/acceso'));
+            return;
+          }
           window.history.pushState({}, '', appPath('/acceso'));
           setViewMode('auth');
         }}
         onSuccessLogin={({ token, student, academy }) => {
           saveAuthToken(token);
+          if (_isHubHost && academy?.slug) saveMobileAcademy(academy);
           setPublicAcademy(academy);
           setRole('student');
           localStorage.setItem('role', 'student');
@@ -2270,7 +2340,7 @@ const App: React.FC = () => {
           const sId = student.sedeId || student.sede_id || 1;
           setActiveSedeId(sId);
           localStorage.setItem('activeSedeId', sId.toString());
-          window.history.pushState({}, '', appPath('/') || '/');
+          window.history.pushState({}, '', _isHubHost ? appPath('/acceso') : (appPath('/') || '/'));
           setViewMode('app');
           fetchDataForSede(sId, true);
         }}
@@ -2287,6 +2357,10 @@ const App: React.FC = () => {
       <CompanyPage
         page={companyPage}
         onLogin={() => {
+          if (_isHubHost && !_isAppMode) {
+            window.location.assign(appPath('/acceso'));
+            return;
+          }
           window.history.pushState({}, '', appPath('/acceso'));
           setViewMode('auth');
         }}
@@ -2363,12 +2437,20 @@ const App: React.FC = () => {
       }
       return <AcademyLanding academy={publicAcademy} apiUrl={API_URL} onLogin={enterLogin} />;
     }
-    return <ProductLanding onEnter={() => { goAuthUrl(); setViewMode('auth'); }} apiUrl={API_URL} />;
+    return <ProductLanding onEnter={() => {
+      if (_isHubHost && !_isAppMode) {
+        window.location.assign(appPath('/acceso'));
+        return;
+      }
+      goAuthUrl();
+      setViewMode('auth');
+    }} apiUrl={API_URL} />;
   }
 
   // --- RENDERING AUTH PAGE ---
   if (viewMode === 'auth') {
-    const isAppDiscover = _isAppMode && appAuthStep !== 'password';
+    const isHubTenantAuth = _isAppMode || (_isHubHost && (isAuthRoute() || (isTenantAcademy(publicAcademy) && publicAcademy.slug !== 'dpdemo')));
+    const isAppDiscover = isHubTenantAuth && appAuthStep !== 'password';
     const appBrandLogo = isAppDiscover ? BRAND.logoMark : academyLogoSrc(publicAcademy, API_URL);
     const appBrandName = isAppDiscover
       ? 'DP Academias'
@@ -2599,7 +2681,7 @@ const App: React.FC = () => {
           transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
           style={{ width: window.innerWidth < 1024 ? '100%' : '55%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: window.innerWidth < 1024 ? '1rem 1rem 2rem' : '2rem', position: 'relative', zIndex: 1 }}
         >
-          {_isAppMode && appAuthStep === 'email' && (
+          {isHubTenantAuth && appAuthStep === 'email' && (
             <motion.div
               key="app-step-email"
               initial={{ opacity: 0, x: 32, scale: 0.95 }}
@@ -2673,7 +2755,7 @@ const App: React.FC = () => {
               </motion.div>
             )}
 
-            {_isAppMode && appAuthStep === 'pick' && (
+            {isHubTenantAuth && appAuthStep === 'pick' && (
               <motion.div
                 key="app-step-pick"
                 initial={{ opacity: 0, y: 16, scale: 0.98 }}
@@ -2721,10 +2803,18 @@ const App: React.FC = () => {
                         color: '#111'
                       }}
                     >
-                      <img src={academyLogoSrc(ac, API_URL)} alt="" style={{ width: 40, height: 40, objectFit: 'contain', borderRadius: 10 }} />
+                      <img
+                        src={academyLogoSrc(ac, API_URL)}
+                        alt=""
+                        style={ac.slug?.toLowerCase().includes('ranas')
+                          ? { width: 42, height: 42, objectFit: 'cover', borderRadius: '50%', border: '1.5px solid #05A86A' }
+                          : { width: 40, height: 40, objectFit: 'contain', borderRadius: 10 }}
+                      />
                       <div>
                         <div style={{ fontWeight: 800, fontSize: '1rem' }}>{ac.name}</div>
-                        <div style={{ fontSize: '0.78rem', color: '#64748b' }}>{ac.customDomain || ac.slug}</div>
+                        <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
+                          {ac.slug === 'dpdemo' ? 'Demo interactiva · 24 h' : (ac.customDomain || ac.tagline || ac.slug)}
+                        </div>
                       </div>
                     </button>
                   ))}
@@ -2732,7 +2822,7 @@ const App: React.FC = () => {
               </motion.div>
             )}
 
-            {(!_isAppMode || appAuthStep === 'password') && (
+            {(!isHubTenantAuth || appAuthStep === 'password') && (
               <motion.div
                 key={`login-${publicAcademy?.slug || 'default'}`}
                 initial={{ opacity: 0, scale: 0.96, y: 12 }}
@@ -2751,7 +2841,7 @@ const App: React.FC = () => {
                 }}
               >
                 <div style={{ marginBottom: window.innerWidth < 1024 ? '1.5rem' : '3rem' }}>
-                  {_isAppMode ? (
+                  {isHubTenantAuth ? (
                     <button
                       type="button"
                       onClick={resetAppAcademy}
@@ -2869,7 +2959,7 @@ const App: React.FC = () => {
                   </button>
                 </form>
 
-                {!_isAppMode && (
+                {!isHubTenantAuth && (
                   <div style={{ marginTop: '2.5rem', textAlign: 'center', borderTop: isDarkAuth ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(17,17,17,0.08)', paddingTop: '2rem' }}>
                     {isTenantAcademy(publicAcademy) ? (
                       <p style={{ color: authMuted, fontSize: '0.85rem', margin: 0 }}>
@@ -3142,7 +3232,7 @@ const App: React.FC = () => {
               onClick={() => setPhotoLightboxStudent(currentUser)}
               aria-label="Ver foto de perfil"
             >
-              <img src={studentPhoto(currentUser)} alt="" onError={(e) => { e.currentTarget.src = BRAND.mascotAvatar; }} />
+              <img src={studentPhoto(currentUser)} alt="" onError={avatarOnError} />
             </button>
 
             <div style={{ fontSize: '0.66rem', fontWeight: 900, color: 'var(--logo-green)', letterSpacing: '0.24em', textTransform: 'uppercase' }}>
@@ -4343,12 +4433,12 @@ const App: React.FC = () => {
               src={studentPhoto(photoLightboxStudent)}
               alt={photoLightboxStudent.name}
               onClick={(e) => e.stopPropagation()}
-              style={{ width: 'min(280px, 80vw)', height: 'min(280px, 80vw)', objectFit: 'contain', background: '#fff', borderRadius: '24px', border: '3px solid #006970' }}
+              style={{ width: 'min(280px, 80vw)', height: 'min(280px, 80vw)', objectFit: 'contain', background: '#fff', borderRadius: '24px', border: '3px solid var(--logo-green, #006970)' }}
             />
             <div style={{ color: '#fff', fontWeight: 800 }}>{photoLightboxStudent.name}</div>
           </div>
         )}
-        {(!isTenantAcademy(publicAcademy) || publicAcademy.slug === 'dpdemo') && (
+        {publicAcademy?.slug === 'dpdemo' && (
           <ModuleBoundary name="guia-alumno">
           <DemoGuide
             mode="student"
@@ -6724,11 +6814,11 @@ const App: React.FC = () => {
               animate={{ scale: 1, opacity: 1 }}
               transition={{ type: 'spring', stiffness: 260, damping: 22 }}
               onClick={e => e.stopPropagation()}
-              style={{ borderRadius: '24px', overflow: 'hidden', width: isMobile ? '240px' : '300px', height: isMobile ? '240px' : '300px', border: '3px solid #006970', boxShadow: '0 30px 80px rgba(0,0,0,0.45)', flexShrink: 0, background: '#fff' }}
+              style={{ borderRadius: '24px', overflow: 'hidden', width: isMobile ? '240px' : '300px', height: isMobile ? '240px' : '300px', border: '3px solid var(--logo-green, #006970)', boxShadow: '0 30px 80px rgba(0,0,0,0.45)', flexShrink: 0, background: '#fff' }}
             >
               <img
                 src={studentPhoto(photoLightboxStudent)}
-                onError={(e) => { e.currentTarget.src = BRAND.mascotAvatar; }}
+                onError={avatarOnError}
                 alt={photoLightboxStudent.name}
                 style={{ width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'center', display: 'block', background: '#fff' }}
               />
@@ -6752,7 +6842,7 @@ const App: React.FC = () => {
         )}
         
       </AnimatePresence>
-      {(!isTenantAcademy(publicAcademy) || publicAcademy.slug === 'dpdemo') && (
+      {publicAcademy?.slug === 'dpdemo' && (
         <ModuleBoundary name="guia">
           <DemoGuide mode="admin" moduleId={activeTab} onGo={(tab) => { setActiveTab(tab as any); setIsMobileMenuOpen(false); }} />
         </ModuleBoundary>

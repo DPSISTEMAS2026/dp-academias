@@ -15,7 +15,29 @@ type Props = {
   onSaveAutomation: (auto: AutomationConfig) => void;
   onRegisterPayment: (studentId: string, date?: string) => void;
   academySlug?: string;
+  apiUrl?: string;
+  sedeId?: number | null;
 };
+
+type MpStatus = {
+  connected: boolean;
+  mode: 'oauth' | 'manual' | 'none';
+  sedeId?: number;
+  sedeName?: string;
+  email?: string | null;
+  userId?: string | null;
+  connectedAt?: string | null;
+  expiresAt?: string | null;
+  oauthConfigured?: boolean;
+  redirectUri?: string;
+};
+
+const RANAS_CHIGUAYANTE_PLANS = [
+  { key: '1', label: 'Clase Individual', subtitle: '1 clase suelta', defaultFee: 5000 },
+  { key: '2', label: 'Plan 2x Semana', subtitle: '2 clases por semana', defaultFee: 30000 },
+  { key: '3', label: 'Plan 3x Semana', subtitle: '3 clases por semana', defaultFee: 35000 },
+  { key: 'Ilimitado', label: 'Plan Full', subtitle: 'Acceso ilimitado a todas las clases', defaultFee: 40000 },
+] as const;
 
 function dueLabel(day: number) {
   const now = new Date();
@@ -42,8 +64,12 @@ export default function PaymentsPanel({
   onSaveAutomation,
   onRegisterPayment,
   academySlug,
+  apiUrl = '',
+  sedeId = null,
 }: Props) {
-  const isRanas = String(academySlug || '').toLowerCase() === 'ranasjiujitsu';
+  const slugLower = String(academySlug || '').toLowerCase();
+  const isRanas = slugLower === 'ranasjiujitsu';
+  const isRanasChiguayante = slugLower === 'ranaschiguayante';
   const [draftFees, setDraftFees] = useState<PlanFees>(fees);
   const [draftAuto, setDraftAuto] = useState<AutomationConfig>({
     reminderEnabled: true,
@@ -53,11 +79,90 @@ export default function PaymentsPanel({
   });
   const [hint, setHint] = useState('');
   const [tab, setTab] = useState<'planes' | 'cobros'>('cobros');
+  const [mpStatus, setMpStatus] = useState<MpStatus | null>(null);
+  const [mpBusy, setMpBusy] = useState(false);
+  const [mpMsg, setMpMsg] = useState('');
 
   useEffect(() => { setDraftFees(fees); }, [fees]);
   useEffect(() => {
     setDraftAuto((prev) => ({ ...prev, ...automation }));
   }, [automation]);
+
+  const loadMpStatus = () => {
+    if (!apiUrl) return;
+    const qs = sedeId ? `?sedeId=${encodeURIComponent(String(sedeId))}` : '';
+    fetch(`${apiUrl}/api/admin/mercadopago/status${qs}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && typeof data === 'object') setMpStatus(data);
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadMpStatus();
+  }, [apiUrl, sedeId]);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (!event.data || event.data.type !== 'dp-mp-oauth') return;
+      setMpBusy(false);
+      setMpMsg(event.data.message || (event.data.ok ? 'Mercado Pago conectado.' : 'No se pudo conectar Mercado Pago.'));
+      if (event.data.ok) loadMpStatus();
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [apiUrl, sedeId]);
+
+  const handleConnectMp = async () => {
+    if (!apiUrl || mpBusy) return;
+    setMpBusy(true);
+    setMpMsg('');
+    try {
+      const qs = sedeId ? `?sedeId=${encodeURIComponent(String(sedeId))}` : '';
+      const res = await fetch(`${apiUrl}/api/admin/mercadopago/oauth-url${qs}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMpMsg(data.error || 'No se pudo iniciar la conexión con Mercado Pago.');
+        setMpBusy(false);
+        return;
+      }
+      if (!data.configured || !data.url) {
+        setMpMsg('OAuth pendiente de activar en el servidor (faltan MP_CLIENT_ID y MP_CLIENT_SECRET en Render).');
+        setMpBusy(false);
+        return;
+      }
+      const popup = window.open(data.url, 'dp-mp-oauth', 'width=560,height=720,menubar=no,toolbar=no');
+      if (!popup) {
+        window.location.assign(data.url);
+      }
+    } catch {
+      setMpMsg('Error de red iniciando conexión con Mercado Pago.');
+      setMpBusy(false);
+    }
+  };
+
+  const handleDisconnectMp = async () => {
+    if (!apiUrl || mpBusy) return;
+    if (!window.confirm('¿Desconectar la cuenta de Mercado Pago de esta sede? Los alumnos no podrán pagar online hasta volver a conectarla.')) return;
+    setMpBusy(true);
+    setMpMsg('');
+    try {
+      const qs = sedeId ? `?sedeId=${encodeURIComponent(String(sedeId))}` : '';
+      const res = await fetch(`${apiUrl}/api/admin/mercadopago/disconnect${qs}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMpMsg(data.error || 'No se pudo desconectar.');
+      } else {
+        setMpMsg('Cuenta de Mercado Pago desconectada.');
+        loadMpStatus();
+      }
+    } catch {
+      setMpMsg('Error de red al desconectar.');
+    } finally {
+      setMpBusy(false);
+    }
+  };
 
   const paid = students.filter((s) => s.isPaid);
   const pending = students.filter((s) => !s.isPaid);
@@ -93,6 +198,21 @@ export default function PaymentsPanel({
           <div className="pay-body">
             {isRanas ? (
               RANAS_PLANS.map((plan) => (
+                <div className="pay-plan" key={plan.key}>
+                  <div>
+                    <strong>{plan.label}</strong>
+                    <span>{plan.subtitle}</span>
+                  </div>
+                  <input
+                    type="number"
+                    step={1000}
+                    value={draftFees.adults[plan.key] ?? plan.defaultFee}
+                    onChange={(e) => setPlanPrice(plan.key, parseInt(e.target.value, 10) || 0)}
+                  />
+                </div>
+              ))
+            ) : isRanasChiguayante ? (
+              RANAS_CHIGUAYANTE_PLANS.map((plan) => (
                 <div className="pay-plan" key={plan.key}>
                   <div>
                     <strong>{plan.label}</strong>
@@ -152,6 +272,49 @@ export default function PaymentsPanel({
                 {draftAuto.mercadoPago !== false ? 'Habilitado' : 'Off'}
               </button>
             </div>
+            {apiUrl && (
+              <div className="pay-mp-connect">
+                <div className="pay-mp-connect-info">
+                  <strong>
+                    {mpStatus?.connected
+                      ? (mpStatus.mode === 'oauth' ? 'Cuenta Mercado Pago conectada (OAuth)' : 'Mercado Pago activo (Token manual)')
+                      : 'Conecta tu cuenta de Mercado Pago'}
+                  </strong>
+                  <span>
+                    {mpStatus?.connected
+                      ? (mpStatus.email || mpStatus.userId
+                          ? `${mpStatus.email || 'Cuenta vinculada'}${mpStatus.userId ? ` · ID ${mpStatus.userId}` : ''}`
+                          : 'Los pagos online caen directo en la cuenta configurada de esta sede.')
+                      : 'Vincula tu cuenta en 1 clic para recibir pagos de mensualidades y eventos directo en tu Mercado Pago.'}
+                  </span>
+                </div>
+                <div className="pay-mp-connect-actions">
+                  <button
+                    type="button"
+                    className="pay-mp-btn"
+                    disabled={mpBusy}
+                    onClick={handleConnectMp}
+                  >
+                    {mpBusy
+                      ? 'Abriendo…'
+                      : mpStatus?.connected
+                        ? (mpStatus.mode === 'oauth' ? 'Reconectar cuenta' : 'Activar conexión 1-clic')
+                        : 'Conectar Mercado Pago'}
+                  </button>
+                  {mpStatus?.connected && (
+                    <button
+                      type="button"
+                      className="pay-mp-btn-ghost"
+                      disabled={mpBusy}
+                      onClick={handleDisconnectMp}
+                    >
+                      Desconectar
+                    </button>
+                  )}
+                </div>
+                {mpMsg ? <div className="pay-mp-msg">{mpMsg}</div> : null}
+              </div>
+            )}
             <div className="pay-row">
               <label>Transferencia</label>
               <button

@@ -76,6 +76,33 @@ type AcademyRow = {
   studentCount?: number;
 };
 
+type MpMetricsAcademy = {
+  academiaId: number;
+  slug: string;
+  name: string;
+  status: string;
+  mpMode: 'oauth' | 'manual' | 'none';
+  mpEmail: string | null;
+  mpUserId: string | null;
+  mpConnectedAt: string | null;
+  monthTxCount: number;
+  monthClp: number;
+  totalTxCount: number;
+  totalClp: number;
+};
+
+type MpMetricsPayload = {
+  month: string;
+  integratorId: string;
+  totals: {
+    monthTxCount: number;
+    monthClp: number;
+    totalTxCount: number;
+    totalClp: number;
+  };
+  academies: MpMetricsAcademy[];
+};
+
 const KEY_STORAGE = 'dp_interno_key';
 
 type Props = { apiUrl: string };
@@ -83,7 +110,8 @@ type Props = { apiUrl: string };
 export default function InternalClicks({ apiUrl }: Props) {
   const [key, setKey] = useState(() => sessionStorage.getItem(KEY_STORAGE) || '');
   const [draft, setDraft] = useState('');
-  const [tab, setTab] = useState<'academias' | 'onboarding' | 'clicks'>('academias');
+  const [tab, setTab] = useState<'academias' | 'mercadopago' | 'onboarding' | 'clicks'>('academias');
+  const [mpMetrics, setMpMetrics] = useState<MpMetricsPayload | null>(null);
   const [rows, setRows] = useState<ClickRow[]>([]);
   const [links, setLinks] = useState<OnboardingLink[]>([]);
   const [submissions, setSubmissions] = useState<OnboardingSubmission[]>([]);
@@ -168,11 +196,24 @@ export default function InternalClicks({ apiUrl }: Props) {
       });
   };
 
+  const loadMpMetrics = (secret: string) => {
+    return fetch(`${apiUrl}/api/internal/mp-metrics`, {
+      headers: { 'X-Internal-Key': secret },
+    })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = await res.json().catch(() => null);
+        if (data && Array.isArray(data.academies)) setMpMetrics(data);
+      })
+      .catch(() => {});
+  };
+
   const loadAll = (secret: string) => {
     loadClicks(secret)
       .then(() => Promise.all([
         loadOnboarding(secret),
         loadAcademies(secret),
+        loadMpMetrics(secret),
       ]).catch((e) => setError(e instanceof Error ? e.message : 'Error cargando datos internos.')))
       .catch((err) => {
         setUnlocked(false);
@@ -406,6 +447,13 @@ export default function InternalClicks({ apiUrl }: Props) {
                 </button>
                 <button
                   type="button"
+                  className={`dp-ob-tab${tab === 'mercadopago' ? ' is-active' : ''}`}
+                  onClick={() => setTab('mercadopago')}
+                >
+                  Mercado Pago ({mpMetrics?.totals.monthTxCount ?? 0} mes)
+                </button>
+                <button
+                  type="button"
                   className={`dp-ob-tab${tab === 'onboarding' ? ' is-active' : ''}`}
                   onClick={() => setTab('onboarding')}
                 >
@@ -434,6 +482,80 @@ export default function InternalClicks({ apiUrl }: Props) {
                   <strong>Academia activada en Supabase: {activatedResult.name}</strong><br />
                   Dominio: <code>{activatedResult.domain}</code> · Admin: <code>{activatedResult.email}</code> · Clave: <code>{activatedResult.password}</code>
                 </div>
+              </div>
+            )}
+
+            {tab === 'mercadopago' && (
+              <div className="dp-ob-card">
+                <div className="dp-ob-card-head">
+                  <h2 className="dp-ob-step-title">Ingresos Mercado Pago por Academia (Partner DP Sistemas)</h2>
+                  <span className="dp-ob-hint">
+                    Integrator ID: <code>{mpMetrics?.integratorId || 'dev_07ac67e6f8c611f19626d2e44709bdfe'}</code>
+                  </span>
+                </div>
+                {mpMetrics ? (
+                  <>
+                    <div className="dp-ob-grid" style={{ marginBottom: '1.1rem' }}>
+                      <div className="dp-ob-field" style={{ padding: '0.85rem 1rem', borderRadius: 12, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Mes actual ({mpMetrics.month})</span>
+                        <strong style={{ fontSize: '1.35rem', color: '#006970' }}>
+                          ${mpMetrics.totals.monthClp.toLocaleString('es-CL')} CLP
+                        </strong>
+                        <span style={{ fontSize: '0.75rem', color: '#64748b' }}>{mpMetrics.totals.monthTxCount} pagos aprobados</span>
+                      </div>
+                      <div className="dp-ob-field" style={{ padding: '0.85rem 1rem', borderRadius: 12, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                        <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>Acumulado histórico DP Academias</span>
+                        <strong style={{ fontSize: '1.35rem', color: '#0f172a' }}>
+                          ${mpMetrics.totals.totalClp.toLocaleString('es-CL')} CLP
+                        </strong>
+                        <span style={{ fontSize: '0.75rem', color: '#64748b' }}>{mpMetrics.totals.totalTxCount} pagos históricos</span>
+                      </div>
+                    </div>
+                    <div style={{ overflowX: 'auto' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
+                        <thead>
+                          <tr style={{ textAlign: 'left', borderBottom: '1px solid #e2e8f0', color: '#64748b', fontSize: '0.72rem', textTransform: 'uppercase' }}>
+                            <th style={{ padding: '0.6rem' }}>Academia</th>
+                            <th style={{ padding: '0.6rem' }}>Conexión MP</th>
+                            <th style={{ padding: '0.6rem' }}>Correo / Collector ID</th>
+                            <th style={{ padding: '0.6rem', textAlign: 'right' }}>Mes ({mpMetrics.month})</th>
+                            <th style={{ padding: '0.6rem', textAlign: 'right' }}>Histórico</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {mpMetrics.academies.map((a) => (
+                            <tr key={a.academiaId} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                              <td style={{ padding: '0.65rem 0.6rem', fontWeight: 800 }}>{a.name}</td>
+                              <td style={{ padding: '0.65rem 0.6rem' }}>
+                                <span style={{
+                                  padding: '0.2rem 0.55rem',
+                                  borderRadius: 999,
+                                  fontSize: '0.72rem',
+                                  fontWeight: 800,
+                                  background: a.mpMode === 'oauth' ? '#dcfce7' : a.mpMode === 'manual' ? '#e0f2fe' : '#f1f5f9',
+                                  color: a.mpMode === 'oauth' ? '#166534' : a.mpMode === 'manual' ? '#075985' : '#64748b',
+                                }}>
+                                  {a.mpMode === 'oauth' ? 'OAuth 1-clic' : a.mpMode === 'manual' ? 'Token manual' : 'Sin conectar'}
+                                </span>
+                              </td>
+                              <td style={{ padding: '0.65rem 0.6rem', color: '#475569' }}>
+                                {a.mpEmail || '—'}{a.mpUserId ? ` · ID ${a.mpUserId}` : ''}
+                              </td>
+                              <td style={{ padding: '0.65rem 0.6rem', textAlign: 'right', fontWeight: 700 }}>
+                                ${a.monthClp.toLocaleString('es-CL')} ({a.monthTxCount})
+                              </td>
+                              <td style={{ padding: '0.65rem 0.6rem', textAlign: 'right', fontWeight: 800 }}>
+                                ${a.totalClp.toLocaleString('es-CL')} ({a.totalTxCount})
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                ) : (
+                  <p className="dp-ob-hint">Cargando métricas de Mercado Pago…</p>
+                )}
               </div>
             )}
 

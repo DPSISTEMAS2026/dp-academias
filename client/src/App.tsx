@@ -4358,7 +4358,7 @@ const App: React.FC = () => {
 
       {/* Sidebar */}
       {(() => {
-        const isRanasSidebar = publicAcademy?.slug === 'ranasjiujitsu';
+        const isRanasSidebar = publicAcademy?.slug === 'ranasjiujitsu' || publicAcademy?.slug === 'ranaschiguayante';
         const isAllianceSidebar = publicAcademy?.slug === 'allianceprovidencia';
         const isDarkSidebar = adminDarkMode || publicAcademy?.slug === 'northsidefightclub' || publicAcademy?.slug === 'boxingclubnavarrete' || isRanasSidebar || isAllianceSidebar;
         const sbAccent = publicAcademy?.slug === 'boxingclubnavarrete'
@@ -5301,6 +5301,8 @@ const App: React.FC = () => {
                   automation={automation}
                   formatCLP={formatCLP}
                   academySlug={publicAcademy?.slug}
+                  apiUrl={API_URL}
+                  sedeId={activeSedeId}
                   onSaveFees={(next) => { setFees(next); handleSaveFees(next); }}
                   onSaveAutomation={(next) => { setAutomation(next); handleSaveAutomation(next); }}
                   onRegisterPayment={(id, date) => handleManualPayment(id, date)}

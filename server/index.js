@@ -31,6 +31,13 @@ import {
     buildInstagramOAuthUrl,
     exchangeInstagramOAuthCode,
 } from './instagram.js';
+import {
+    getMpOAuthConfig,
+    buildMpOAuthUrl,
+    exchangeMpOAuthCode,
+    refreshMpOAuthToken,
+    fetchMpUserProfile,
+} from './mercadopagoOAuth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -413,17 +420,51 @@ const client = new MercadoPagoConfig({
     options: mpClientOptions
 });
 
-// Token de la sede, solo si pertenece a la academia. El sandbox global no se usa para otra academia.
+// Token de la sede, solo si pertenece a la academia. Si proviene de OAuth y está por vencer, lo renueva automáticamente.
 async function getMPClientForSede(sedeId, academiaId) {
     if (!sedeId) return null;
     try {
-        let q = supabase.from('sedes').select('id, academia_id, mp_access_token').eq('id', Number(sedeId));
+        let q = supabase
+            .from('sedes')
+            .select('id, academia_id, mp_access_token, mp_refresh_token, mp_token_expires_at')
+            .eq('id', Number(sedeId));
         if (academiaId) q = q.eq('academia_id', Number(academiaId));
         const { data: sedeRecord, error } = await q.maybeSingle();
         if (error || !sedeRecord) return null;
         if (academiaId && Number(sedeRecord.academia_id) !== Number(academiaId)) return null;
 
-        const sedeToken = String(sedeRecord.mp_access_token || '').trim();
+        let sedeToken = String(sedeRecord.mp_access_token || '').trim();
+        const refreshToken = String(sedeRecord.mp_refresh_token || '').trim();
+        const expiresAtMs = sedeRecord.mp_token_expires_at ? new Date(sedeRecord.mp_token_expires_at).getTime() : 0;
+        const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+
+        if (refreshToken && expiresAtMs && (expiresAtMs - Date.now() < sevenDaysMs)) {
+            const oauthCfg = getMpOAuthConfig();
+            if (oauthCfg.configured) {
+                try {
+                    const refreshed = await refreshMpOAuthToken({
+                        clientId: oauthCfg.clientId,
+                        clientSecret: oauthCfg.clientSecret,
+                        refreshToken,
+                    });
+                    sedeToken = refreshed.accessToken;
+                    await supabase
+                        .from('sedes')
+                        .update({
+                            mp_access_token: refreshed.accessToken,
+                            mp_refresh_token: refreshed.refreshToken,
+                            ...(refreshed.publicKey ? { mp_public_key: refreshed.publicKey } : {}),
+                            mp_token_expires_at: refreshed.expiresAt,
+                        })
+                        .eq('id', Number(sedeRecord.id))
+                        .eq('academia_id', Number(sedeRecord.academia_id));
+                    console.log(`[MP-OAUTH] Token renovado automáticamente para Sede ${sedeRecord.id} (Academia ${sedeRecord.academia_id})`);
+                } catch (refreshErr) {
+                    console.error(`[MP-OAUTH] Error renovando token Sede ${sedeRecord.id}:`, refreshErr.message);
+                }
+            }
+        }
+
         if (sedeToken) {
             return new MercadoPagoConfig({
                 accessToken: sedeToken,
@@ -1166,6 +1207,162 @@ app.get('/api/instagram/callback', async (req, res) => {
         return renderPopupClose(true, `Conectado a @${result.username || igUserId} (${result.postsCount} publicaciones).`, result.username || '');
     } catch (error) {
         return renderPopupClose(false, error.message || 'Error conectando Instagram.');
+    }
+});
+
+// --- MERCADO PAGO OAUTH 1-CLIC POR SEDE / ACADEMIA ---
+app.get('/api/admin/mercadopago/status', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const targetSedeId = await resolveSedeForAcademy(req, academiaId);
+        if (!targetSedeId) return res.status(403).json({ error: 'Sede no pertenece a esta academia.' });
+
+        const { data: sede, error } = await supabase
+            .from('sedes')
+            .select('id, name, mp_access_token, mp_refresh_token, mp_token_expires_at, mp_user_id, mp_account_email, mp_connected_at')
+            .eq('id', targetSedeId)
+            .eq('academia_id', academiaId)
+            .maybeSingle();
+        if (error) throw error;
+
+        const hasToken = Boolean(String(sede?.mp_access_token || '').trim());
+        const hasRefresh = Boolean(String(sede?.mp_refresh_token || '').trim());
+        const oauthCfg = getMpOAuthConfig(getBackendPublicUrl(req));
+        res.json({
+            connected: hasToken,
+            mode: hasToken ? (hasRefresh || sede?.mp_connected_at ? 'oauth' : 'manual') : 'none',
+            sedeId: targetSedeId,
+            sedeName: sede?.name || '',
+            email: sede?.mp_account_email || null,
+            userId: sede?.mp_user_id || null,
+            connectedAt: sede?.mp_connected_at || null,
+            expiresAt: sede?.mp_token_expires_at || null,
+            oauthConfigured: oauthCfg.configured,
+            redirectUri: oauthCfg.redirectUri,
+        });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+app.get('/api/admin/mercadopago/oauth-url', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        if (!['superadmin', 'admin_sede', 'admin'].includes(String(req.auth?.role || ''))) {
+            return res.status(403).json({ error: 'Solo administradores pueden conectar Mercado Pago.' });
+        }
+        if (await demoLockedFor(academiaId)) return demoForbidden(res, 'settings');
+        const targetSedeId = await resolveSedeForAcademy(req, academiaId);
+        if (!targetSedeId) return res.status(403).json({ error: 'Sede no pertenece a esta academia.' });
+
+        const oauthCfg = getMpOAuthConfig(getBackendPublicUrl(req));
+        if (!oauthCfg.configured) {
+            return res.json({ configured: false, url: null, redirectUri: oauthCfg.redirectUri });
+        }
+        const state = signToken({ purpose: 'mp_oauth', academiaId, sedeId: targetSedeId }, '20m');
+        const url = buildMpOAuthUrl({
+            clientId: oauthCfg.clientId,
+            redirectUri: oauthCfg.redirectUri,
+            state,
+        });
+        res.json({ configured: true, url, redirectUri: oauthCfg.redirectUri });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+app.get('/api/mercadopago/callback', async (req, res) => {
+    const renderPopupClose = (ok, message, accountEmail = '', userId = '') => {
+        const payload = JSON.stringify({ type: 'dp-mp-oauth', ok, message, accountEmail, userId });
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.send(`<!doctype html><html><body style="font-family:system-ui,sans-serif;background:#0a0a0c;color:#fff;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center"><div><h2 style="margin:0 0 8px">${ok ? 'Mercado Pago conectado' : 'No se pudo conectar'}</h2><p style="opacity:.82;margin:0 0 16px;max-width:420px">${String(message).replace(/</g, '&lt;')}</p><button onclick="window.close()" style="padding:10px 18px;border-radius:10px;border:0;background:#009ee3;color:#fff;font-weight:700;cursor:pointer">Cerrar ventana</button></div><script>try{if(window.opener){window.opener.postMessage(${payload},'*');setTimeout(function(){window.close()},1100);}}catch(e){}</script></body></html>`);
+    };
+
+    try {
+        const code = String(req.query.code || '');
+        const state = String(req.query.state || '');
+        const oauthErr = String(req.query.error_description || req.query.error || '');
+        if (oauthErr) return renderPopupClose(false, oauthErr);
+        if (!code || !state) return renderPopupClose(false, 'Faltan parámetros de autorización de Mercado Pago.');
+
+        const decoded = verifyToken(state);
+        if (!decoded || decoded.purpose !== 'mp_oauth' || !decoded.academiaId || !decoded.sedeId) {
+            return renderPopupClose(false, 'La sesión de autorización expiró o no es válida. Intenta nuevamente desde Finanzas.');
+        }
+
+        const oauthCfg = getMpOAuthConfig(getBackendPublicUrl(req));
+        if (!oauthCfg.configured) {
+            return renderPopupClose(false, 'Faltan configurar MP_CLIENT_ID y MP_CLIENT_SECRET en el servidor.');
+        }
+
+        const tokens = await exchangeMpOAuthCode({
+            clientId: oauthCfg.clientId,
+            clientSecret: oauthCfg.clientSecret,
+            redirectUri: oauthCfg.redirectUri,
+            code,
+        });
+        const profile = await fetchMpUserProfile(tokens.accessToken);
+        const mpUserId = profile?.userId || tokens.userId || null;
+        const mpEmail = profile?.email || null;
+
+        const { error: upErr } = await supabase
+            .from('sedes')
+            .update({
+                mp_access_token: tokens.accessToken,
+                mp_refresh_token: tokens.refreshToken,
+                ...(tokens.publicKey ? { mp_public_key: tokens.publicKey } : {}),
+                mp_token_expires_at: tokens.expiresAt,
+                mp_user_id: mpUserId,
+                mp_account_email: mpEmail,
+                mp_connected_at: new Date().toISOString(),
+            })
+            .eq('id', Number(decoded.sedeId))
+            .eq('academia_id', Number(decoded.academiaId));
+        if (upErr) throw upErr;
+
+        console.log(`[MP-OAUTH] Conectado Academia ${decoded.academiaId} Sede ${decoded.sedeId} → ${mpEmail || mpUserId}`);
+        return renderPopupClose(
+            true,
+            `Cuenta vinculada correctamente${mpEmail ? ` (${mpEmail})` : ''}${mpUserId ? ` · ID ${mpUserId}` : ''}. Ya puedes recibir pagos online.`,
+            mpEmail || '',
+            mpUserId || ''
+        );
+    } catch (error) {
+        console.error('[MP-OAUTH CALLBACK ERROR]', error.message);
+        return renderPopupClose(false, error.message || 'Error conectando Mercado Pago.');
+    }
+});
+
+app.delete('/api/admin/mercadopago/disconnect', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        if (!['superadmin', 'admin_sede', 'admin'].includes(String(req.auth?.role || ''))) {
+            return res.status(403).json({ error: 'Solo administradores pueden desconectar Mercado Pago.' });
+        }
+        if (await demoLockedFor(academiaId)) return demoForbidden(res, 'settings');
+        const targetSedeId = await resolveSedeForAcademy(req, academiaId);
+        if (!targetSedeId) return res.status(403).json({ error: 'Sede no pertenece a esta academia.' });
+
+        const { error } = await supabase
+            .from('sedes')
+            .update({
+                mp_access_token: null,
+                mp_refresh_token: null,
+                mp_public_key: null,
+                mp_token_expires_at: null,
+                mp_user_id: null,
+                mp_account_email: null,
+                mp_connected_at: null,
+            })
+            .eq('id', targetSedeId)
+            .eq('academia_id', academiaId);
+        if (error) throw error;
+        res.json({ ok: true, connected: false });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
     }
 });
 
@@ -3999,6 +4196,86 @@ async function provisionAcademy({
     if (stErr) throw stErr;
     return academy;
 }
+
+app.get('/api/internal/mp-metrics', async (req, res) => {
+    if (!internalKeyOk(req)) return res.status(401).json({ error: 'No autorizado.' });
+    try {
+        const currentMonth = new Date().toISOString().slice(0, 7);
+        const [{ data: academies, error: aErr }, { data: sedes, error: sErr }, { data: students, error: stErr }] = await Promise.all([
+            supabase.from('academias').select('id, slug, name, status').order('id', { ascending: true }),
+            supabase.from('sedes').select('id, academia_id, name, mp_access_token, mp_refresh_token, mp_user_id, mp_account_email, mp_connected_at'),
+            supabase.from('students').select('academia_id, history'),
+        ]);
+        if (aErr) throw aErr;
+        if (sErr) throw sErr;
+        if (stErr) throw stErr;
+
+        const byAcademy = {};
+        for (const a of (academies || [])) {
+            byAcademy[a.id] = {
+                academiaId: a.id,
+                slug: a.slug,
+                name: a.name,
+                status: a.status,
+                mpMode: 'none',
+                mpEmail: null,
+                mpUserId: null,
+                mpConnectedAt: null,
+                monthTxCount: 0,
+                monthClp: 0,
+                totalTxCount: 0,
+                totalClp: 0,
+            };
+        }
+
+        for (const s of (sedes || [])) {
+            const row = byAcademy[s.academia_id];
+            if (!row) continue;
+            const hasToken = Boolean(String(s.mp_access_token || '').trim());
+            const isOAuth = hasToken && Boolean(s.mp_refresh_token || s.mp_connected_at);
+            if (isOAuth) row.mpMode = 'oauth';
+            else if (hasToken && row.mpMode === 'none') row.mpMode = 'manual';
+            if (s.mp_account_email && !row.mpEmail) row.mpEmail = s.mp_account_email;
+            if (s.mp_user_id && !row.mpUserId) row.mpUserId = s.mp_user_id;
+            if (s.mp_connected_at && !row.mpConnectedAt) row.mpConnectedAt = s.mp_connected_at;
+        }
+
+        for (const st of (students || [])) {
+            const row = byAcademy[st.academia_id];
+            if (!row || !Array.isArray(st.history)) continue;
+            for (const h of st.history) {
+                if (!h || typeof h !== 'object') continue;
+                const method = String(h.method || '');
+                const txId = String(h.transaction_id || '');
+                const isMp = /mercado/i.test(method) || /transferencia\s*mp/i.test(method) || (/^\d{9,}$/.test(txId) && !/excel|manual/i.test(method));
+                if (!isMp) continue;
+                const amt = Number(h.amount) || 0;
+                const d = String(h.date || '');
+                row.totalTxCount += 1;
+                row.totalClp += amt;
+                if (d.startsWith(currentMonth)) {
+                    row.monthTxCount += 1;
+                    row.monthClp += amt;
+                }
+            }
+        }
+
+        const items = Object.values(byAcademy);
+        res.json({
+            month: currentMonth,
+            integratorId: MP_INTEGRATOR_ID,
+            totals: {
+                monthTxCount: items.reduce((sum, x) => sum + x.monthTxCount, 0),
+                monthClp: items.reduce((sum, x) => sum + x.monthClp, 0),
+                totalTxCount: items.reduce((sum, x) => sum + x.totalTxCount, 0),
+                totalClp: items.reduce((sum, x) => sum + x.totalClp, 0),
+            },
+            academies: items,
+        });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
 
 app.get('/api/internal/academias', async (req, res) => {
     if (!internalKeyOk(req)) return res.status(401).json({ error: 'No autorizado.' });

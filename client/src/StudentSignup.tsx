@@ -178,22 +178,37 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
   const activeAcademy = info?.academy || cachedAcademy;
   const isMinor = age !== null && age < 18;
   const isComingSoon = activeAcademy?.siteMode === 'coming_soon';
+  const hasOwnSite = Boolean(activeAcademy?.customDomain);
+  const isTrueComingSoon = isComingSoon && hasOwnSite;
   const rawAccent = activeAcademy?.color || '#006970';
   const slugLower = String(activeAcademy?.slug || '').toLowerCase();
   const nameLower = String(activeAcademy?.name || '').toLowerCase();
+  const isRanasFilial = slugLower.includes('ranas') && slugLower !== 'ranasjiujitsu';
   const isDarkBrand = ['#dc2626', '#e11d24', '#b91c1c', '#991b1b', '#d91e18', '#09090b', '#000000', '#111111'].includes(rawAccent.toLowerCase())
     || slugLower.includes('northside')
-    || slugLower.includes('navarrete');
+    || slugLower.includes('navarrete')
+    || isRanasFilial;
   const isStrictNorthside = slugLower.includes('northside');
   const isBoxingAcademy = slugLower.includes('boxing') || slugLower.includes('navarrete') || nameLower.includes('boxing') || nameLower.includes('boxeo');
   const accent = isDarkBrand && ['#dc2626', '#d91e18'].includes(rawAccent.toLowerCase()) ? '#B82626' : rawAccent;
   const academyName = activeAcademy?.name || 'la academia';
   const logoSrc = activeAcademy ? academyLogoSrc(activeAcademy, apiUrl) : '';
 
+  const activePlanOptions = useMemo(() => {
+    if (isRanasFilial) {
+      return [
+        { id: '2', label: 'Plan 2x Semana' },
+        { id: '3', label: 'Plan 3x Semana' },
+        { id: 'Ilimitado', label: 'Plan Full (Ilimitado)' },
+      ];
+    }
+    return PLAN_OPTIONS;
+  }, [isRanasFilial]);
+
   const feeGroup = isMinor ? info?.fees?.kids : info?.fees?.adults;
   const planPrices = useMemo(
-    () => PLAN_OPTIONS.map((o) => feeGroup?.[o.id]).filter((p): p is number => typeof p === 'number' && p > 0),
-    [feeGroup]
+    () => activePlanOptions.map((o) => feeGroup?.[o.id]).filter((p): p is number => typeof p === 'number' && p > 0),
+    [activePlanOptions, feeGroup]
   );
   const isSinglePlan = planPrices.length > 0 && new Set(planPrices).size === 1;
   const singleMonthlyPrice = isSinglePlan ? planPrices[0] : (feeGroup?.['Ilimitado'] || feeGroup?.['2'] || 40000);
@@ -329,17 +344,23 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
     <header className={`ss-nav${isDarkBrand ? ' is-dark' : ''}`}>
       <div className="ss-nav-inner">
         <div className="ss-brand">
-          <img src={logoSrc} alt={academyName} />
+          <img
+            src={logoSrc}
+            alt={academyName}
+            style={slugLower.includes('ranas') ? { borderRadius: '50%', objectFit: 'cover', border: '2px solid #05A86A' } : undefined}
+          />
           <div>
             <strong>{academyName}</strong>
             <span>Creación de perfil de alumno</span>
           </div>
         </div>
         <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
-          <a href={appPath('/')} className="ss-btn-ghost">
-            <ChevronLeft size={15} /> Sitio
-          </a>
-          {!isComingSoon && (
+          {hasOwnSite && (
+            <a href={appPath('/')} className="ss-btn-ghost">
+              <ChevronLeft size={15} /> Sitio
+            </a>
+          )}
+          {!isTrueComingSoon && (
             <button type="button" onClick={onGoLogin} className="ss-btn-ghost">
               Ya tengo cuenta
             </button>
@@ -378,7 +399,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
     );
   }
 
-  const selfSignupDisabled = String(info?.academy?.slug || slugParam || '').toLowerCase().includes('ranas');
+  const selfSignupDisabled = String(info?.academy?.slug || slugParam || '').toLowerCase() === 'ranasjiujitsu';
   if (selfSignupDisabled) {
     return (
       <div className="ss-page" style={{ ['--ss-accent' as string]: accent }}>
@@ -425,12 +446,12 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
           <div className="ss-card" style={{ textAlign: 'center', padding: '2.5rem 1.8rem' }}>
             <CheckCircle2 size={54} color={accent} style={{ margin: '0 auto 1rem' }} />
             <h1 style={{ margin: '0 0 0.6rem', fontSize: '1.7rem' }}>
-              {isComingSoon ? `¡Registro recibido en ${academyName}!` : `¡Perfil creado en ${academyName}!`}
+              {isTrueComingSoon ? `¡Registro recibido en ${academyName}!` : `¡Perfil creado en ${academyName}!`}
             </h1>
             <p style={{ color: '#475569', lineHeight: 1.55, margin: '0 0 1.4rem' }}>
               Hola <strong>{doneData.student.name}</strong>, tus datos quedaron guardados correctamente en la academia.
               {doneData.emailSent ? ' Te enviamos tus datos de respaldo al correo.' : ''}
-              {isComingSoon ? ' Cuando habilitemos el sitio oficial podrás ingresar a tu perfil con este correo.' : ''}
+              {isTrueComingSoon ? ' Cuando habilitemos el sitio oficial podrás ingresar a tu perfil con este correo.' : ''}
             </p>
             <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 14, padding: '1rem 1.2rem', textAlign: 'left', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
               <div><strong>ID Alumno:</strong> <code>{doneData.student.id}</code></div>
@@ -469,7 +490,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
               >
                 <UserPlus size={15} /> Inscribir otro hijo / familiar
               </button>
-              {isComingSoon ? (
+              {isTrueComingSoon ? (
                 <a href={appPath('/')} className="ss-btn" style={{ textDecoration: 'none' }}>
                   Volver al inicio
                 </a>
@@ -646,7 +667,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
               </div>
             ) : (
               <div className="ss-plans">
-                {PLAN_OPTIONS.map((opt) => {
+                {activePlanOptions.map((opt) => {
                   const price = feeGroup?.[opt.id];
                   const selected = plan === opt.id;
                   return (

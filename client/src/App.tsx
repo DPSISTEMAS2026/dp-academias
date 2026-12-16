@@ -4476,7 +4476,7 @@ const App: React.FC = () => {
 
       {/* Sidebar */}
       {(() => {
-        const isRanasSidebar = publicAcademy?.slug === 'ranasjiujitsu' || publicAcademy?.slug === 'ranaschiguayante';
+        const isRanasSidebar = Boolean(publicAcademy?.slug?.toLowerCase().includes('ranas'));
         const isAllianceSidebar = publicAcademy?.slug === 'allianceprovidencia';
         const isDarkSidebar = adminDarkMode || publicAcademy?.slug === 'northsidefightclub' || publicAcademy?.slug === 'boxingclubnavarrete' || isRanasSidebar || isAllianceSidebar;
         const sbAccent = publicAcademy?.slug === 'boxingclubnavarrete'

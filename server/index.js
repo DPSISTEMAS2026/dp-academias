@@ -3631,13 +3631,11 @@ app.post('/api/public/students/register', async (req, res) => {
         }
 
         let emailSent = false;
-        if (process.env.SMTP_HOST && process.env.SMTP_PASS) {
-            try {
-                const brand = await getAcademyBrand(academiaId, req);
-                emailSent = await sendStudentWelcomeEmail(brand, newStudent);
-            } catch (mailErr) {
-                console.error('❌ Student self-signup mail error:', mailErr.message);
-            }
+        try {
+            const brand = await getAcademyBrand(academiaId, req);
+            emailSent = await sendStudentWelcomeEmail(brand, newStudent);
+        } catch (mailErr) {
+            console.error('❌ Student self-signup mail error:', mailErr.message);
         }
 
         const token = signToken({

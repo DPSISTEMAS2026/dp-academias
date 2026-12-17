@@ -1857,7 +1857,7 @@ const App: React.FC = () => {
           email: authEmail,
           password: authPassword,
           slug: chosenSlug || publicAcademy?.slug || undefined,
-          exactSlug: chosenSlug ? true : undefined,
+          exactSlug: (chosenSlug || _isAppMode) ? true : undefined,
         })
       });
       const data = await response.json();

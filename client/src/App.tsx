@@ -177,8 +177,10 @@ const _hasActiveHubTenantSession = Boolean(
   )
 );
 const _isDpHubAuth = typeof window !== 'undefined' && _isHubHost && (isAuthRoute() || _hasActiveHubTenantSession);
-const _isAppMode = _isCapacitor || (typeof window !== 'undefined' && (
-  isAppRoute() || _isDpHubAuth || new URLSearchParams(window.location.search).get('app') === '1'
+// Solo el hub multi-academia (academias.dpsistemas.cl) usa descubrimiento en 2 pasos (correo -> academia -> contraseña).
+// Apps nativas de dominio propio (ej: Ranapp en ranasjiujitsu.cl) entran directo al login de su academia.
+const _isAppMode = (_isCapacitor && _isHubHost) || (typeof window !== 'undefined' && (
+  isAppRoute() || _isDpHubAuth || (_isHubHost && new URLSearchParams(window.location.search).get('app') === '1')
 ));
 const DEFAULT_PROD_API = 'https://dp-academias.onrender.com';
 const _isLocalWebHost = typeof window !== 'undefined' && (
@@ -311,6 +313,20 @@ function isStoredJwtValid(token: string | null): boolean {
   }
 }
 
+function storedJwtAcademyId(token: string | null): number | null {
+  if (!token) return null;
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const json = JSON.parse(atob(base64));
+    const id = Number(json?.academia_id);
+    return Number.isFinite(id) && id > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 function compareSemver(current: string, minimum: string): number {
   const a = String(current || '0').split('.').map((n) => parseInt(n, 10) || 0);
   const b = String(minimum || '0').split('.').map((n) => parseInt(n, 10) || 0);
@@ -342,7 +358,7 @@ const App: React.FC = () => {
     const isPaymentReturn = typeof window !== 'undefined' && Boolean(new URLSearchParams(window.location.search).get('payment'));
     if (isPaymentReturn && hasSession) return 'app';
     const savedMode = localStorage.getItem('viewMode') as ViewMode;
-    if (_isAppMode) return savedMode === 'app' && hasSession ? 'app' : 'auth';
+    if (_isAppMode || _isCapacitor) return savedMode === 'app' && hasSession ? 'app' : 'auth';
     if (typeof window !== 'undefined' && isAuthRoute()) return 'auth';
     if (savedMode === 'app' && hasSession) return 'app';
     return 'landing';
@@ -372,6 +388,7 @@ const App: React.FC = () => {
     }
   });
   const [multiStudentAuthOptions, setMultiStudentAuthOptions] = useState<(Student & { token?: string })[]>([]);
+  const [multiFilialAuthOptions, setMultiFilialAuthOptions] = useState<PublicAcademy[]>([]);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [publicAcademy, setPublicAcademy] = useState<PublicAcademy | null>(() => (
     readLocalPreviewAcademy()
@@ -407,12 +424,13 @@ const App: React.FC = () => {
     fetchPublicAcademy(API_URL, _isAppMode).then(setPublicAcademy).catch(() => setPublicAcademy({ marketing: true }));
   }, []);
 
-  // Auto-repara el branding desde el JWT cuando hay sesión activa en una academia del hub sin dominio propio
+  // Auto-repara el branding desde el JWT cuando hay sesión activa en una academia del hub o filial (ej: Ranapp -> Ranas Chiguayante)
   useEffect(() => {
     if (viewMode !== 'app') return;
-    if (isTenantAcademy(publicAcademy)) return;
     const token = localStorage.getItem('authToken');
     if (!isStoredJwtValid(token)) return;
+    const jwtAcademyId = storedJwtAcademyId(token);
+    if (isTenantAcademy(publicAcademy) && (!jwtAcademyId || Number(publicAcademy.id) === jwtAcademyId)) return;
     let cancelled = false;
     fetch(`${API_URL}/api/auth/academy`)
       .then((r) => (r.ok ? r.json() : null))
@@ -429,7 +447,7 @@ const App: React.FC = () => {
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [viewMode, publicAcademy?.slug]);
+  }, [viewMode, publicAcademy?.id, publicAcademy?.slug]);
 
   const tenantAvatarFallback =
     isTenantAcademy(publicAcademy) && publicAcademy.slug !== 'dpdemo'
@@ -605,7 +623,16 @@ const App: React.FC = () => {
       setViewMode('auth');
       goAuthUrl();
       setAppAuthStep(savedMobile ? 'password' : 'email');
+    } else if (_isCapacitor) {
+      if (activeTenant) setPublicAcademy(activeTenant);
+      setAuthPassword('');
+      setDiscoverError('');
+      setMultiFilialAuthOptions([]);
+      setViewMode('auth');
+      goAuthUrl();
+      fetchPublicAcademy(API_URL, false).then(setPublicAcademy).catch(() => {});
     } else {
+      setMultiFilialAuthOptions([]);
       setViewMode('landing');
       goHomeUrl();
     }
@@ -709,6 +736,10 @@ const App: React.FC = () => {
         } else if (viewMode !== 'app') {
           setViewMode('auth');
         }
+        return;
+      }
+      if (_isCapacitor) {
+        if (viewMode !== 'app') setViewMode('auth');
         return;
       }
       if (isEventRoute() || isInternalRoute()) return;
@@ -947,7 +978,7 @@ const App: React.FC = () => {
         document.getElementById('student-scroll-area')?.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
-      if (viewMode === 'auth' && appAuthStep !== 'email') {
+      if (_isAppMode && viewMode === 'auth' && appAuthStep !== 'email') {
         resetAppAcademy();
         return;
       }
@@ -1789,7 +1820,7 @@ const App: React.FC = () => {
   };
 
 
-  const handleLogin = async (studentToLogin?: Student & { token?: string }) => {
+  const handleLogin = async (studentToLogin?: Student & { token?: string }, chosenSlug?: string) => {
     const finishStudent = (loggedStudent: Student & { token?: string }) => {
       if (loggedStudent.token) {
         saveAuthToken(loggedStudent.token);
@@ -1802,6 +1833,7 @@ const App: React.FC = () => {
       setActiveSedeId(sId);
       localStorage.setItem('activeSedeId', sId.toString());
       setMultiStudentAuthOptions([]);
+      setMultiFilialAuthOptions([]);
       const eventNext = consumeEventLoginNext();
       if (eventNext) {
         window.location.assign(eventNext);
@@ -1824,12 +1856,19 @@ const App: React.FC = () => {
         body: JSON.stringify({
           email: authEmail,
           password: authPassword,
-          slug: publicAcademy?.slug || undefined,
+          slug: chosenSlug || publicAcademy?.slug || undefined,
+          exactSlug: chosenSlug ? true : undefined,
         })
       });
       const data = await response.json();
 
       if (response.ok && data.success) {
+        if (data.selectAcademy && Array.isArray(data.academies) && data.academies.length > 1) {
+          setMultiFilialAuthOptions(data.academies);
+          return;
+        }
+        setMultiFilialAuthOptions([]);
+        clearPublicCache();
         saveAuthToken(data.token);
         if (data.academy && data.academy.slug) {
           if (_isHubHost || _isAppMode) {
@@ -2499,21 +2538,27 @@ const App: React.FC = () => {
   if (viewMode === 'auth') {
     const isHubTenantAuth = _isAppMode || (_isHubHost && (isAuthRoute() || (isTenantAcademy(publicAcademy) && publicAcademy.slug !== 'dpdemo')));
     const isAppDiscover = isHubTenantAuth && appAuthStep !== 'password';
-    const appBrandLogo = isAppDiscover ? BRAND.logoMark : academyLogoSrc(publicAcademy, API_URL);
+    const isRanasHost = _hostNorm.includes('ranasjiujitsu');
+    const appBrandLogo = isAppDiscover
+      ? BRAND.logoMark
+      : (isTenantAcademy(publicAcademy)
+        ? academyLogoSrc(publicAcademy, API_URL)
+        : (isRanasHost ? '/academies/ranasjiujitsu/logo.jpeg' : BRAND.logoMark));
     const appBrandName = isAppDiscover
       ? 'DP Academias'
-      : (isTenantAcademy(publicAcademy) ? publicAcademy.name : 'DP Sistemas y Automatizaciones');
+      : (isTenantAcademy(publicAcademy)
+        ? publicAcademy.name
+        : (isRanasHost ? 'Ranas Jiu-Jitsu' : 'DP Sistemas y Automatizaciones'));
     const rawTenantColor = (isTenantAcademy(publicAcademy) ? publicAcademy.color : '') || '';
-    const isRanasAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('ranas');
+    const isRanasAuth = !isAppDiscover && ((isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('ranas')) || (!publicAcademy && isRanasHost));
     const isNavarreteAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('navarrete');
     const isAllianceAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('alliance');
-    const isDarkAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && (
+    const isDarkAuth = !isAppDiscover && (isRanasAuth || (isTenantAcademy(publicAcademy) && (
       ['#b82626', '#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#e11d24', '#09090b', '#000000', '#111111'].includes(rawTenantColor.toLowerCase())
       || publicAcademy.slug.toLowerCase().includes('northside')
       || isNavarreteAuth
-      || isRanasAuth
       || isAllianceAuth
-    );
+    )));
     const authAccent = isRanasAuth
       ? '#05A86A'
       : isNavarreteAuth
@@ -2677,7 +2722,7 @@ const App: React.FC = () => {
                     }}
             />
           </motion.div>
-          {window.innerWidth < 1024 && _isAppMode && (
+          {window.innerWidth < 1024 && (_isAppMode || _isCapacitor) && (
             <motion.span
               initial={{ opacity: 0, y: 14 }}
               animate={morphPhase === 'dismantle' ? { opacity: 0, x: -36 } : { opacity: 1, y: 0, x: 0 }}
@@ -2897,17 +2942,17 @@ const App: React.FC = () => {
                     >
                       <ChevronLeft size={16} /> Cambiar correo / academia
                     </button>
-                  ) : (
+                  ) : !_isCapacitor ? (
                     <button 
                       onClick={() => { goHomeUrl(); setViewMode('landing'); }}
                       style={{ background: 'none', border: 'none', color: authAccent, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 800, fontSize: '0.85rem', marginBottom: '1.5rem', padding: 0 }}
                     >
                       <ChevronLeft size={16} /> Volver al inicio
                     </button>
-                  )}
+                  ) : null}
                   <h2 style={{ fontSize: window.innerWidth < 1024 ? '1.8rem' : '2.5rem', color: authText, letterSpacing: '-1px', marginBottom: '0.2rem' }}>Acceso</h2>
                   <p className="desktop-only" style={{ color: authMuted, fontSize: '0.95rem', fontWeight: 500 }}>
-                    {isTenantAcademy(publicAcademy) ? `Portal de ${publicAcademy.name}` : 'Ingresa tus credenciales para continuar'}
+                    {isTenantAcademy(publicAcademy) ? `Portal de ${publicAcademy.name}` : (isRanasHost ? 'Portal de Ranas Jiu-Jitsu' : 'Ingresa tus credenciales para continuar')}
                   </p>
                 </div>
 
@@ -3029,7 +3074,9 @@ const App: React.FC = () => {
                             <br />
                           </>
                         )}
-                        <a href="#inicio" onClick={(e) => { e.preventDefault(); goHomeUrl(); setViewMode('landing'); }} style={{ color: authSubtle, fontWeight: 700, textDecoration: 'none', display: 'inline-block', marginTop: '0.5rem' }}>Volver al sitio</a>
+                        {!_isCapacitor && (
+                          <a href="#inicio" onClick={(e) => { e.preventDefault(); goHomeUrl(); setViewMode('landing'); }} style={{ color: authSubtle, fontWeight: 700, textDecoration: 'none', display: 'inline-block', marginTop: '0.5rem' }}>Volver al sitio</a>
+                        )}
                       </p>
                     ) : (
                       <p style={{ color: authSubtle, fontSize: '0.85rem', margin: 0 }}>
@@ -3049,6 +3096,75 @@ const App: React.FC = () => {
             </a>
           </p>
             
+            {/* Multi-Filial Selection Modal (ej: Ranapp cuando un usuario pertenece a más de una filial Ranas) */}
+            <AnimatePresence>
+              {multiFilialAuthOptions.length > 0 && (
+                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                  style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(15px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1.5rem' }}
+                >
+                  <motion.div initial={{ scale: 0.9, y: 40 }} animate={{ scale: 1, y: 0 }}
+                    style={{
+                      background: isDarkAuth ? '#101216' : '#fff',
+                      border: isDarkAuth ? '1px solid rgba(5,168,106,0.28)' : '1px solid rgba(17,17,17,0.08)',
+                      borderRadius: '2.2rem',
+                      padding: '2.5rem 2rem',
+                      width: '100%',
+                      maxWidth: '420px',
+                      color: isDarkAuth ? '#fff' : '#111',
+                      boxShadow: '0 25px 50px -12px rgba(0,0,0,0.5)'
+                    }}
+                  >
+                    <h3 style={{ fontSize: '1.65rem', fontWeight: 900, marginBottom: '0.5rem', textAlign: 'center', color: isDarkAuth ? '#fff' : '#111' }}>Elige tu filial</h3>
+                    <p style={{ color: isDarkAuth ? 'rgba(255,255,255,0.6)' : 'rgba(17,17,17,0.55)', textAlign: 'center', fontSize: '0.88rem', marginBottom: '2rem' }}>
+                      Tu cuenta está activa en más de una filial de Ranas Jiu-Jitsu.
+                    </p>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                      {multiFilialAuthOptions.map((ac) => (
+                        <button
+                          key={ac.slug}
+                          type="button"
+                          disabled={isLoggingIn}
+                          onClick={() => handleLogin(undefined, ac.slug)}
+                          style={{
+                            background: isDarkAuth ? 'rgba(255,255,255,0.05)' : '#f8fafc',
+                            border: `1.5px solid ${ac.color || '#05A86A'}`,
+                            borderRadius: '1.2rem',
+                            padding: '1rem 1.2rem',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '1rem',
+                            cursor: isLoggingIn ? 'wait' : 'pointer',
+                            textAlign: 'left',
+                            color: isDarkAuth ? '#fff' : '#111',
+                            width: '100%',
+                          }}
+                        >
+                          <img
+                            src={academyLogoSrc(ac, API_URL)}
+                            alt=""
+                            style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: '50%', border: '1.5px solid #05A86A', flexShrink: 0 }}
+                          />
+                          <div>
+                            <div style={{ fontWeight: 900, fontSize: '1rem' }}>{ac.name}</div>
+                            <div style={{ fontSize: '0.78rem', color: isDarkAuth ? 'rgba(255,255,255,0.55)' : '#64748b' }}>
+                              {ac.tagline || ac.customDomain || ac.slug}
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMultiFilialAuthOptions([])}
+                      style={{ width: '100%', padding: '0.9rem', background: 'transparent', border: 'none', color: '#ef4444', fontWeight: 800, marginTop: '1.25rem', cursor: 'pointer' }}
+                    >
+                      Cancelar
+                    </button>
+                  </motion.div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             {/* Multi-Student Selection Modal */}
             <AnimatePresence>
               {multiStudentAuthOptions.length > 0 && (

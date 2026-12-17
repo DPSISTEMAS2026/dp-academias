@@ -1,5 +1,5 @@
-# DP Sistemas — robots.txt
+# DP Academias — robots.txt
 User-agent: *
 Allow: /
 
-Sitemap: https://dpsistemas.cl/sitemap.xml
+Sitemap: https://academias.dpsistemas.cl/sitemap.xml

@@ -390,6 +390,26 @@ async function publicAcademyId(req) {
     return academy?.id ? Number(academy.id) : null;
 }
 
+function isRanasSlug(slug) {
+    return String(slug || '').trim().toLowerCase().startsWith('ranas');
+}
+
+function isRanasHost(host) {
+    const h = String(host || '').trim().toLowerCase();
+    return h.startsWith('ranas') || h.includes('ranasjiujitsu');
+}
+
+async function fetchRanasFamilyAcademies() {
+    const { data, error } = await supabase
+        .from('academias')
+        .select('*')
+        .ilike('slug', 'ranas%')
+        .eq('status', 'active')
+        .order('id', { ascending: true });
+    if (error) throw error;
+    return data || [];
+}
+
 const STUDENT_SOFT_CAP = 120;
 
 function sendPublicJson(req, res, body) {
@@ -2516,10 +2536,18 @@ app.post('/api/recover-password', async (req, res) => {
             return res.json({ success: true, message: 'Si el correo está registrado, recibirás un email con tus datos de acceso.' });
         }
 
+        const isRanasFamily = isRanasSlug(academyHit.academy?.slug);
+        let targetIds = [academiaId];
+        if (isRanasFamily) {
+            const family = await fetchRanasFamilyAcademies();
+            const familyIds = family.map((a) => Number(a.id)).filter((n) => Number.isFinite(n) && n > 0);
+            if (familyIds.length > 0) targetIds = Array.from(new Set([academiaId, ...familyIds]));
+        }
+
         const { data: students, error: selectError } = await supabase
             .from('students')
-            .select('name, email, password')
-            .eq('academia_id', academiaId)
+            .select('name, email, password, academia_id')
+            .in('academia_id', targetIds)
             .ilike('email', lowerEmail);
 
         if (selectError) throw selectError;
@@ -2533,8 +2561,9 @@ app.post('/api/recover-password', async (req, res) => {
             return res.json({ success: true, message: 'Si el correo está registrado, recibirás un email con tus datos de acceso.' });
         }
 
-        const brand = await getAcademyBrand(academiaId, req);
-        const mailer = await getMailerForAcademy(academiaId);
+        const matchedAcademyId = Number(validStudents[0].academia_id) || academiaId;
+        const brand = await getAcademyBrand(matchedAcademyId, req);
+        const mailer = await getMailerForAcademy(matchedAcademyId);
         if (!mailer) {
             return res.status(500).json({ error: 'El servicio de correo no está configurado. Contacta al administrador.' });
         }
@@ -4132,6 +4161,16 @@ function cleanDemoLogo(academy) {
 
 app.get('/api/public/academy', async (req, res) => {
     try {
+        if (!req.query.slug && tenantId(req)) {
+            const { data: authAcademy, error: authAcErr } = await supabase
+                .from('academias')
+                .select('*')
+                .eq('id', tenantId(req))
+                .maybeSingle();
+            if (!authAcErr && authAcademy) {
+                return sendPublicJson(req, res, publicAcademyPayload(authAcademy));
+            }
+        }
         const academy = await academyByHostOrSlug(supabase, req, req.query.slug);
         if (!academy) return sendPublicJson(req, res, { marketing: isDpMarketingHost(requestHost(req)) });
         sendPublicJson(req, res, publicAcademyPayload(academy));
@@ -4713,8 +4752,13 @@ app.post('/api/auth/discover', async (req, res) => {
             .order('id', { ascending: true });
         if (aErr) throw aErr;
 
+        const hostForDiscover = requestHost(req);
+        const scopedRows = isRanasHost(hostForDiscover)
+            ? (rows || []).filter((r) => isRanasSlug(r.slug))
+            : (rows || []);
+
         res.json({
-            academies: (rows || []).map(publicAcademyPayload),
+            academies: scopedRows.map(publicAcademyPayload),
         });
     } catch (e) {
         res.status(500).json({ error: e.message });
@@ -4723,7 +4767,7 @@ app.post('/api/auth/discover', async (req, res) => {
 
 app.post('/api/auth/login', async (req, res) => {
     try {
-        const { email, password, slug } = req.body;
+        const { email, password, slug, exactSlug } = req.body;
         if (!email || !password) {
             return res.status(400).json({ success: false, error: 'Email y contraseña requeridos' });
         }
@@ -4749,23 +4793,84 @@ app.post('/api/auth/login', async (req, res) => {
             });
         }
 
-        let adminFoundButWrongPass = false;
-        const { data: admin, error } = await supabase
-            .from('admins')
-            .select('*')
-            .eq('academia_id', academy.id)
-            .ilike('email', lowerEmail)
-            .maybeSingle();
+        // Si el acceso proviene de Ranapp / familia Ranas (y no se eligió una filial puntual),
+        // buscar únicamente en todas las filiales activas de Ranas (slug 'ranas%'), nunca en otras academias de DP.
+        let candidateAcademies = [academy];
+        if (!exactSlug && isRanasSlug(academy.slug)) {
+            const ranasFamily = await fetchRanasFamilyAcademies();
+            if (ranasFamily.length > 0) {
+                const byId = new Map();
+                for (const ac of ranasFamily) byId.set(Number(ac.id), ac);
+                if (!byId.has(Number(academy.id))) byId.set(Number(academy.id), academy);
+                candidateAcademies = Array.from(byId.values());
+            }
+        }
 
-        if (!error && admin) {
-            const stored = String(admin.password_hash || '').trim();
-            if (stored && stored === trimmedPass) {
-                const blocked = demoAccessBlocked(admin);
-                if (blocked) return res.status(401).json({ success: false, error: blocked });
+        let adminFoundButWrongPass = false;
+        let blockedError = null;
+        const matchedEntries = [];
+
+        for (const cand of candidateAcademies) {
+            const { data: admin, error } = await supabase
+                .from('admins')
+                .select('*')
+                .eq('academia_id', cand.id)
+                .ilike('email', lowerEmail)
+                .maybeSingle();
+
+            if (!error && admin) {
+                const stored = String(admin.password_hash || '').trim();
+                if (stored && stored === trimmedPass) {
+                    const blocked = demoAccessBlocked(admin);
+                    if (blocked) {
+                        blockedError = blocked;
+                    } else {
+                        matchedEntries.push({ kind: 'admin', academy: cand, admin });
+                        continue;
+                    }
+                } else {
+                    adminFoundButWrongPass = true;
+                }
+            }
+
+            const { data: candidateStudents, error: studentErr } = await supabase
+                .from('students')
+                .select(STUDENT_LIST_COLS)
+                .eq('academia_id', cand.id)
+                .ilike('email', lowerEmail)
+                .order('id', { ascending: true });
+
+            if (!studentErr && candidateStudents && candidateStudents.length > 0) {
+                const matchingStudents = candidateStudents.filter(
+                    (st) => st.password && st.password.trim().toLowerCase() === trimmedPass.toLowerCase()
+                );
+                if (matchingStudents.length > 0) {
+                    const blocked = demoAccessBlocked(matchingStudents[0]);
+                    if (blocked) {
+                        blockedError = blocked;
+                    } else {
+                        matchedEntries.push({ kind: 'student', academy: cand, matchingStudents });
+                    }
+                }
+            }
+        }
+
+        if (matchedEntries.length > 1) {
+            return res.json({
+                success: true,
+                selectAcademy: true,
+                academies: matchedEntries.map((m) => publicAcademyPayload(m.academy)),
+            });
+        }
+
+        if (matchedEntries.length === 1) {
+            const entry = matchedEntries[0];
+            if (entry.kind === 'admin') {
+                const { admin, academy: targetAc } = entry;
                 const token = signToken({
                     role: admin.role || 'superadmin',
                     email: admin.email,
-                    academia_id: academy.id,
+                    academia_id: targetAc.id,
                     sede_id: admin.sede_id || null,
                 }, sessionHours(admin));
                 return res.json({
@@ -4773,54 +4878,39 @@ app.post('/api/auth/login', async (req, res) => {
                     role: admin.role,
                     sedeId: admin.sede_id,
                     email: admin.email,
-                    academiaId: academy.id,
-                    academy: publicAcademyPayload(academy),
+                    academiaId: targetAc.id,
+                    academy: publicAcademyPayload(targetAc),
                     token,
                 });
             }
-            adminFoundButWrongPass = true;
-        }
-
-        const { data: candidateStudents, error: studentErr } = await supabase
-            .from('students')
-            .select(STUDENT_LIST_COLS)
-            .eq('academia_id', academy.id)
-            .ilike('email', lowerEmail)
-            .order('id', { ascending: true });
-
-        if (!studentErr && candidateStudents && candidateStudents.length > 0) {
-            const matchingStudents = candidateStudents.filter(
-                (st) => st.password && st.password.trim().toLowerCase() === trimmedPass.toLowerCase()
-            );
-            if (matchingStudents.length > 0) {
-                const blocked = demoAccessBlocked(matchingStudents[0]);
-                if (blocked) return res.status(401).json({ success: false, error: blocked });
-
-                const formattedOptions = matchingStudents.map((st) => {
-                    const formatted = formatStudent(st);
-                    delete formatted.password;
-                    const optToken = signToken({
-                        role: 'student',
-                        email: st.email,
-                        academia_id: academy.id,
-                        sede_id: st.sede_id || null,
-                        user_id: st.id,
-                    }, sessionHours(st));
-                    return { ...formatted, token: optToken };
-                });
-
-                return res.json({
-                    success: true,
+            const { matchingStudents, academy: targetAc } = entry;
+            const formattedOptions = matchingStudents.map((st) => {
+                const formatted = formatStudent(st);
+                delete formatted.password;
+                const optToken = signToken({
                     role: 'student',
-                    token: formattedOptions[0].token,
-                    academiaId: academy.id,
-                    academy: publicAcademyPayload(academy),
-                    student: formattedOptions[0],
-                    students: formattedOptions,
-                });
-            }
+                    email: st.email,
+                    academia_id: targetAc.id,
+                    sede_id: st.sede_id || null,
+                    user_id: st.id,
+                }, sessionHours(st));
+                return { ...formatted, token: optToken };
+            });
+
+            return res.json({
+                success: true,
+                role: 'student',
+                token: formattedOptions[0].token,
+                academiaId: targetAc.id,
+                academy: publicAcademyPayload(targetAc),
+                student: formattedOptions[0],
+                students: formattedOptions,
+            });
         }
 
+        if (blockedError) {
+            return res.status(401).json({ success: false, error: blockedError });
+        }
         if (adminFoundButWrongPass) {
             return res.status(401).json({ success: false, error: 'Contraseña incorrecta' });
         }

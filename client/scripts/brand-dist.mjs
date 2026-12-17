@@ -95,4 +95,17 @@ if (fs.existsSync(srcLogo)) {
   fs.copyFileSync(srcLogo, path.join(distDir, 'icon-512.png'));
 }
 
-console.log(`Branded dist/index.html + favicon for ${slug} (${cfg.siteName})`);
+// Sobreescribir robots.txt y sitemap.xml con el dominio propio de la academia (evita fugas de dpsistemas.cl)
+const originUrl = cfg.url.replace(/\/+$/, '') + '/';
+fs.writeFileSync(
+  path.join(distDir, 'robots.txt'),
+  `# ${cfg.siteName} — robots.txt\nUser-agent: *\nAllow: /\n\nSitemap: ${originUrl}sitemap.xml\n`,
+  'utf8',
+);
+fs.writeFileSync(
+  path.join(distDir, 'sitemap.xml'),
+  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url>\n    <loc>${originUrl}</loc>\n    <changefreq>weekly</changefreq>\n    <priority>1.0</priority>\n  </url>\n</urlset>\n`,
+  'utf8',
+);
+
+console.log(`Branded dist/index.html + favicon + SEO files for ${slug} (${cfg.siteName})`);

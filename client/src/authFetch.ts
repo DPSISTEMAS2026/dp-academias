@@ -3,11 +3,18 @@ import { Capacitor } from '@capacitor/core';
 const TOKEN_KEY = 'authToken';
 const MOBILE_ACADEMY_KEY = 'dp_mobile_academy';
 
+function isHubHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase().replace(/^www\./, '');
+  return host === 'academias.dpsistemas.cl' || host === 'localhost' || host === '127.0.0.1';
+}
+
 function isAppContext(): boolean {
   if (typeof window === 'undefined') return false;
+  if (!isHubHost()) return false;
   if (Capacitor.isNativePlatform() || window.location.href.includes('capacitor://')) return true;
   const p = window.location.pathname.replace(/\/+$/, '') || '/';
-  return p === '/app' || new URLSearchParams(window.location.search).get('app') === '1';
+  return p === '/app' || p === '/acceso' || new URLSearchParams(window.location.search).get('app') === '1';
 }
 
 function readMobileSlug(): string {

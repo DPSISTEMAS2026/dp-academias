@@ -4900,8 +4900,8 @@ const App: React.FC = () => {
                 academyStudentCount={academyStudentCount}
                 studentSoftCap={studentSoftCap}
                 onOpenStudent={setSelectedStudent}
-                onGo={(tab) => {
-                  if (tab === 'students') setStudentFilterPayment('ALL');
+                onGo={(tab, paymentFilter = 'ALL') => {
+                  if (tab === 'students') setStudentFilterPayment(paymentFilter);
                   setActiveTab(tab);
                 }}
               />

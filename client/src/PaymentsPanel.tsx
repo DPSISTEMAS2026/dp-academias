@@ -50,10 +50,10 @@ function identified(student: Student) {
   if (!student.isPaid) return '—';
   const last = student.history?.[student.history.length - 1] as { method?: string } | undefined;
   const method = last?.method || '';
-  if (/manual|efectivo|cash/i.test(method)) return 'Anotado';
+  if (/manual|efectivo|cash/i.test(method)) return 'Manual';
   if (/transfer/i.test(method)) return 'Detectada';
   if (/mercado/i.test(method)) return 'Automático';
-  return 'Detectada';
+  return method || 'Sin identificar';
 }
 
 export default function PaymentsPanel({
@@ -378,7 +378,7 @@ export default function PaymentsPanel({
                   </td>
                   <td>
                     {s.isPaid ? (
-                      <span className={`pay-pill ${identified(s) === 'Anotado' ? 'note' : 'ok'}`}>
+                      <span className={`pay-pill ${identified(s) === 'Manual' ? 'note' : 'ok'}`}>
                         {identified(s)}
                       </span>
                     ) : (

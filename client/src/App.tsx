@@ -844,22 +844,21 @@ const App: React.FC = () => {
   const [paymentModalTarget, setPaymentModalTarget] = useState<Student | Student[] | null>(null);
 
   
+  const paymentToday = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Santiago' }).format(new Date());
+  const manualEntry = (student: Student, date: string) => ({
+    date, amount: Number(student.monthlyFee) || 0, status: 'Completado' as const,
+    method: 'Manual', transaction_id: 'MANUAL_' + crypto.randomUUID()
+  });
+
   const handleManualPayment = async (studentId: string, customDate?: string) => {
     try {
       const student = students.find(s => s.id === studentId);
       if (!student) return;
 
-      const finalDate = customDate || new Date().toISOString().split('T')[0];
+      const finalDate = customDate || paymentToday();
       const finalMonth = finalDate.substring(0, 7);
       
-      const newHistoryEntry = {
-        date: finalDate,
-        amount: Number(student.monthlyFee) || 0,
-        status: 'Completado' as 'Completado' | 'Pendiente',
-        method: 'Manual',
-        transaction_id: `MANUAL_${finalDate.replace(/-/g, '')}_${student.monthlyFee}`
-      };
-
+      const newHistoryEntry = manualEntry(student, finalDate);
       const updatedHistory = [...(Array.isArray(student.history) ? student.history : []), newHistoryEntry];
 
       const response = await fetch(`${API_URL}/api/students/${studentId}`, {
@@ -869,25 +868,33 @@ const App: React.FC = () => {
           isPaid: true, 
           lastPaymentDate: finalDate, 
           lastPaymentMonth: finalMonth,
+          registerManualPayment: true,
           history: updatedHistory
         })
       });
 
+      const saved = await response.json();
+      if (!response.ok) {
+        alert(saved.error || 'No se pudo registrar el pago.');
+        return;
+      }
+      const savedHistory = saved.history || updatedHistory;
       if (response.ok) {
         setStudents(prev => prev.map(s => s.id === studentId ? { 
           ...s, 
           isPaid: true, 
           lastPaymentDate: finalDate, 
           lastPaymentMonth: finalMonth,
-          history: updatedHistory
+          history: savedHistory
         } : s));
         
         if (selectedStudent?.id === studentId) {
-          setSelectedStudent(prev => prev ? { ...prev, isPaid: true, lastPaymentDate: finalDate, lastPaymentMonth: finalMonth, history: updatedHistory } : null);
+          setSelectedStudent(prev => prev ? { ...prev, isPaid: true, lastPaymentDate: finalDate, lastPaymentMonth: finalMonth, history: savedHistory } : null);
         }
       }
     } catch (e) {
       console.error("Error updating payment:", e);
+      alert('No se pudo confirmar el pago. Revisa el historial antes de repetirlo.');
     }
   };
   const [videos, setVideos] = useState<Video[]>([]);
@@ -1328,10 +1335,11 @@ const App: React.FC = () => {
     }
   };
 
-  const handleUpdateStudent = async (updatedStudent: Student) => {
+  const handleUpdateStudent = async (updatedStudent: Student, registerManualPayment = false) => {
     try {
       // Only send fields that exist in the Supabase table
       const payload: any = { id: updatedStudent.id };
+      if (registerManualPayment === true) payload.registerManualPayment = true;
       if (updatedStudent.name !== undefined) payload.name = updatedStudent.name;
       if (updatedStudent.email !== undefined) payload.email = updatedStudent.email;
       if (updatedStudent.phone !== undefined) payload.phone = updatedStudent.phone;
@@ -1394,7 +1402,7 @@ const App: React.FC = () => {
       } else {
         const errData = await response.json().catch(() => ({}));
         console.error('Server error:', errData);
-        alert('❌ Error al guardar los cambios. Revisa la consola.');
+        alert(errData.error || '❌ Error al guardar los cambios. Revisa la consola.');
         return false;
       }
     } catch (error) {
@@ -5082,14 +5090,14 @@ const App: React.FC = () => {
                         <div style={{ display: 'flex', gap: '0.4rem', flexShrink: 0, alignItems: 'center' }}>
                           <button
                             onClick={() => {
-                              const todayStr = new Date().toISOString().split('T')[0];
+                              const todayStr = paymentToday();
                               const alreadyPaidToday = (student.history || []).some((h: any) => h.date === todayStr);
                               if (alreadyPaidToday) {
                                 alert(`⚠️ Ya se registró un pago para ${student.name} el día de hoy.`);
                                 return;
                               }
                               if (window.confirm(`¿Registrar pago manual de ${student.name} por ${formatCLP(student.monthlyFee || 0)}?`)) {
-                                handleUpdateStudent({ ...student, isPaid: true, lastPaymentDate: todayStr, lastPaymentMonth: todayStr.substring(0, 7), history: [...(student.history || []), { date: todayStr, status: 'Completado' as const, amount: student.monthlyFee || 0 }] });
+                                handleUpdateStudent({ ...student, isPaid: true, lastPaymentDate: todayStr, lastPaymentMonth: todayStr.substring(0, 7), history: [...(student.history || []), manualEntry(student, todayStr)] }, true);
                               }
                             }}
                             style={{ background: 'rgba(5,168,106,0.1)', border: 'none', width: '34px', height: '34px', borderRadius: '8px', color: 'var(--logo-green)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
@@ -5236,14 +5244,14 @@ const App: React.FC = () => {
                             <td style={{ padding: '1.5rem', textAlign: 'right' }}>
                               <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', alignItems: 'center' }}>
                                 <button onClick={() => {
-                                  const todayStr = new Date().toISOString().split('T')[0];
+                                  const todayStr = paymentToday();
                                   const alreadyPaidToday = (student.history || []).some((h: any) => h.date === todayStr);
                                   if (alreadyPaidToday) {
                                     alert(`⚠️ Ya se registró un pago para ${student.name} el día de hoy.`);
                                     return;
                                   }
                                   if (window.confirm(`¿Registrar pago manual de ${student.name} por ${formatCLP(student.monthlyFee || 0)}?`)) {
-                                    handleUpdateStudent({ ...student, isPaid: true, lastPaymentDate: todayStr, lastPaymentMonth: todayStr.substring(0, 7), history: [...(student.history || []), { date: todayStr, status: 'Completado' as const, amount: student.monthlyFee || 0 }] });
+                                    handleUpdateStudent({ ...student, isPaid: true, lastPaymentDate: todayStr, lastPaymentMonth: todayStr.substring(0, 7), history: [...(student.history || []), manualEntry(student, todayStr)] }, true);
                                   }
                                 }} style={{ background: 'rgba(5,168,106,0.1)', border: 'none', padding: '0.63rem', borderRadius: '0.8rem', color: 'var(--logo-green)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }} title="Registrar Pago Manual">
                                   <DollarSign size={15} />
@@ -6502,7 +6510,7 @@ const App: React.FC = () => {
               allowDelete={!DEMO_LOCK}
               onManualPay={async (draft) => {
                 if (!window.confirm(`¿Registrar pago manual de ${draft.name} por ${formatCLP(draft.monthlyFee || 0)}?`)) return undefined;
-                const todayStr = new Date().toISOString().split('T')[0];
+                const todayStr = paymentToday();
                 const updated: Student = {
                   ...draft,
                   isPaid: true,
@@ -6510,10 +6518,10 @@ const App: React.FC = () => {
                   lastPaymentMonth: todayStr.substring(0, 7),
                   history: [
                     ...(draft.history || []),
-                    { date: todayStr, status: 'Completado' as const, amount: draft.monthlyFee || 0 }
+                    manualEntry(draft, todayStr)
                   ]
                 };
-                const ok = await handleUpdateStudent(updated);
+                const ok = await handleUpdateStudent(updated, true);
                 return ok !== false;
               }}
             />

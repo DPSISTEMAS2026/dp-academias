@@ -14,7 +14,7 @@ type Props = {
   academyStudentCount?: number;
   studentSoftCap?: number;
   onOpenStudent: (student: Student) => void;
-  onGo: (tab: 'students' | 'payments' | 'schedule' | 'attendance' | 'grades') => void;
+  onGo: (tab: 'students' | 'payments' | 'schedule' | 'attendance' | 'grades', paymentFilter?: 'ALL' | 'PENDING') => void;
 };
 
 const BELTS: { id: Belt; label: string }[] = [
@@ -78,7 +78,7 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
           <b>{paid}</b>
           <span>Al día</span>
         </button>
-        <button type="button" className={`dash-kpi${pending.length ? ' warn' : ''}`} onClick={() => onGo('payments')}>
+        <button type="button" className={`dash-kpi${pending.length ? ' warn' : ''}`} onClick={() => onGo('students', 'PENDING')}>
           <CreditCard size={18} />
           <b>{pending.length}</b>
           <span>Pendientes</span>

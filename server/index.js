@@ -1977,6 +1977,24 @@ app.put('/api/students/:id', async (req, res) => {
         const finalGender = req.body.gender !== undefined ? req.body.gender : (compEntry ? compEntry.gender : (existingComp ? existingComp.gender : null));
 
         currentHist = currentHist.filter(h => h && !h._competition_info && !h._ficha && !h._progress);
+        // Use the authenticated account, without exposing its email in student history.
+        const entry = currentHist[currentHist.length - 1];
+        if (updateData.ispaid && entry?.method === 'Manual' && entry.status === 'Completado' &&
+            entry.date === updateData.lastpaymentdate && req.body.registerManualPayment === true) {
+            if (!['admin', 'admin_sede', 'superadmin'].includes(req.auth?.role) || !req.auth.email) {
+                return res.status(403).json({ error: 'Se requiere una sesión de administrador para registrar pagos.' });
+            }
+            const prior = stripMetaHistory(currentSt.history);
+            if (prior.some(h => h.status === 'Completado' && h.date === entry.date && Number(h.amount) === Number(entry.amount))) {
+                return res.status(409).json({ error: 'Ya existe un pago por ese monto y fecha.' });
+            }
+            const actor = crypto.createHash('sha256').update(academiaId + ':' + req.auth.email.trim().toLowerCase()).digest('hex');
+            currentHist = [...prior, {
+                date: entry.date, amount: Number(entry.amount), status: 'Completado', method: 'Manual',
+                transaction_id: 'MANUAL_' + crypto.randomUUID(), recorded_by_admin_ref: actor,
+                recorded_at: new Date().toISOString()
+            }];
+        }
         if (finalWeight !== null || finalGender !== null) {
             currentHist.push({
                 _competition_info: true,

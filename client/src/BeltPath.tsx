@@ -4,11 +4,12 @@ import './BeltPath.css';
 
 type Props = {
   student: Student;
+  academySlug?: string | null;
 };
 
-export default function BeltPath({ student }: Props) {
+export default function BeltPath({ student, academySlug }: Props) {
   const me = withProgress(student);
-  const path = beltPathFor(me);
+  const path = beltPathFor(me, academySlug);
   const current = me.belt;
   const idx = Math.max(0, path.indexOf(current));
   const stripes = me.progress?.stripes || 0;

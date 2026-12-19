@@ -630,6 +630,24 @@ section {
   color: var(--tatami-black);
 }
 
+.belt-YELLOW {
+  background: #facc15;
+  color: #161616;
+  border: 1px solid rgba(22, 22, 22, 0.14);
+}
+
+.belt-ORANGE {
+  background: #f97316;
+  color: white;
+  border: none;
+}
+
+.belt-GREEN {
+  background: #16a34a;
+  color: white;
+  border: none;
+}
+
 .belt-BLUE {
   background: var(--belt-blue);
   color: white;

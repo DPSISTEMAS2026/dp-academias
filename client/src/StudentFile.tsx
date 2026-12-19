@@ -5,7 +5,7 @@ import { BRAND, studentWhatsappHref } from './brand';
 import type { Student, Belt, PlanFees } from './types';
 import { RANAS_PLANS, normalizeRanasPlan } from './data/plans';
 import BeltPath from './BeltPath';
-import { currentRankLabel, formatShortDate, withProgress } from './data/grades';
+import { beltOrderForAcademy, currentRankLabel, formatShortDate, withProgress } from './data/grades';
 import './StudentFile.css';
 
 type Tab = 'datos' | 'pagos' | 'agenda' | 'progreso';
@@ -320,8 +320,8 @@ export default function StudentFile({
                 <label>
                   Cinturón
                   <select value={draft.belt} onChange={(e) => setField('belt', e.target.value as Belt)} disabled={!isAdmin}>
-                    {Object.entries(beltLabels).map(([key, label]) => (
-                      <option key={key} value={key}>{label}</option>
+                    {beltOrderForAcademy(academySlug).map((key) => (
+                      <option key={key} value={key}>{beltLabels[key]}</option>
                     ))}
                   </select>
                 </label>
@@ -548,12 +548,12 @@ export default function StudentFile({
                 return (
                   <>
                     <div className="sf-status">
-                      <div className="ok">{currentRankLabel(me.belt, me.progress?.stripes || 0)}</div>
+                      <div className="ok">{currentRankLabel(me.belt, me.progress?.stripes || 0, academySlug)}</div>
                       <p>Ingreso {formatDate(me.joinDate, 'short')} · Evaluación {formatShortDate(me.progress?.evaluationDate)}</p>
                     </div>
                     <div className="sf-block">
                       <h3>Camino de cinturones</h3>
-                      <BeltPath student={me} />
+                      <BeltPath student={me} academySlug={academySlug} />
                     </div>
                     <div className="sf-block">
                       <h3>Graduaciones</h3>

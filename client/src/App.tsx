@@ -44,6 +44,8 @@ import type {
   ClassSlot
 } from './types';
 import { BRAND, avatarSrc, academyLogoSrc, appPath, studentWhatsappHref } from './brand';
+import { BELT_LABELS, beltOrderForAcademy } from './data/grades';
+import { getStudentBillingStatus, INACTIVE_DAYS_THRESHOLD } from './data/studentStatus';
 import { fetchPublicAcademy, isTenantAcademy, readCachedHostAcademy, readSavedMobileAcademy, saveMobileAcademy, type PublicAcademy } from './tenant';
 import AcademyLanding from './AcademyLanding';
 import AcademyComingSoon from './AcademyComingSoon';
@@ -237,6 +239,17 @@ function readLocalPreviewAcademy(): PublicAcademy | null {
       color: '#C9A14E',
       siteMode: 'coming_soon',
       tagline: 'Academia Oficial Alliance · Providencia, Santiago',
+    };
+  }
+  if (slug.includes('kodomo')) {
+    return {
+      id: 8,
+      slug: 'kodomosensei',
+      name: 'Kodomo Sensei',
+      logoUrl: '/academies/kodomosensei/logo.jpg',
+      color: '#D99B26',
+      siteMode: 'custom',
+      tagline: 'Club Deportivo Kazoku Ryu Tomé · Judo 1882',
     };
   }
   return null;
@@ -812,7 +825,7 @@ const App: React.FC = () => {
   });
   const [studentSearchTerm, setStudentSearchTerm] = useState('');
   const [studentFilterAge, setStudentFilterAge] = useState<'ALL' | 'KIDS' | 'ADULTS'>('ALL');
-  const [studentFilterPayment, setStudentFilterPayment] = useState<'ALL' | 'PAID' | 'PENDING'>('ALL');
+  const [studentFilterPayment, setStudentFilterPayment] = useState<'ALL' | 'PAID' | 'PENDING' | 'INACTIVE'>('ALL');
   const [studentFilterBelt, setStudentFilterBelt] = useState<Belt | 'ALL'>('ALL');
   const [studentFilterIBJJFCategory, setStudentFilterIBJJFCategory] = useState<string>('ALL');
   const [studentFilterDiscipline, setStudentFilterDiscipline] = useState<'ALL' | 'BJJ' | 'MMA' | 'BOTH'>('ALL');
@@ -1794,7 +1807,7 @@ const App: React.FC = () => {
     return age;
   };
 
-  const beltLabels: Record<Belt, string> = { WHITE: 'Blanco', BLUE: 'Azul', PURPLE: 'Morado', BROWN: 'Marrón', BLACK: 'Negro', GRAY: 'Gris' };
+  const beltLabels: Record<Belt, string> = BELT_LABELS;
   const planLabels: Record<string, string> = {
     '1': 'Clase Individual',
     '1x': '1x Semana',
@@ -3642,7 +3655,7 @@ const App: React.FC = () => {
                           {me.joinDate ? `Ingreso ${formatDate(me.joinDate, 'short')}` : 'Sin fecha de ingreso'}
                           {me.progress?.evaluationDate ? ` · Evaluación ${formatShortDate(me.progress.evaluationDate)}` : ''}
                         </div>
-                        <BeltPath student={me} />
+                        <BeltPath student={me} academySlug={publicAcademy?.slug} />
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', marginTop: '1.15rem' }}>
                           {hist.map((ev, i) => (
                             <div key={ev.id || i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.7rem 0.9rem', background: 'var(--panel-surface)', borderRadius: '0.8rem', border: '1px solid var(--panel-border)' }}>
@@ -4426,7 +4439,6 @@ const App: React.FC = () => {
                 <div style={{ flex: 1, overflowY: 'auto', padding: '0 1.5rem 1.5rem' }}>
                   
                   <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
-                    
                     <div style={{ background: '#eff6ff', borderRadius: '1rem', padding: '1.2rem', border: '1px solid #bfdbfe' }}>
                       <div style={{ fontSize: '0.7rem', fontWeight: 900, color: '#1e40af', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '0.6rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                         <MpLogo height={32} />
@@ -4438,7 +4450,7 @@ const App: React.FC = () => {
 
                     <div style={{ background: '#f8fafc', borderRadius: '1rem', padding: '1.2rem', border: '1px solid #e2e8f0', margin: '0.5rem 0' }}>
                       <div style={{ fontSize: '0.65rem', fontWeight: 900, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '0.8rem' }}>RESUMEN DE COBRO</div>
-                      
+
                       <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.6rem 0', borderBottom: '1px solid #f1f5f9' }}>
                         <span style={{ fontSize: '0.85rem', color: '#475569', fontWeight: 600 }}>Mensualidad Base</span>
                         <span style={{ fontSize: '0.85rem', fontWeight: 800, color: '#0f172a' }}>{formatCLP(baseAmount)}</span>
@@ -4449,25 +4461,16 @@ const App: React.FC = () => {
                           <span style={{ fontSize: '0.85rem', fontWeight: 800, color: '#ef4444' }}>+ {formatCLP(surcharge)}</span>
                         </div>
                       )}
-                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.8rem 0 0.2rem', marginTop: '0.3rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.8rem 0 0.2rem' }}>
                         <span style={{ fontSize: '1rem', fontWeight: 900, color: '#0f172a' }}>Total a pagar</span>
                         <span style={{ fontSize: '1.1rem', fontWeight: 900, color: '#3b82f6' }}>{formatCLP(charged)}</span>
                       </div>
                     </div>
 
-                    {surcharge > 0 && (
-                      <div style={{ background: '#fefce8', borderRadius: '0.8rem', padding: '0.7rem 1rem', border: '1px solid #fde68a', marginBottom: '1rem' }}>
-                        <p style={{ fontSize: '0.68rem', color: '#854d0e', margin: 0, lineHeight: 1.5 }}>
-                          <strong>¿Por qué hay un cargo adicional?</strong> Las plataformas de pago retienen una comisión operativa. Este cargo se suma para asegurar que el 100% del valor de tu mensualidad llegue íntegramente al Dojo.
-                        </p>
-                      </div>
-                    )}
-
-
-                    <button 
+                    <button
                       onClick={() => handleCreatePaymentLink(paymentModalTarget!)}
                       disabled={isGeneratingPayment}
-                      style={{ width: '100%', padding: '1.05rem 1.1rem', borderRadius: '1rem', border: 'none', background: isGeneratingPayment ? '#3d2bb3' : '#0a0080', color: '#fff', fontWeight: 900, fontSize: '0.95rem', cursor: isGeneratingPayment ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.75rem', boxShadow: '0 10px 25px rgba(10,0,128,0.28)', transition: 'all 0.2s', marginBottom: '1.5rem' }}>
+                      style={{ width: '100%', padding: '1.1rem', borderRadius: '1rem', border: 'none', background: isGeneratingPayment ? '#3d2bb3' : '#0a0080', color: '#fff', fontWeight: 900, fontSize: '0.95rem', cursor: isGeneratingPayment ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.75rem', boxShadow: '0 10px 25px rgba(10,0,128,0.28)', transition: 'all 0.2s', marginBottom: '0.6rem' }}>
                       {isGeneratingPayment ? (
                         <><span className="premium-spinner" style={{ width: '16px', height: '16px', borderTopColor: '#fff', borderRightColor: 'rgba(255,255,255,0.6)' }} /> Redirigiendo a portal seguro...</>
                       ) : (
@@ -4642,25 +4645,30 @@ const App: React.FC = () => {
       {(() => {
         const isRanasSidebar = Boolean(publicAcademy?.slug?.toLowerCase().includes('ranas'));
         const isAllianceSidebar = publicAcademy?.slug === 'allianceprovidencia';
-        const isDarkSidebar = adminDarkMode || publicAcademy?.slug === 'northsidefightclub' || publicAcademy?.slug === 'boxingclubnavarrete' || isRanasSidebar || isAllianceSidebar;
+        const isKodomoSidebar = Boolean(publicAcademy?.slug?.toLowerCase().includes('kodomo'));
+        const isDarkSidebar = adminDarkMode || publicAcademy?.slug === 'northsidefightclub' || publicAcademy?.slug === 'boxingclubnavarrete' || isRanasSidebar || isAllianceSidebar || isKodomoSidebar;
         const sbAccent = publicAcademy?.slug === 'boxingclubnavarrete'
           ? '#DC1E26'
           : isRanasSidebar
             ? '#05A86A'
-            : isAllianceSidebar
-              ? '#C9A14E'
-              : isDarkSidebar
-                ? (publicAcademy?.slug === 'northsidefightclub' ? '#B82626' : (publicAcademy?.color || 'var(--logo-green, #006970)'))
-                : 'var(--logo-green, #006970)';
+            : isKodomoSidebar
+              ? '#D99B26'
+              : isAllianceSidebar
+                ? '#C9A14E'
+                : isDarkSidebar
+                  ? (publicAcademy?.slug === 'northsidefightclub' ? '#B82626' : (publicAcademy?.color || 'var(--logo-green, #006970)'))
+                  : 'var(--logo-green, #006970)';
         const sbActiveBg = publicAcademy?.slug === 'boxingclubnavarrete'
           ? 'rgba(220, 30, 38, 0.22)'
           : isRanasSidebar
             ? 'rgba(5, 168, 106, 0.22)'
-            : isAllianceSidebar
-              ? 'rgba(201, 161, 78, 0.20)'
-              : isDarkSidebar
-                ? (publicAcademy?.slug === 'northsidefightclub' ? 'rgba(184, 38, 38, 0.22)' : 'var(--logo-green-soft, rgba(0,105,112,0.18))')
-                : 'var(--logo-green-soft, rgba(0,105,112,0.1))';
+            : isKodomoSidebar
+              ? 'rgba(217, 155, 38, 0.22)'
+              : isAllianceSidebar
+                ? 'rgba(201, 161, 78, 0.20)'
+                : isDarkSidebar
+                  ? (publicAcademy?.slug === 'northsidefightclub' ? 'rgba(184, 38, 38, 0.22)' : 'var(--logo-green-soft, rgba(0,105,112,0.18))')
+                  : 'var(--logo-green-soft, rgba(0,105,112,0.1))';
         return (
       <motion.nav
         initial={{ x: -350, opacity: 0 }}
@@ -4693,13 +4701,13 @@ const App: React.FC = () => {
             <img
               src={academyLogoSrc(publicAcademy, API_URL)}
               alt={publicAcademy?.name || 'Academia'}
-              style={isRanasSidebar
+              style={(isRanasSidebar || isKodomoSidebar)
                 ? {
                     width: isMobile ? '106px' : '120px',
                     height: isMobile ? '106px' : '120px',
                     borderRadius: '50%',
                     objectFit: 'cover',
-                    border: '2.5px solid #05A86A',
+                    border: `2.5px solid ${isKodomoSidebar ? '#D99B26' : '#05A86A'}`,
                     display: 'block',
                   }
                 : { width: isMobile ? '120px' : '148px', height: isMobile ? '114px' : '140px', objectFit: 'contain', display: 'block' }}
@@ -4924,9 +4932,10 @@ const App: React.FC = () => {
                   value={studentFilterPayment}
                   onChange={(id) => setStudentFilterPayment(id as typeof studentFilterPayment)}
                   items={[
-                    { id: 'ALL', label: 'Todos' },
-                    { id: 'PAID', label: 'Al día' },
-                    { id: 'PENDING', label: 'Pendientes' },
+                    { id: 'ALL', label: `Todos (${students.length})` },
+                    { id: 'PAID', label: `Al día (${students.filter(s => getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === 'PAID').length})` },
+                    { id: 'PENDING', label: `Pendientes (${students.filter(s => getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === 'PENDING').length})` },
+                    { id: 'INACTIVE', label: `Inactivos (${students.filter(s => getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === 'INACTIVE').length})` },
                   ]}
                 />
               <div className="dp-body">
@@ -4975,8 +4984,8 @@ const App: React.FC = () => {
                 <select className="glass" style={{ padding: '0.7rem 1rem', borderRadius: '1rem', background: 'var(--panel-surface)', color: 'var(--panel-text)', border: '1px solid var(--panel-border)', outline: 'none', fontWeight: 700, fontSize: isMobile ? '0.75rem' : '0.85rem', flex: isMobile ? '1 1 45%' : 'none', minWidth: 0 }}
                   value={studentFilterBelt} onChange={e => setStudentFilterBelt(e.target.value as any)}>
                   <option value="ALL">Todos los cinturones</option>
-                  {Object.keys(beltLabels).map(b => (
-                    <option key={b} value={b}>{beltLabels[b as Belt]}</option>
+                  {beltOrderForAcademy(publicAcademy?.slug).map(b => (
+                    <option key={b} value={b}>{beltLabels[b]}</option>
                   ))}
                 </select>
 
@@ -5020,8 +5029,7 @@ const App: React.FC = () => {
                     .filter(s => matchesDisciplineFilter(s, studentFilterDiscipline))
                     .filter(s => {
                       if (studentFilterPayment === 'ALL') return true;
-                      if (studentFilterPayment === 'PAID') return s.isPaid;
-                      return !s.isPaid;
+                      return getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === studentFilterPayment;
                     })
                         .filter(s => {
                           if (studentFilterIBJJFCategory === 'ALL') return true;
@@ -5062,9 +5070,12 @@ const App: React.FC = () => {
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontWeight: 800, fontSize: '0.85rem', color: 'var(--panel-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{student.name}</div>
                             <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '2px' }}>
-                              <span style={{ fontSize: '0.65rem', fontWeight: 700, color: student.isPaid ? 'var(--logo-green)' : '#ef4444' }}>
-                                {student.isPaid ? '✅ Al día' : '⚠️ Pendiente'}
-                              </span>
+                              {(() => {
+                                const bs = getStudentBillingStatus(student, INACTIVE_DAYS_THRESHOLD);
+                                const color = bs.state === 'PAID' ? 'var(--logo-green)' : bs.state === 'INACTIVE' ? '#64748b' : '#ef4444';
+                                const label = bs.state === 'PAID' ? '✅ Al día' : bs.state === 'INACTIVE' ? `⏸ Inactivo${bs.daysWithoutPayment ? ` (${bs.daysWithoutPayment}d)` : ''}` : '⚠️ Pendiente';
+                                return <span style={{ fontSize: '0.65rem', fontWeight: 700, color }}>{label}</span>;
+                              })()}
                               {(() => {
                                 const cat = calculateIBJJFCategory(student.birthDate, student.weight, student.gender, student.belt);
                                 if (cat.ready) {
@@ -5151,9 +5162,7 @@ const App: React.FC = () => {
                         .filter(s => matchesDisciplineFilter(s, studentFilterDiscipline))
                         .filter(s => {
                           if (studentFilterPayment === 'ALL') return true;
-                          if (studentFilterPayment === 'PAID') return s.isPaid;
-                          if (studentFilterPayment === 'PENDING') return !s.isPaid;
-                          return true;
+                          return getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === studentFilterPayment;
                         })
                         .filter(s => {
                           if (studentFilterAge === 'ALL') return true;
@@ -5231,7 +5240,20 @@ const App: React.FC = () => {
                               </div>
                             </td>
                             <td style={{ padding: '1.5rem' }}>
-                              <span style={{ color: student.isPaid ? 'var(--logo-green)' : '#ef4444', fontWeight: 900, fontSize: '0.75rem' }}>{student.isPaid ? 'AL DÍA' : 'PENDIENTE'}</span>
+                              {(() => {
+                                const bs = getStudentBillingStatus(student, INACTIVE_DAYS_THRESHOLD);
+                                if (bs.state === 'PAID') {
+                                  return <span style={{ color: 'var(--logo-green)', fontWeight: 900, fontSize: '0.75rem' }}>AL DÍA</span>;
+                                }
+                                if (bs.state === 'INACTIVE') {
+                                  return (
+                                    <span style={{ color: '#64748b', background: 'rgba(100,116,139,0.12)', padding: '0.25rem 0.6rem', borderRadius: '999px', fontWeight: 900, fontSize: '0.7rem' }}>
+                                      INACTIVO{bs.daysWithoutPayment ? ` · ${bs.daysWithoutPayment}d` : ''}
+                                    </span>
+                                  );
+                                }
+                                return <span style={{ color: '#ef4444', fontWeight: 900, fontSize: '0.75rem' }}>PENDIENTE</span>;
+                              })()}
                             </td>
                             <td style={{ padding: '1.5rem', textAlign: 'right' }}>
                               <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', alignItems: 'center' }}>
@@ -5560,7 +5582,7 @@ const App: React.FC = () => {
 
           {activeTab === 'grades' && (
             <motion.div key="grades" initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -15 }}>
-              <GradesPanel students={students} onSave={handleUpdateStudent} />
+              <GradesPanel students={students} academySlug={publicAcademy?.slug} onSave={handleUpdateStudent} />
             </motion.div>
           )}
 

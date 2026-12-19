@@ -95,6 +95,16 @@ const BELT_OPTIONS: { id: Belt; label: string }[] = [
   { id: 'BLACK', label: 'Negro' },
 ];
 
+const JUDO_BELT_OPTIONS: { id: Belt; label: string }[] = [
+  { id: 'WHITE', label: 'Blanco (6º Kyu · Principiante)' },
+  { id: 'YELLOW', label: 'Amarillo (5º Kyu)' },
+  { id: 'ORANGE', label: 'Naranjo (4º Kyu)' },
+  { id: 'GREEN', label: 'Verde (3º Kyu)' },
+  { id: 'BLUE', label: 'Azul (2º Kyu)' },
+  { id: 'BROWN', label: 'Marrón / Café (1º Kyu)' },
+  { id: 'BLACK', label: 'Negro (Dan)' },
+];
+
 const clp = new Intl.NumberFormat('es-CL', { maximumFractionDigits: 0 });
 
 function calcAge(iso: string): number | null {
@@ -109,9 +119,14 @@ function calcAge(iso: string): number | null {
 }
 
 export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Props) {
-  const slugParam = typeof window !== 'undefined'
-    ? new URLSearchParams(window.location.search).get('slug') || ''
-    : '';
+  const searchParams = typeof window !== 'undefined'
+    ? new URLSearchParams(window.location.search)
+    : null;
+  const slugParam = searchParams?.get('slug') || searchParams?.get('preview') || '';
+  const previewParam = searchParams?.get('preview') || '';
+  const siteHomeHref = previewParam
+    ? appPath(`/?preview=${encodeURIComponent(previewParam)}`)
+    : appPath('/');
 
   const [info, setInfo] = useState<EnrollmentInfo | null>(null);
   const [loading, setLoading] = useState(true);
@@ -215,15 +230,18 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
   const slugLower = String(activeAcademy?.slug || '').toLowerCase();
   const nameLower = String(activeAcademy?.name || '').toLowerCase();
   const isRanasFilial = slugLower.includes('ranas') && slugLower !== 'ranasjiujitsu';
+  const isKodomo = slugLower.includes('kodomo') || slugLower.includes('judo');
   const isDarkBrand = ['#dc2626', '#e11d24', '#b91c1c', '#991b1b', '#d91e18', '#09090b', '#000000', '#111111'].includes(rawAccent.toLowerCase())
     || slugLower.includes('northside')
     || slugLower.includes('navarrete')
-    || isRanasFilial;
+    || isRanasFilial
+    || isKodomo;
   const isStrictNorthside = slugLower.includes('northside');
   const isBoxingAcademy = slugLower.includes('boxing') || slugLower.includes('navarrete') || nameLower.includes('boxing') || nameLower.includes('boxeo');
   const accent = isDarkBrand && ['#dc2626', '#d91e18'].includes(rawAccent.toLowerCase()) ? '#B82626' : rawAccent;
   const academyName = activeAcademy?.name || 'la academia';
   const logoSrc = activeAcademy ? academyLogoSrc(activeAcademy, apiUrl) : '';
+  const activeBeltOptions = isKodomo ? JUDO_BELT_OPTIONS : BELT_OPTIONS;
 
   const activePlanOptions = useMemo(() => {
     if (isRanasFilial) {
@@ -233,8 +251,15 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
         { id: 'Ilimitado', label: 'Plan Full (Ilimitado)' },
       ];
     }
+    if (isKodomo) {
+      return [
+        { id: '2', label: 'Mensualidad (Sin matrícula)' },
+        { id: 'verano', label: 'Escuela de Verano (2 meses · 16 clases)' },
+        { id: '1', label: 'Clase individual' },
+      ];
+    }
     return PLAN_OPTIONS;
-  }, [isRanasFilial]);
+  }, [isRanasFilial, isKodomo]);
 
   const feeGroup = isMinor ? info?.fees?.kids : info?.fees?.adults;
   const planPrices = useMemo(
@@ -264,13 +289,38 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
     });
   };
 
+  const kodomoGroup = useMemo(() => {
+    if (!isKodomo || age === null) return null;
+    if (age >= 5 && age <= 8) {
+      return {
+        code: 'Grupo A · Iniciación (5–8 años)',
+        schedule: 'Martes y Jueves · 10:00 a 10:50 hrs (50 min)',
+        inSummerRange: true,
+      };
+    }
+    if (age >= 9 && age <= 11) {
+      return {
+        code: 'Grupo B · Desarrollo (9–11 años)',
+        schedule: 'Martes y Jueves · 11:00 a 12:00 hrs (60 min)',
+        inSummerRange: true,
+      };
+    }
+    return {
+      code: 'Judo',
+      schedule: 'Escuela de Verano Tomé Tatami es de 5 a 11 años (consulta horario con el Sensei)',
+      inSummerRange: false,
+    };
+  }, [isKodomo, age]);
+
   useEffect(() => {
     if (isStrictNorthside) {
       setDiscipline(strictDisciplineValue);
     } else if (isBoxingAcademy) {
       setDiscipline('Boxeo');
+    } else if (isKodomo) {
+      setDiscipline(kodomoGroup ? `Judo · ${kodomoGroup.code}` : 'Judo');
     }
-  }, [isStrictNorthside, strictDisciplineValue, isBoxingAcademy]);
+  }, [isStrictNorthside, strictDisciplineValue, isBoxingAcademy, isKodomo, kodomoGroup]);
 
   const toggleFamilyDrawer = () => {
     if (!familyOpen) {
@@ -378,7 +428,9 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
           <img
             src={logoSrc}
             alt={academyName}
-            style={slugLower.includes('ranas') ? { borderRadius: '50%', objectFit: 'cover', border: '2px solid #05A86A' } : undefined}
+            style={(slugLower.includes('ranas') || isKodomo)
+              ? { borderRadius: '50%', objectFit: 'cover', border: `2px solid ${isKodomo ? '#D99B26' : '#05A86A'}` }
+              : undefined}
           />
           <div>
             <strong>{academyName}</strong>
@@ -387,7 +439,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
         </div>
         <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
           {hasOwnSite && (
-            <a href={appPath('/')} className="ss-btn-ghost">
+            <a href={siteHomeHref} className="ss-btn-ghost">
               <ChevronLeft size={15} /> Sitio
             </a>
           )}
@@ -522,7 +574,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                 <UserPlus size={15} /> Inscribir otro hijo / familiar
               </button>
               {isTrueComingSoon ? (
-                <a href={appPath('/')} className="ss-btn" style={{ textDecoration: 'none' }}>
+                <a href={siteHomeHref} className="ss-btn" style={{ textDecoration: 'none' }}>
                   Volver al inicio
                 </a>
               ) : onSuccessLogin && info?.academy ? (
@@ -581,6 +633,23 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
               <div className="ss-field">
                 <label className="ss-label">Fecha de nacimiento *</label>
                 <input required type="date" className="ss-input" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} />
+                {kodomoGroup && (
+                  <div
+                    style={{
+                      marginTop: '0.45rem',
+                      padding: '0.55rem 0.75rem',
+                      borderRadius: '10px',
+                      background: kodomoGroup.inSummerRange ? 'rgba(217, 155, 38, 0.14)' : 'rgba(148, 163, 184, 0.14)',
+                      border: `1px solid ${kodomoGroup.inSummerRange ? 'rgba(217, 155, 38, 0.45)' : 'rgba(148, 163, 184, 0.35)'}`,
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      color: kodomoGroup.inSummerRange ? '#92610a' : '#475569',
+                    }}
+                  >
+                    <div>{kodomoGroup.code} ({age} años)</div>
+                    <div style={{ fontSize: '0.72rem', opacity: 0.85, marginTop: '2px' }}>{kodomoGroup.schedule}</div>
+                  </div>
+                )}
               </div>
               <div className="ss-field">
                 <label className="ss-label">Género (para categorías)</label>
@@ -594,7 +663,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                 <label className="ss-label">Peso aprox. (kg)</label>
                 <input type="number" min={15} max={250} step="0.5" className="ss-input" value={weight} onChange={(e) => setWeight(e.target.value)} placeholder="Ej: 75" />
               </div>
-              {!isStrictNorthside && !isBoxingAcademy && (
+              {!isStrictNorthside && !isBoxingAcademy && !isKodomo && (
                 <div className="ss-field">
                   <label className="ss-label">Disciplina principal</label>
                   <input className="ss-input" value={discipline} onChange={(e) => setDiscipline(e.target.value)} placeholder="Jiu Jitsu, MMA, Kickboxing..." />
@@ -604,7 +673,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                 <div className="ss-field">
                   <label className="ss-label">Cinturón / Grado actual</label>
                   <select className="ss-select" value={belt} onChange={(e) => setBelt(e.target.value as Belt)}>
-                    {BELT_OPTIONS.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+                    {activeBeltOptions.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
                   </select>
                 </div>
               )}
@@ -843,7 +912,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                               value={fm.belt}
                               onChange={(e) => updateFamilyMember(fm.key, { belt: e.target.value as Belt })}
                             >
-                              {BELT_OPTIONS.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+                              {activeBeltOptions.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
                             </select>
                           </div>
                         )}

@@ -1,4 +1,4 @@
-export type Belt = 'WHITE' | 'BLUE' | 'PURPLE' | 'BROWN' | 'BLACK' | 'GRAY';
+export type Belt = 'WHITE' | 'YELLOW' | 'ORANGE' | 'GREEN' | 'BLUE' | 'PURPLE' | 'BROWN' | 'BLACK' | 'GRAY';
 export type UserRole = 'guest' | 'admin' | 'superadmin' | 'student';
 export type ViewMode = 'landing' | 'auth' | 'app';
 
@@ -98,6 +98,10 @@ export interface AutomationConfig {
     reminderEnabled?: boolean;
     mercadoPago?: boolean;
     transfer?: boolean;
+    patEnabled?: boolean;
+    patCycleMode?: '30_days_from_first_payment' | 'fixed_day';
+    whatsappMonthlyReminder?: boolean;
+    whatsappExcludeInactiveDays?: number;
     whatsappTemplate: string;
     emailTemplate: string;
 }

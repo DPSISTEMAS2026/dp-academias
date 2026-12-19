@@ -46,6 +46,16 @@ const BRANDS = {
     iconType: 'image/png',
     ogImage: '/academies/allianceprovidencia/logo-badge.png',
   },
+  kodomosensei: {
+    siteName: 'Kodomo Sensei',
+    title: 'Kodomo Sensei | Escuela de Judo en Tomé · Kazoku Ryu',
+    description: 'Club Deportivo Kazoku Ryu Tomé · Escuela de Verano de Judo Tomé Tatami para niños y niñas de 5 a 11 años.',
+    url: 'https://kodomosensei.netlify.app/',
+    themeColor: '#D99B26',
+    iconPath: '/academies/kodomosensei/logo.jpg',
+    iconType: 'image/jpeg',
+    ogImage: 'https://kodomosensei.netlify.app/academies/kodomosensei/logo.jpg',
+  },
 };
 
 const arg = process.argv.find((a) => a.startsWith('--academy=')) || '';

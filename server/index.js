@@ -3552,7 +3552,7 @@ app.post('/api/public/students/register', async (req, res) => {
             ? (strictDiscipline === 'BJJ + MMA' ? bothPromoFee : defaultSingleFee)
             : Number(feeGroup?.[planKey] ?? fees.adults?.[planKey] ?? defaultSingleFee);
 
-        const allowedBelts = new Set(['WHITE', 'GRAY', 'BLUE', 'PURPLE', 'BROWN', 'BLACK']);
+        const allowedBelts = new Set(['WHITE', 'YELLOW', 'ORANGE', 'GREEN', 'GRAY', 'BLUE', 'PURPLE', 'BROWN', 'BLACK']);
         const belt = allowedBelts.has(String(b.belt || '').toUpperCase()) ? String(b.belt).toUpperCase() : 'WHITE';
         const gender = b.gender === 'FEMALE' ? 'FEMALE' : (b.gender === 'MALE' ? 'MALE' : null);
         const weightNum = b.weight !== undefined && b.weight !== '' && Number.isFinite(Number(b.weight)) ? Number(b.weight) : null;

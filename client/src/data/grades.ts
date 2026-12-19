@@ -1,9 +1,22 @@
 import type { Belt, GradeEvent, Student, StudentProgress } from '../types';
 
 export const BELT_ORDER: Belt[] = ['GRAY', 'WHITE', 'BLUE', 'PURPLE', 'BROWN', 'BLACK'];
+export const JUDO_BELT_ORDER: Belt[] = ['WHITE', 'YELLOW', 'ORANGE', 'GREEN', 'BLUE', 'BROWN', 'BLACK'];
+
+export function isJudoAcademy(slug?: string | null): boolean {
+  const s = String(slug || '').trim().toLowerCase();
+  return s.includes('kodomo') || s.includes('judo') || s.includes('kazoku');
+}
+
+export function beltOrderForAcademy(slug?: string | null): Belt[] {
+  return isJudoAcademy(slug) ? JUDO_BELT_ORDER : BELT_ORDER;
+}
 
 export const BELT_LABELS: Record<Belt, string> = {
   WHITE: 'Blanco',
+  YELLOW: 'Amarillo',
+  ORANGE: 'Naranjo',
+  GREEN: 'Verde',
   BLUE: 'Azul',
   PURPLE: 'Morado',
   BROWN: 'Marrón',
@@ -11,14 +24,31 @@ export const BELT_LABELS: Record<Belt, string> = {
   GRAY: 'Gris',
 };
 
+export const JUDO_KYU_LABELS: Partial<Record<Belt, string>> = {
+  WHITE: '6º Kyu',
+  YELLOW: '5º Kyu',
+  ORANGE: '4º Kyu',
+  GREEN: '3º Kyu',
+  BLUE: '2º Kyu',
+  BROWN: '1º Kyu',
+  BLACK: 'Dan',
+};
+
 export const BELT_HEX: Record<Belt, string> = {
   WHITE: '#f4f4f5',
+  YELLOW: '#facc15',
+  ORANGE: '#f97316',
+  GREEN: '#16a34a',
   BLUE: '#2563eb',
   PURPLE: '#7c3aed',
   BROWN: '#78350f',
   BLACK: '#111111',
   GRAY: '#94a3b8',
 };
+
+export function beltTextColor(belt: Belt): string {
+  return belt === 'WHITE' || belt === 'YELLOW' ? '#161616' : '#ffffff';
+}
 
 export function stripeLabel(n: number) {
   if (n <= 0) return 'Sin grados';
@@ -27,12 +57,16 @@ export function stripeLabel(n: number) {
   return `${n}º grado`;
 }
 
-export function currentRankLabel(belt: Belt, stripes: number) {
-  const base = `Cinturón ${BELT_LABELS[belt].toLowerCase()}`;
+export function currentRankLabel(belt: Belt, stripes: number, academySlug?: string | null) {
+  const kyu = isJudoAcademy(academySlug) && JUDO_KYU_LABELS[belt] ? ` (${JUDO_KYU_LABELS[belt]})` : '';
+  const base = `Cinturón ${BELT_LABELS[belt].toLowerCase()}${kyu}`;
   return stripes > 0 ? `${base} · ${stripeLabel(stripes)}` : base;
 }
 
-export function beltPathFor(student: Student): Belt[] {
+export function beltPathFor(student: Student, academySlug?: string | null): Belt[] {
+  if (isJudoAcademy(academySlug) || /judo/i.test(student.discipline || '')) {
+    return JUDO_BELT_ORDER;
+  }
   const kids = student.belt === 'GRAY' || /kids/i.test(student.discipline || '');
   if (kids) return ['GRAY', 'WHITE', 'BLUE', 'PURPLE'];
   return ['WHITE', 'BLUE', 'PURPLE', 'BROWN', 'BLACK'];

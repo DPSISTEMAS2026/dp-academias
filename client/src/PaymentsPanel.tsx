@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { AutomationConfig, PlanFees, Student } from './types';
 import { DEMO_PLANS, RANAS_PLANS, planLabel } from './data/plans';
+import {
+  INACTIVE_DAYS_THRESHOLD,
+  getStudentBillingStatus,
+} from './data/studentStatus';
 import PanelTabs from './PanelTabs';
 import { MpLogo } from './MpLogo';
 import './PaymentsPanel.css';
@@ -34,13 +38,20 @@ type MpStatus = {
 };
 
 const RANAS_CHIGUAYANTE_PLANS = [
-  { key: '1', label: 'Clase Individual', subtitle: '1 clase suelta', defaultFee: 5000 },
+  { key: '1', label: 'Clase individual', subtitle: '1 clase', defaultFee: 5000 },
   { key: '2', label: 'Plan 2x Semana', subtitle: '2 clases por semana', defaultFee: 30000 },
   { key: '3', label: 'Plan 3x Semana', subtitle: '3 clases por semana', defaultFee: 35000 },
   { key: 'Ilimitado', label: 'Plan Full', subtitle: 'Acceso ilimitado a todas las clases', defaultFee: 40000 },
 ] as const;
 
-function dueLabel(day: number) {
+const KODOMO_PLANS = [
+  { key: '2', label: 'Mensualidad', subtitle: 'Vencimiento cada 30 días · Sin matrícula', defaultFee: 35000 },
+  { key: 'verano', label: 'Escuela de Verano', subtitle: '2 meses · 16 clases', defaultFee: 60000 },
+  { key: '1', label: 'Clase individual', subtitle: '1 clase', defaultFee: 7000 },
+] as const;
+
+function dueLabel(day: number, cycleMode?: AutomationConfig['patCycleMode']) {
+  if (cycleMode === '30_days_from_first_payment') return 'Cada 30 días';
   const now = new Date();
   const d = new Date(now.getFullYear(), now.getMonth(), Math.min(Math.max(day, 1), 28));
   return d.toLocaleDateString('es-CL', { day: '2-digit', month: 'short' });
@@ -71,11 +82,16 @@ export default function PaymentsPanel({
   const slugLower = String(academySlug || '').toLowerCase();
   const isRanas = slugLower === 'ranasjiujitsu';
   const isRanasChiguayante = slugLower === 'ranaschiguayante';
+  const isKodomo = slugLower.includes('kodomo');
   const [draftFees, setDraftFees] = useState<PlanFees>(fees);
   const [draftAuto, setDraftAuto] = useState<AutomationConfig>({
     reminderEnabled: true,
     mercadoPago: true,
     transfer: true,
+    patEnabled: isKodomo,
+    patCycleMode: isKodomo ? '30_days_from_first_payment' : 'fixed_day',
+    whatsappMonthlyReminder: true,
+    whatsappExcludeInactiveDays: INACTIVE_DAYS_THRESHOLD,
     ...automation,
   });
   const [hint, setHint] = useState('');
@@ -135,10 +151,10 @@ export default function PaymentsPanel({
       }
       const popup = window.open(data.url, 'dp-mp-oauth', 'width=560,height=720,menubar=no,toolbar=no');
       if (!popup) {
-        window.location.assign(data.url);
+        window.location.href = data.url;
       }
     } catch {
-      setMpMsg('Error de red iniciando conexión con Mercado Pago.');
+      setMpMsg('Error de red al conectar con Mercado Pago.');
       setMpBusy(false);
     }
   };
@@ -165,8 +181,10 @@ export default function PaymentsPanel({
     }
   };
 
-  const paid = students.filter((s) => s.isPaid);
-  const pending = students.filter((s) => !s.isPaid);
+  const inactiveThreshold = draftAuto.whatsappExcludeInactiveDays || INACTIVE_DAYS_THRESHOLD;
+  const paid = students.filter((s) => getStudentBillingStatus(s, inactiveThreshold).state === 'PAID');
+  const pending = students.filter((s) => getStudentBillingStatus(s, inactiveThreshold).state === 'PENDING');
+  const inactive = students.filter((s) => getStudentBillingStatus(s, inactiveThreshold).state === 'INACTIVE');
 
   const setPlanPrice = (key: string, value: number) => {
     setDraftFees((prev) => ({
@@ -187,14 +205,20 @@ export default function PaymentsPanel({
       <section className="pay-card">
         <div className="pay-head">
           <div className="pay-kicker">Finanzas</div>
-          <h2>{tab === 'planes' ? 'Planes y mensualidades' : 'Control de pagos'}</h2>
+          <h2>
+            {tab === 'planes' ? 'Planes y mensualidades' : 'Control de pagos'}
+          </h2>
         </div>
         <PanelTabs
           name="finanzas"
           value={tab}
           onChange={(id) => setTab(id as typeof tab)}
-          items={[{ id: 'cobros', label: 'Cobros' }, { id: 'planes', label: 'Planes' }]}
+          items={[
+            { id: 'cobros', label: 'Cobros' },
+            { id: 'planes', label: 'Planes' },
+          ]}
         />
+
         {tab === 'planes' && (
           <div className="pay-body">
             {isRanas ? (
@@ -227,6 +251,21 @@ export default function PaymentsPanel({
                   />
                 </div>
               ))
+            ) : isKodomo ? (
+              KODOMO_PLANS.map((plan) => (
+                <div className="pay-plan" key={plan.key}>
+                  <div>
+                    <strong>{plan.label}</strong>
+                    <span>{plan.subtitle}</span>
+                  </div>
+                  <input
+                    type="number"
+                    step={1000}
+                    value={draftFees.adults[plan.key] ?? plan.defaultFee}
+                    onChange={(e) => setPlanPrice(plan.key, parseInt(e.target.value, 10) || 0)}
+                  />
+                </div>
+              ))
             ) : (
               DEMO_PLANS.map((key) => (
                 <div className="pay-plan" key={key}>
@@ -244,25 +283,28 @@ export default function PaymentsPanel({
               ))
             )}
             <div className="pay-row">
-              <label>Vencimiento (día {draftAuto.reminderDay})</label>
-              <input
-                type="number"
-                min={1}
-                max={28}
-                value={draftAuto.reminderDay}
-                onChange={(e) => setDraftAuto({ ...draftAuto, reminderDay: Math.min(28, Math.max(1, parseInt(e.target.value, 10) || 5)) })}
-              />
-            </div>
-            <div className="pay-row">
-              <label>Recordatorio automático</label>
-              <button
-                type="button"
-                className={`pay-toggle ${draftAuto.reminderEnabled !== false ? 'on' : 'off'}`}
-                onClick={() => setDraftAuto({ ...draftAuto, reminderEnabled: draftAuto.reminderEnabled === false })}
+              <label>Ciclo de vencimiento</label>
+              <select
+                className="pay-select"
+                value={draftAuto.patCycleMode || 'fixed_day'}
+                onChange={(e) => setDraftAuto({ ...draftAuto, patCycleMode: e.target.value as AutomationConfig['patCycleMode'] })}
               >
-                {draftAuto.reminderEnabled !== false ? 'Activo' : 'Apagado'}
-              </button>
+                <option value="fixed_day">Día fijo del mes (día {draftAuto.reminderDay})</option>
+                <option value="30_days_from_first_payment">30 días desde el primer pago</option>
+              </select>
             </div>
+            {(draftAuto.patCycleMode || 'fixed_day') === 'fixed_day' && (
+              <div className="pay-row">
+                <label>Vencimiento (día {draftAuto.reminderDay})</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={28}
+                  value={draftAuto.reminderDay}
+                  onChange={(e) => setDraftAuto({ ...draftAuto, reminderDay: Math.min(28, Math.max(1, parseInt(e.target.value, 10) || 5)) })}
+                />
+              </div>
+            )}
             <div className="pay-row">
               <label className="pay-mp-label"><MpLogo height={28} /></label>
               <button
@@ -338,66 +380,81 @@ export default function PaymentsPanel({
         )}
 
         {tab === 'cobros' && (
-        <div>
-          <p className="pay-highlight">
-            El sistema <strong>detecta la transferencia</strong> y deja al alumno al día.
-            Si te pagan en efectivo o por otra vía, estás a un botón de anotarlo — desde el celular o cualquier lugar.
-          </p>
-          <div className="pay-stats">
-            <div className="pay-stat ok">
-              <span>Pagados</span>
-              <strong>{paid.length}</strong>
+          <div>
+            <div className="pay-stats pay-stats-3">
+              <div className="pay-stat ok">
+                <span>Al día</span>
+                <strong>{paid.length}</strong>
+              </div>
+              <div className="pay-stat bad">
+                <span>Pendientes</span>
+                <strong>{pending.length}</strong>
+              </div>
+              <div className="pay-stat muted">
+                <span>Inactivos ({inactiveThreshold}+ d)</span>
+                <strong>{inactive.length}</strong>
+              </div>
             </div>
-            <div className="pay-stat bad">
-              <span>Pendientes</span>
-              <strong>{pending.length}</strong>
-            </div>
-          </div>
-          <table className="pay-table">
-            <thead>
-              <tr>
-                <th>Alumno</th>
-                <th>Plan</th>
-                <th>Vence</th>
-                <th>Monto</th>
-                <th>Estado</th>
-                <th>Pago</th>
-              </tr>
-            </thead>
-            <tbody>
-              {students.map((s) => (
-                <tr key={s.id}>
-                  <td>{s.name}</td>
-                  <td>{planLabel(s.plan)}</td>
-                  <td>{dueLabel(draftAuto.reminderDay)}</td>
-                  <td>{formatCLP(s.monthlyFee || 0)}</td>
-                  <td>
-                    <span className={`pay-pill ${s.isPaid ? 'ok' : 'bad'}`}>
-                      {s.isPaid ? 'Pagado' : 'Pendiente'}
-                    </span>
-                  </td>
-                  <td>
-                    {s.isPaid ? (
-                      <span className={`pay-pill ${identified(s) === 'Anotado' ? 'note' : 'ok'}`}>
-                        {identified(s)}
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="pay-ghost"
-                        onClick={() => {
-                          onRegisterPayment(s.id);
-                        }}
-                      >
-                        Anotar pago
-                      </button>
-                    )}
-                  </td>
+            <table className="pay-table">
+              <thead>
+                <tr>
+                  <th>Alumno</th>
+                  <th>Plan</th>
+                  <th>Vence</th>
+                  <th>Monto</th>
+                  <th>Estado</th>
+                  <th>Pago</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {students.map((s) => {
+                  const billing = getStudentBillingStatus(s, inactiveThreshold);
+                  return (
+                    <tr key={s.id}>
+                      <td>{s.name}</td>
+                      <td>{planLabel(s.plan)}</td>
+                      <td>{dueLabel(draftAuto.reminderDay, draftAuto.patCycleMode)}</td>
+                      <td>{formatCLP(s.monthlyFee || 0)}</td>
+                      <td>
+                        <span
+                          className={`pay-pill ${
+                            billing.state === 'PAID'
+                              ? 'ok'
+                              : billing.state === 'INACTIVE'
+                                ? 'muted'
+                                : 'bad'
+                          }`}
+                        >
+                          {billing.state === 'PAID'
+                            ? 'Al día'
+                            : billing.state === 'INACTIVE'
+                              ? `Inactivo${billing.daysWithoutPayment ? ` · ${billing.daysWithoutPayment}d` : ''}`
+                              : 'Pendiente'}
+                        </span>
+                      </td>
+                      <td>
+                        {s.isPaid ? (
+                          <span className={`pay-pill ${identified(s) === 'Anotado' ? 'note' : 'ok'}`}>
+                            {identified(s)}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="pay-ghost"
+                            onClick={() => {
+                              onRegisterPayment(s.id);
+                            }}
+                          >
+                            Anotar pago
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
     </div>

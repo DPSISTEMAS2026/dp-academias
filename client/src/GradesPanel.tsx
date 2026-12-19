@@ -4,10 +4,13 @@ import type { Belt, GradeEvent, Student } from './types';
 import {
   BELT_HEX,
   BELT_LABELS,
-  BELT_ORDER,
+  JUDO_KYU_LABELS,
   addMonths,
+  beltOrderForAcademy,
   beltPathFor,
+  beltTextColor,
   formatShortDate,
+  isJudoAcademy,
   stripeLabel,
   withProgress,
 } from './data/grades';
@@ -17,6 +20,7 @@ import './panel-shell.css';
 
 type Props = {
   students: Student[];
+  academySlug?: string | null;
   onSave: (student: Student) => Promise<boolean> | void;
 };
 
@@ -25,18 +29,20 @@ function todayIso(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function nextBeltFor(student: Student): Belt | null {
-  const path = beltPathFor(student);
+function nextBeltFor(student: Student, academySlug?: string | null): Belt | null {
+  const path = beltPathFor(student, academySlug);
   const idx = path.indexOf(student.belt);
   if (idx < 0 || idx >= path.length - 1) return null;
   return path[idx + 1];
 }
 
-export default function GradesPanel({ students, onSave }: Props) {
+export default function GradesPanel({ students, academySlug, onSave }: Props) {
   const [belt, setBelt] = useState('ALL');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
+  const judo = isJudoAcademy(academySlug);
+  const beltList = beltOrderForAcademy(academySlug);
 
   const rows = useMemo(
     () => students.map(withProgress).filter((s) => belt === 'ALL' || s.belt === belt),
@@ -87,7 +93,7 @@ export default function GradesPanel({ students, onSave }: Props) {
 
   const handlePromoteBelt = (student: Student) => {
     const base = withProgress(student);
-    const nextBelt = nextBeltFor(base);
+    const nextBelt = nextBeltFor(base, academySlug);
     if (!nextBelt) return;
     const ok = window.confirm(
       `¿Ascender a ${base.name} a cinturón ${BELT_LABELS[nextBelt]}? Se guardará en el registro y sus grados volverán a 0.`
@@ -190,12 +196,7 @@ export default function GradesPanel({ students, onSave }: Props) {
           onChange={setBelt}
           items={[
             { id: 'ALL', label: 'Todos' },
-            { id: 'GRAY', label: 'Gris' },
-            { id: 'WHITE', label: 'Blanco' },
-            { id: 'BLUE', label: 'Azul' },
-            { id: 'PURPLE', label: 'Morado' },
-            { id: 'BROWN', label: 'Marrón' },
-            { id: 'BLACK', label: 'Negro' },
+            ...beltList.map((b) => ({ id: b, label: BELT_LABELS[b] })),
           ]}
         />
         <div className="gr-table-head">
@@ -211,7 +212,7 @@ export default function GradesPanel({ students, onSave }: Props) {
           const id = String(s.id);
           const stripes = Math.min(4, Math.max(0, s.progress?.stripes || 0));
           const evalDate = s.progress?.evaluationDate || s.evaluationDate || '';
-          const nextBelt = nextBeltFor(s);
+          const nextBelt = nextBeltFor(s, academySlug);
           const history = s.progress?.history || [];
           const isOpen = expandedId === id;
           const isBusy = savingId === id;
@@ -230,11 +231,11 @@ export default function GradesPanel({ students, onSave }: Props) {
                       className={`gr-belt-pill belt-${s.belt}`}
                       style={{
                         background: BELT_HEX[s.belt],
-                        color: s.belt === 'WHITE' ? '#161616' : '#ffffff',
-                        borderColor: s.belt === 'WHITE' ? 'rgba(22,22,22,0.18)' : 'transparent',
+                        color: beltTextColor(s.belt),
+                        borderColor: (s.belt === 'WHITE' || s.belt === 'YELLOW') ? 'rgba(22,22,22,0.18)' : 'transparent',
                       }}
                     >
-                      {BELT_LABELS[s.belt]}
+                      {BELT_LABELS[s.belt]}{judo && JUDO_KYU_LABELS[s.belt] ? ` · ${JUDO_KYU_LABELS[s.belt]}` : ''}
                     </span>
                     <span className="gr-stripes" aria-label={stripeLabel(stripes)}>
                       {[0, 1, 2, 3].map((n) => (
@@ -311,8 +312,8 @@ export default function GradesPanel({ students, onSave }: Props) {
                         disabled={isBusy}
                         onChange={(e) => handleChangeBeltManual(s, e.target.value as Belt)}
                       >
-                        {BELT_ORDER.map((b) => (
-                          <option key={b} value={b}>{BELT_LABELS[b]}</option>
+                        {beltList.map((b) => (
+                          <option key={b} value={b}>{BELT_LABELS[b]}{judo && JUDO_KYU_LABELS[b] ? ` (${JUDO_KYU_LABELS[b]})` : ''}</option>
                         ))}
                       </select>
                     </label>

@@ -2574,11 +2574,13 @@ const App: React.FC = () => {
     const isRanasAuth = !isAppDiscover && ((isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('ranas')) || (!publicAcademy && isRanasHost));
     const isNavarreteAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('navarrete');
     const isAllianceAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('alliance');
+    const isKodomoAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('kodomo');
     const isDarkAuth = !isAppDiscover && (isRanasAuth || (isTenantAcademy(publicAcademy) && (
       ['#b82626', '#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#e11d24', '#09090b', '#000000', '#111111'].includes(rawTenantColor.toLowerCase())
       || publicAcademy.slug.toLowerCase().includes('northside')
       || isNavarreteAuth
       || isAllianceAuth
+      || isKodomoAuth
     )));
     const authAccent = isRanasAuth
       ? '#05A86A'
@@ -2586,19 +2588,21 @@ const App: React.FC = () => {
         ? '#DC1E26'
         : isAllianceAuth
           ? '#C9A14E'
-          : isDarkAuth
-            ? (['#b82626', '#dc2626', '#b91c1c', '#d91e18'].includes(rawTenantColor.toLowerCase()) || publicAcademy?.slug?.toLowerCase().includes('northside')
-                ? '#B82626'
-                : (rawTenantColor || '#B82626'))
-            : 'var(--logo-green)';
+          : isKodomoAuth
+            ? '#D99B26'
+            : isDarkAuth
+              ? (['#b82626', '#dc2626', '#b91c1c', '#d91e18'].includes(rawTenantColor.toLowerCase()) || publicAcademy?.slug?.toLowerCase().includes('northside')
+                  ? '#B82626'
+                  : (rawTenantColor || '#B82626'))
+              : 'var(--logo-green)';
     const authTransition = 'background 0.65s cubic-bezier(0.22, 1, 0.36, 1), color 0.5s ease, border-color 0.5s ease, box-shadow 0.5s ease';
-    const authPageBg = (isRanasAuth || isNavarreteAuth) ? '#000000' : (isAllianceAuth ? '#0b0b0b' : (isDarkAuth ? '#040406' : '#ffffff'));
-    const authLeftBg = (isRanasAuth || isNavarreteAuth) ? '#000000' : (isAllianceAuth ? '#0b0b0b' : (isDarkAuth ? '#08090c' : '#ffffff'));
-    const authCardBg = (isRanasAuth || isNavarreteAuth || isAllianceAuth) ? 'rgba(12, 12, 14, 0.96)' : (isDarkAuth ? 'rgba(13, 14, 18, 0.94)' : '#ffffff');
-    const authCardBorder = isAllianceAuth ? '1px solid rgba(201,161,78,0.22)' : (isDarkAuth ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(17,17,17,0.08)');
-    const authCardShadow = (isRanasAuth || isNavarreteAuth || isAllianceAuth) ? '0 24px 60px rgba(0,0,0,0.85)' : (isDarkAuth ? '0 32px 80px rgba(0,0,0,0.65)' : '0 24px 60px rgba(17,17,17,0.08)');
-    const authInputBg = (isRanasAuth || isNavarreteAuth || isAllianceAuth) ? 'rgba(255,255,255,0.04)' : (isDarkAuth ? 'rgba(255,255,255,0.05)' : '#f8fafc');
-    const authInputBorder = (isRanasAuth || isNavarreteAuth || isAllianceAuth) ? 'rgba(255,255,255,0.10)' : (isDarkAuth ? 'rgba(255,255,255,0.12)' : '#e2e8f0');
+    const authPageBg = (isRanasAuth || isNavarreteAuth) ? '#000000' : ((isAllianceAuth || isKodomoAuth) ? '#0b0b0b' : (isDarkAuth ? '#040406' : '#ffffff'));
+    const authLeftBg = (isRanasAuth || isNavarreteAuth) ? '#000000' : ((isAllianceAuth || isKodomoAuth) ? '#0b0b0b' : (isDarkAuth ? '#08090c' : '#ffffff'));
+    const authCardBg = (isRanasAuth || isNavarreteAuth || isAllianceAuth || isKodomoAuth) ? 'rgba(12, 12, 14, 0.96)' : (isDarkAuth ? 'rgba(13, 14, 18, 0.94)' : '#ffffff');
+    const authCardBorder = (isAllianceAuth || isKodomoAuth) ? '1px solid rgba(217,155,38,0.24)' : (isDarkAuth ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(17,17,17,0.08)');
+    const authCardShadow = (isRanasAuth || isNavarreteAuth || isAllianceAuth || isKodomoAuth) ? '0 24px 60px rgba(0,0,0,0.85)' : (isDarkAuth ? '0 32px 80px rgba(0,0,0,0.65)' : '0 24px 60px rgba(17,17,17,0.08)');
+    const authInputBg = (isRanasAuth || isNavarreteAuth || isAllianceAuth || isKodomoAuth) ? 'rgba(255,255,255,0.04)' : (isDarkAuth ? 'rgba(255,255,255,0.05)' : '#f8fafc');
+    const authInputBorder = (isRanasAuth || isNavarreteAuth || isAllianceAuth || isKodomoAuth) ? 'rgba(255,255,255,0.10)' : (isDarkAuth ? 'rgba(255,255,255,0.12)' : '#e2e8f0');
     const authText = isDarkAuth ? '#ffffff' : '#111111';
     const authMuted = isNavarreteAuth ? '#ffffff' : (isDarkAuth ? 'rgba(255,255,255,0.58)' : 'rgba(17,17,17,0.55)');
     const authSubtle = isNavarreteAuth ? '#ffffff' : (isDarkAuth ? 'rgba(255,255,255,0.42)' : 'rgba(17,17,17,0.48)');
@@ -2629,8 +2633,8 @@ const App: React.FC = () => {
             pointerEvents: 'none',
             background: (isRanasAuth || isNavarreteAuth)
               ? 'none'
-              : isAllianceAuth
-                ? 'radial-gradient(circle at 18% 22%, rgba(201, 161, 78, 0.14) 0%, transparent 45%), radial-gradient(circle at 82% 82%, rgba(201, 161, 78, 0.10) 0%, transparent 48%)'
+              : (isAllianceAuth || isKodomoAuth)
+                ? 'radial-gradient(circle at 18% 22%, rgba(217, 155, 38, 0.14) 0%, transparent 45%), radial-gradient(circle at 82% 82%, rgba(217, 155, 38, 0.10) 0%, transparent 48%)'
                 : isDarkAuth
                   ? 'radial-gradient(circle at 15% 22%, rgba(184, 38, 38, 0.18) 0%, transparent 45%), radial-gradient(circle at 85% 82%, rgba(184, 38, 38, 0.12) 0%, transparent 48%)'
                   : 'radial-gradient(circle at 15% 22%, rgba(0, 105, 112, 0.10) 0%, transparent 45%), radial-gradient(circle at 85% 82%, rgba(0, 105, 112, 0.08) 0%, transparent 48%)',
@@ -2643,6 +2647,7 @@ const App: React.FC = () => {
             const morphSlug = String(morphAcademy.slug || '').toLowerCase();
             const isMorphRanas = morphSlug.includes('ranas');
             const isMorphAlliance = morphSlug.includes('alliance');
+            const isMorphKodomo = morphSlug.includes('kodomo');
             return (
               <div
                 key={`curtain-${morphAcademy.slug}`}
@@ -2650,7 +2655,7 @@ const App: React.FC = () => {
                 style={{
                   background: isMorphRanas
                     ? '#000000'
-                    : isMorphAlliance
+                    : (isMorphAlliance || isMorphKodomo)
                       ? '#0b0b0b'
                       : morphSlug === 'northsidefightclub'
                         ? 'linear-gradient(135deg, #050507 0%, #17090b 65%, #B82626 100%)'
@@ -2670,14 +2675,23 @@ const App: React.FC = () => {
                         border: '3px solid #05A86A',
                         boxShadow: '0 18px 50px rgba(0, 0, 0, 0.85)',
                       }
-                    : isMorphAlliance
+                    : isMorphKodomo
                       ? {
                           width: '132px',
                           height: '132px',
                           borderRadius: '50%',
                           objectFit: 'cover',
+                          border: '3px solid #D99B26',
+                          boxShadow: '0 18px 50px rgba(0, 0, 0, 0.85)',
                         }
-                      : undefined}
+                      : isMorphAlliance
+                        ? {
+                            width: '132px',
+                            height: '132px',
+                            borderRadius: '50%',
+                            objectFit: 'cover',
+                          }
+                        : undefined}
                 />
                 <span className="dp-morph-curtain-name">
                   {morphAcademy.name}
@@ -2719,13 +2733,14 @@ const App: React.FC = () => {
             <img
               src={isNavarreteAuth ? '/academies/boxingclubnavarrete/Logos/Navarrete.png' : appBrandLogo}
               alt={appBrandName}
-              style={isRanasAuth
+              style={(isRanasAuth || isKodomoAuth)
                 ? {
-                    width: window.innerWidth < 1024 ? '116px' : '110px',
-                    height: window.innerWidth < 1024 ? '116px' : '110px',
+                    width: window.innerWidth < 1024 ? '116px' : '118px',
+                    height: window.innerWidth < 1024 ? '116px' : '118px',
                     borderRadius: '50%',
                     objectFit: 'cover',
-                    border: '3px solid #05A86A',
+                    border: `3px solid ${isKodomoAuth ? '#D99B26' : '#05A86A'}`,
+                    background: '#000000',
                     display: 'block',
                   }
                 : isNavarreteAuth
@@ -2920,8 +2935,8 @@ const App: React.FC = () => {
                       <img
                         src={academyLogoSrc(ac, API_URL)}
                         alt=""
-                        style={ac.slug?.toLowerCase().includes('ranas')
-                          ? { width: 42, height: 42, objectFit: 'cover', borderRadius: '50%', border: '1.5px solid #05A86A' }
+                        style={(ac.slug?.toLowerCase().includes('ranas') || ac.slug?.toLowerCase().includes('kodomo'))
+                          ? { width: 42, height: 42, objectFit: 'cover', borderRadius: '50%', border: `1.5px solid ${ac.slug?.toLowerCase().includes('kodomo') ? '#D99B26' : '#05A86A'}`, background: '#000' }
                           : { width: 40, height: 40, objectFit: 'contain', borderRadius: 10 }}
                       />
                       <div>
@@ -3060,8 +3075,8 @@ const App: React.FC = () => {
                       cursor: isLoggingIn ? 'wait' : 'pointer',
                       boxShadow: (isRanasAuth || isNavarreteAuth)
                         ? 'none'
-                        : isAllianceAuth
-                          ? '0 14px 36px -10px rgba(201, 161, 78, 0.45)'
+                        : (isAllianceAuth || isKodomoAuth)
+                          ? '0 14px 36px -10px rgba(217, 155, 38, 0.45)'
                           : (isDarkAuth ? '0 14px 36px -10px rgba(184, 38, 38, 0.55)' : undefined)
                     }}
                   >

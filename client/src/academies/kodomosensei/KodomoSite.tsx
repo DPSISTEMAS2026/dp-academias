@@ -147,6 +147,10 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [photos, setPhotos] = useState<BentoPhoto[]>(DEFAULT_BENTO);
   const [slots, setSlots] = useState<ClassSlot[]>([]);
+  const [quotas, setQuotas] = useState<{
+    A?: { capacity: number; used: number; available: number; full: boolean };
+    B?: { capacity: number; used: number; available: number; full: boolean };
+  } | null>(null);
 
   useEffect(() => {
     document.title = 'Kodomo Sensei | Escuela de Judo en Tomé · Kazoku Ryu';
@@ -221,11 +225,13 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
 
     Promise.all([
       fetch(`${apiUrl}/api/schedule`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
+      fetch(`${apiUrl}/api/public/enrollment-info?slug=${encodeURIComponent(slug)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       fetch(`${apiUrl}/api/instagram?limit=6`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       fetch(`${apiUrl}/api/gallery`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
-    ]).then(([schedData, igData, galData]) => {
+    ]).then(([schedData, enrollData, igData, galData]) => {
       if (!active) return;
       if (Array.isArray(schedData) && schedData.length > 0) setSlots(schedData);
+      if (enrollData?.groupQuotas) setQuotas(enrollData.groupQuotas);
       const slotsOrder: BentoPhoto['slot'][] = ['r1a', 'r1b', 'r1c', 'r2a', 'r2b', 'r2c'];
       if (igData?.connected && Array.isArray(igData.posts) && igData.posts.length > 0) {
         setPhotos(
@@ -261,8 +267,12 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
   const slotB = slots.find((s) => /grupo\s*b|desarrollo/i.test(s.name));
   const timeA = slotA ? `${slotA.startTime} – ${slotA.endTime}` : '10:00 – 10:50';
   const timeB = slotB ? `${slotB.startTime} – ${slotB.endTime}` : '11:00 – 12:00';
-  const capA = slotA?.capacity || 12;
-  const capB = slotB?.capacity || 12;
+  const capA = quotas?.A?.capacity || slotA?.capacity || 12;
+  const capB = quotas?.B?.capacity || slotB?.capacity || 12;
+  const availA = quotas?.A ? quotas.A.available : capA;
+  const availB = quotas?.B ? quotas.B.available : capB;
+  const fullA = Boolean(quotas?.A?.full);
+  const fullB = Boolean(quotas?.B?.full);
 
   return (
     <div className="kd-page">
@@ -481,9 +491,12 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
               <div className="kd-tpanel-bottom">
                 <div className="kd-tpanel-time">{timeA}</div>
                 <div className="kd-tpanel-meta">
-                  <p>Metodología lúdica, motricidad y Ukemi (caídas seguras) · 50 min · Máx. {capA} cupos</p>
+                  <p>
+                    Metodología lúdica, motricidad y Ukemi (caídas seguras) · 50 min ·{' '}
+                    {fullA ? 'Cupos completos (12/12)' : `${availA} de ${capA} cupos disponibles`}
+                  </p>
                   <span className="kd-tpanel-cta">
-                    Inscribir <ArrowUpRight size={16} />
+                    {fullA ? 'Lista de espera' : 'Inscribir'} <ArrowUpRight size={16} />
                   </span>
                 </div>
               </div>
@@ -512,9 +525,12 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
               <div className="kd-tpanel-bottom">
                 <div className="kd-tpanel-time">{timeB}</div>
                 <div className="kd-tpanel-meta">
-                  <p>Técnica base, autocontrol y grados 6º, 5º y 4º Kyu · 60 min · Máx. {capB} cupos</p>
+                  <p>
+                    Técnica base, autocontrol y grados 6º, 5º y 4º Kyu · 60 min ·{' '}
+                    {fullB ? 'Cupos completos (12/12)' : `${availB} de ${capB} cupos disponibles`}
+                  </p>
                   <span className="kd-tpanel-cta">
-                    Inscribir <ArrowUpRight size={16} />
+                    {fullB ? 'Lista de espera' : 'Inscribir'} <ArrowUpRight size={16} />
                   </span>
                 </div>
               </div>

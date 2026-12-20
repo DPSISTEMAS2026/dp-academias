@@ -67,10 +67,25 @@ function createEmptyFamily(defaultDiscipline = ''): FamilyDraft {
   };
 }
 
+type GroupQuotaInfo = {
+  code: 'A' | 'B';
+  name: string;
+  ages: string;
+  capacity: number;
+  used: number;
+  available: number;
+  full: boolean;
+  preRegistered?: number;
+};
+
 type EnrollmentInfo = {
   academy: PublicAcademy;
   sedes: { id: number; name: string; address?: string }[];
   fees: PlanFees;
+  groupQuotas?: {
+    A?: GroupQuotaInfo;
+    B?: GroupQuotaInfo;
+  };
 };
 
 type Props = {
@@ -292,25 +307,35 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
   const kodomoGroup = useMemo(() => {
     if (!isKodomo || age === null) return null;
     if (age >= 5 && age <= 8) {
+      const q = info?.groupQuotas?.A;
       return {
+        groupKey: 'A' as const,
         code: 'Grupo A · Iniciación (5–8 años)',
         schedule: 'Martes y Jueves · 10:00 a 10:50 hrs (50 min)',
         inSummerRange: true,
+        quota: q || null,
       };
     }
     if (age >= 9 && age <= 11) {
+      const q = info?.groupQuotas?.B;
       return {
+        groupKey: 'B' as const,
         code: 'Grupo B · Desarrollo (9–11 años)',
         schedule: 'Martes y Jueves · 11:00 a 12:00 hrs (60 min)',
         inSummerRange: true,
+        quota: q || null,
       };
     }
     return {
+      groupKey: null,
       code: 'Judo',
       schedule: 'Escuela de Verano Tomé Tatami es de 5 a 11 años (consulta horario con el Sensei)',
       inSummerRange: false,
+      quota: null,
     };
-  }, [isKodomo, age]);
+  }, [isKodomo, age, info?.groupQuotas]);
+
+  const isKodomoGroupFull = Boolean(isKodomo && plan !== '1' && kodomoGroup?.quota?.full);
 
   useEffect(() => {
     if (isStrictNorthside) {
@@ -639,15 +664,28 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                       marginTop: '0.45rem',
                       padding: '0.55rem 0.75rem',
                       borderRadius: '10px',
-                      background: kodomoGroup.inSummerRange ? 'rgba(217, 155, 38, 0.14)' : 'rgba(148, 163, 184, 0.14)',
-                      border: `1px solid ${kodomoGroup.inSummerRange ? 'rgba(217, 155, 38, 0.45)' : 'rgba(148, 163, 184, 0.35)'}`,
+                      background: kodomoGroup.quota?.full
+                        ? 'rgba(239, 68, 68, 0.1)'
+                        : (kodomoGroup.inSummerRange ? 'rgba(217, 155, 38, 0.14)' : 'rgba(148, 163, 184, 0.14)'),
+                      border: `1px solid ${kodomoGroup.quota?.full
+                        ? 'rgba(239, 68, 68, 0.45)'
+                        : (kodomoGroup.inSummerRange ? 'rgba(217, 155, 38, 0.45)' : 'rgba(148, 163, 184, 0.35)')}`,
                       fontSize: '0.78rem',
                       fontWeight: 700,
-                      color: kodomoGroup.inSummerRange ? '#92610a' : '#475569',
+                      color: kodomoGroup.quota?.full
+                        ? '#b91c1c'
+                        : (kodomoGroup.inSummerRange ? '#92610a' : '#475569'),
                     }}
                   >
                     <div>{kodomoGroup.code} ({age} años)</div>
-                    <div style={{ fontSize: '0.72rem', opacity: 0.85, marginTop: '2px' }}>{kodomoGroup.schedule}</div>
+                    <div style={{ fontSize: '0.72rem', opacity: 0.88, marginTop: '2px' }}>{kodomoGroup.schedule}</div>
+                    {kodomoGroup.quota && (
+                      <div style={{ fontSize: '0.72rem', marginTop: '4px', fontWeight: 800 }}>
+                        {kodomoGroup.quota.full
+                          ? `Cupos completos (${kodomoGroup.quota.used}/${kodomoGroup.quota.capacity} confirmados). Escríbenos por WhatsApp para lista de espera.`
+                          : `${kodomoGroup.quota.available} de ${kodomoGroup.quota.capacity} cupos disponibles · Se reserva en Martes y Jueves al confirmar el pago.`}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -770,6 +808,9 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                 {activePlanOptions.map((opt) => {
                   const price = feeGroup?.[opt.id];
                   const selected = plan === opt.id;
+                  const unitLabel = isKodomo
+                    ? (opt.id === 'verano' ? ' · 2 meses (16 clases)' : (opt.id === '1' ? ' · por clase' : ' / mes · cada 30 días'))
+                    : ' / mes';
                   return (
                     <button
                       type="button"
@@ -778,7 +819,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                       className={`ss-plan-opt${selected ? ' is-selected' : ''}`}
                     >
                       <strong>{opt.label}</strong>
-                      <span>{price ? `$${clp.format(price)} / mes` : 'Consultar valor'}</span>
+                      <span>{price ? `$${clp.format(price)}${unitLabel}` : 'Consultar valor'}</span>
                     </button>
                   );
                 })}
@@ -1015,12 +1056,18 @@ Declaro que:
             </label>
           </section>
 
+          {isKodomoGroupFull && (
+            <div className="ss-error">
+              Los cupos confirmados para {kodomoGroup?.code} ya están completos (12/12). Puedes elegir Clase individual o consultar lista de espera por WhatsApp al +56 9 3423 2823.
+            </div>
+          )}
+
           {submitError && <div className="ss-error">{submitError}</div>}
 
           <div style={{ marginTop: '1.25rem' }}>
-            <button type="submit" disabled={submitting} className="ss-btn" style={{ width: '100%' }}>
+            <button type="submit" disabled={submitting || isKodomoGroupFull} className="ss-btn" style={{ width: '100%' }}>
               <UserPlus size={18} />
-              {submitting ? 'Creando perfil…' : 'Crear mi perfil de alumno'}
+              {submitting ? 'Creando perfil…' : (isKodomoGroupFull ? 'Grupo completo (12/12)' : 'Crear mi perfil de alumno')}
             </button>
           </div>
         </form>

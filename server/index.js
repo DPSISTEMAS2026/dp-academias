@@ -1942,7 +1942,7 @@ app.put('/api/students/:id', async (req, res) => {
         // Recuperar registro previo acotado estrictamente a la academia autenticada
         const { data: currentStSel, error: currentStErr } = await supabase
             .from('students')
-            .select('id, email, history, weight, gender, ficha, progress')
+            .select('id, email, history, weight, gender, ficha, progress, plan, birthdate, scheduledclasses, ispaid')
             .eq('id', req.params.id)
             .eq('academia_id', academiaId)
             .maybeSingle();
@@ -2007,6 +2007,27 @@ app.put('/api/students/:id', async (req, res) => {
         const persistedProgress = incomingProgress || pickProgress({ progress: currentSt?.progress, history: currentSt?.history });
         if (persistedProgress) currentHist.push({ _progress: true, ...persistedProgress });
         updateData.history = currentHist;
+
+        // Opción A (Kodomo Sensei): al confirmar pago manual (o pasar a isPaid=true),
+        // asigna ambos bloques (Martes y Jueves) y calcula vigencia 60d/2 meses si es plan verano.
+        if (updateData.ispaid === true && currentSt?.ispaid !== true) {
+            const payDateForCycle = updateData.lastpaymentdate || chileDateStr();
+            const mergedSt = {
+                ...currentSt,
+                plan: updateData.plan !== undefined ? updateData.plan : currentSt?.plan,
+                birthdate: updateData.birthdate !== undefined ? updateData.birthdate : currentSt?.birthdate,
+                ficha: persistedFicha,
+                scheduledclasses: updateData.scheduledclasses !== undefined ? updateData.scheduledclasses : currentSt?.scheduledclasses,
+            };
+            const paidFields = await buildKodomoPaidFields(academiaId, mergedSt, payDateForCycle);
+            if (paidFields.lastpaymentmonth) updateData.lastpaymentmonth = paidFields.lastpaymentmonth;
+            if (paidFields.scheduledclasses) updateData.scheduledclasses = paidFields.scheduledclasses;
+        } else if (updateData.ispaid === false && currentSt?.ispaid === true) {
+            const { data: acCheck } = await supabase.from('academias').select('slug').eq('id', academiaId).maybeSingle();
+            if (isKodomoAcademySlug(acCheck?.slug) && updateData.scheduledclasses === undefined) {
+                updateData.scheduledclasses = [];
+            }
+        }
 
         console.log(`PUT /api/students/${req.params.id} (academia ${academiaId})`, JSON.stringify(updateData));
         let { error } = await supabase.from('students').update(updateData).eq('id', req.params.id).eq('academia_id', academiaId);
@@ -2206,14 +2227,14 @@ app.post('/api/checkout', async (req, res) => {
         if (idsToCheck.length > 0) {
             const { data: owned } = await supabase
                 .from('students')
-                .select('id, name, ispaid, lastpaymentmonth, ficha, history, monthlyfee')
+                .select('id, name, ispaid, plan, birthdate, lastpaymentmonth, ficha, history, monthlyfee')
                 .in('id', idsToCheck)
                 .eq('academia_id', academiaId);
             if (!owned || owned.length !== idsToCheck.length) {
                 return res.status(403).json({ error: 'Alumno no pertenece a esta academia.' });
             }
             ownedRows = owned;
-            const studentRecords = owned.filter((s) => s.ispaid === true);
+            const studentRecords = owned.filter((s) => s.ispaid === true && isCohortPlan(s.plan));
 
             // Bloquear si lastpaymentmonth >= mes actual (cubre este mes Y pagos adelantados)
             const alreadyPaid = (studentRecords || []).filter(s =>
@@ -2237,6 +2258,23 @@ app.post('/api/checkout', async (req, res) => {
         const brand = await getAcademyBrand(academiaId, req);
         const applySurcharge = (acRow?.mp_pass_fee !== false) && Boolean(withSurcharge);
         const isNorthsideCheckout = String(acRow?.slug || '').toLowerCase() === 'northsidefightclub';
+        const isKodomoCheckout = isKodomoAcademySlug(acRow?.slug);
+        if (isKodomoCheckout && ownedRows.length > 0) {
+            const quotas = await computeKodomoGroupQuotas(academiaId);
+            const needed = { A: 0, B: 0 };
+            for (const rec of ownedRows) {
+                if (rec.ispaid === true || !isCohortPlan(rec.plan)) continue;
+                const grp = resolveKodomoGroup({ ...rec, ficha: pickFicha(rec) });
+                if (grp) needed[grp] += 1;
+            }
+            for (const grp of ['A', 'B']) {
+                if (needed[grp] > 0 && quotas[grp].used + needed[grp] > quotas[grp].capacity) {
+                    return res.status(409).json({
+                        error: `Los ${quotas[grp].capacity} cupos de ${quotas[grp].name} (${quotas[grp].ages}) ya están completos. Escríbenos por WhatsApp para lista de espera.`,
+                    });
+                }
+            }
+        }
         const NORTHSIDE_ENROLLMENT_FEE = 15000;
         const ownedById = new Map(ownedRows.map((r) => [String(r.id), r]));
         const needsEnrollmentFor = (sid) => {
@@ -2247,6 +2285,16 @@ app.post('/api/checkout', async (req, res) => {
                 && rec.history.some((h) => h && !h._ficha && !h._progress && !h._competition_info && Number(h.amount) > 0);
             return rec.ficha?.enrollmentPaid === false && !hasPaidBefore;
         };
+        const checkoutItemTitle = (sid, name, extraEnroll) => {
+            if (extraEnroll > 0) return `Mensualidad + Inscripción única ${brand.name} - ${name}`;
+            if (isKodomoCheckout) {
+                const rec = ownedById.get(String(sid));
+                const pl = String(rec?.plan || '').trim().toLowerCase();
+                if (pl === 'verano') return `Escuela de Verano (2 meses · 16 clases) ${brand.name} - ${name}`;
+                if (!isCohortPlan(pl)) return `Clase individual ${brand.name} - ${name}`;
+            }
+            return `Mensualidad ${brand.name} - ${name}`;
+        };
 
         // If applySurcharge, inflate each item's price to cover MP commission
         const items = isGroup ? students.map(s => {
@@ -2255,9 +2303,7 @@ app.post('/api/checkout', async (req, res) => {
             const price = applySurcharge ? calculateSurcharge(base).chargeAmount : base;
             return {
                 id: s.id,
-                title: extraEnroll > 0
-                    ? `Mensualidad + Inscripción única ${brand.name} - ${s.name}`
-                    : `Mensualidad ${brand.name} - ${s.name}`,
+                title: checkoutItemTitle(s.id, s.name, extraEnroll),
                 quantity: 1,
                 currency_id: 'CLP',
                 unit_price: price
@@ -2268,9 +2314,7 @@ app.post('/api/checkout', async (req, res) => {
             return [
                 {
                     id: student.id,
-                    title: extraEnroll > 0
-                        ? `Mensualidad + Inscripción única ${brand.name} - ${student.name}`
-                        : `Mensualidad ${brand.name} - ${student.name}`,
+                    title: checkoutItemTitle(student.id, student.name, extraEnroll),
                     quantity: 1,
                     currency_id: 'CLP',
                     unit_price: applySurcharge ? calculateSurcharge(base).chargeAmount : base
@@ -2803,11 +2847,13 @@ app.post('/api/webhooks', async (req, res) => {
                             const nextFicha = student.ficha && typeof student.ficha === 'object'
                                 ? { ...student.ficha, enrollmentPaid: true }
                                 : { enrollmentPaid: true };
+                            const paidExtra = await buildKodomoPaidFields(academiaId, { ...student, ficha: nextFicha }, payDate);
                             await supabase.from('students').update({
                                 history: history,
                                 ispaid: true,
                                 lastpaymentdate: payDate,
-                                lastpaymentmonth: payDate.substring(0, 7),
+                                lastpaymentmonth: paidExtra.lastpaymentmonth,
+                                ...(paidExtra.scheduledclasses ? { scheduledclasses: paidExtra.scheduledclasses } : {}),
                                 ficha: nextFicha,
                             }).eq('id', student.id).eq('academia_id', academiaId);
 
@@ -2887,13 +2933,15 @@ app.post('/api/payments/confirm-return', async (req, res) => {
                                 const nextFicha = student.ficha && typeof student.ficha === 'object'
                                     ? { ...student.ficha, enrollmentPaid: true }
                                     : { enrollmentPaid: true };
+                                const paidExtra = await buildKodomoPaidFields(academiaId, { ...student, ficha: nextFicha }, payDate);
                                 const { data: upd } = await supabase
                                     .from('students')
                                     .update({
                                         history,
                                         ispaid: true,
                                         lastpaymentdate: payDate,
-                                        lastpaymentmonth: payDate.substring(0, 7),
+                                        lastpaymentmonth: paidExtra.lastpaymentmonth,
+                                        ...(paidExtra.scheduledclasses ? { scheduledclasses: paidExtra.scheduledclasses } : {}),
                                         ficha: nextFicha,
                                     })
                                     .eq('id', student.id)
@@ -3279,33 +3327,186 @@ async function repairInconsistentProfiles() {
 }
 
 // ======================================
-// EXPIRATION: Check 28 Days Rule
+// KODOMO SENSEI: Cupos por Grupo (Opción A: descuenta al pagar) + Vigencia por Plan
+// ======================================
+function isKodomoAcademySlug(slug) {
+    return String(slug || '').toLowerCase().includes('kodomo');
+}
+
+function isCohortPlan(plan) {
+    const p = String(plan || '').trim().toLowerCase();
+    if (!p) return true;
+    return !(p === '1' || p.includes('individual') || p.includes('suelta'));
+}
+
+function computeAgeYearsFromIso(iso) {
+    if (!iso) return null;
+    const parts = String(iso).trim().slice(0, 10).split('-').map(Number);
+    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
+    const now = new Date();
+    let age = now.getFullYear() - parts[0];
+    const md = (now.getMonth() + 1) - parts[1];
+    if (md < 0 || (md === 0 && now.getDate() < parts[2])) age -= 1;
+    return age;
+}
+
+function resolveKodomoGroup(studentLike) {
+    if (!studentLike) return null;
+    const disc = String(studentLike?.ficha?.discipline || studentLike?.discipline || '').toLowerCase();
+    if (/grupo\s*a|iniciaci|5\s*[–-]\s*8/.test(disc)) return 'A';
+    if (/grupo\s*b|desarrollo|9\s*[–-]\s*11/.test(disc)) return 'B';
+    const age = computeAgeYearsFromIso(studentLike?.birthdate || studentLike?.birthDate);
+    if (age !== null && age >= 5 && age <= 8) return 'A';
+    if (age !== null && age >= 9 && age <= 11) return 'B';
+    return null;
+}
+
+function addMonthsToYearMonth(isoDate, deltaMonths) {
+    const clean = String(isoDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const [y, m] = clean.split('-').map(Number);
+    if (!y || !m) return clean.slice(0, 7);
+    const d = new Date(Date.UTC(y, (m - 1) + deltaMonths, 1));
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function computePaidMonthForPlan(payDateIso, plan) {
+    const p = String(plan || '').trim().toLowerCase();
+    if (p === 'verano') {
+        // Pack 2 meses / 16 clases: cubre mes actual + siguiente mes
+        return addMonthsToYearMonth(payDateIso, 1);
+    }
+    return String(payDateIso || new Date().toISOString().slice(0, 10)).slice(0, 7);
+}
+
+async function computeKodomoGroupQuotas(academiaId) {
+    const [{ data: slotRows }, { data: stRows }] = await Promise.all([
+        supabase
+            .from('class_slots')
+            .select('id, name, day, capacity')
+            .eq('academia_id', Number(academiaId))
+            .order('sort_order', { ascending: true }),
+        supabase
+            .from('students')
+            .select('id, name, ispaid, plan, birthdate, ficha, history')
+            .eq('academia_id', Number(academiaId)),
+    ]);
+
+    const groups = {
+        A: { code: 'A', name: 'Grupo A · Iniciación', ages: '5 a 8 años', capacity: 12, used: 0, available: 12, full: false, preRegistered: 0, slotIds: [] },
+        B: { code: 'B', name: 'Grupo B · Desarrollo', ages: '9 a 11 años', capacity: 12, used: 0, available: 12, full: false, preRegistered: 0, slotIds: [] },
+    };
+
+    for (const sl of (slotRows || [])) {
+        const nm = String(sl.name || '').toLowerCase();
+        const cap = Number(sl.capacity) > 0 ? Number(sl.capacity) : 12;
+        if (/grupo\s*a|iniciaci/.test(nm)) {
+            groups.A.slotIds.push(String(sl.id));
+            groups.A.capacity = cap;
+        } else if (/grupo\s*b|desarrollo/.test(nm)) {
+            groups.B.slotIds.push(String(sl.id));
+            groups.B.capacity = cap;
+        }
+    }
+
+    for (const s of (stRows || [])) {
+        if (!isCohortPlan(s.plan)) continue;
+        const ficha = pickFicha(s);
+        const grp = resolveKodomoGroup({ ...s, ficha });
+        if (!grp || !groups[grp]) continue;
+        if (s.ispaid === true) {
+            groups[grp].used += 1;
+        } else {
+            groups[grp].preRegistered += 1;
+        }
+    }
+
+    for (const key of ['A', 'B']) {
+        groups[key].available = Math.max(0, groups[key].capacity - groups[key].used);
+        groups[key].full = groups[key].used >= groups[key].capacity;
+    }
+
+    return groups;
+}
+
+async function buildKodomoPaidFields(academiaId, studentRow, payDateIso) {
+    const { data: ac } = await supabase
+        .from('academias')
+        .select('slug')
+        .eq('id', Number(academiaId))
+        .maybeSingle();
+    const isKodomo = isKodomoAcademySlug(ac?.slug);
+    const lastpaymentmonth = isKodomo
+        ? computePaidMonthForPlan(payDateIso, studentRow?.plan)
+        : String(payDateIso || new Date().toISOString().slice(0, 10)).slice(0, 7);
+
+    if (!isKodomo || !isCohortPlan(studentRow?.plan)) {
+        return { lastpaymentmonth };
+    }
+
+    const ficha = pickFicha(studentRow || {});
+    const grp = resolveKodomoGroup({ ...studentRow, ficha });
+    if (!grp) return { lastpaymentmonth };
+
+    const quotas = await computeKodomoGroupQuotas(academiaId);
+    const slotIds = quotas[grp]?.slotIds || [];
+    if (!slotIds.length) return { lastpaymentmonth };
+
+    const existing = Array.isArray(studentRow?.scheduledclasses)
+        ? studentRow.scheduledclasses.map(String)
+        : [];
+    const merged = Array.from(new Set([...existing, ...slotIds]));
+    return { lastpaymentmonth, scheduledclasses: merged };
+}
+
+// ======================================
+// EXPIRATION: Check 28 / 30 / 60 Days Rule
 // ======================================
 async function expireOldPayments() {
-    console.log('[EXPIRATION] Verificando vencimiento de 28 días...');
+    console.log('[EXPIRATION] Verificando vencimientos de mensualidades y ciclos...');
     try {
-        const { data: students, error } = await supabase.from('students').select('id, ispaid, lastpaymentdate, lastpaymentmonth, name');
+        const [{ data: students, error }, { data: academies }] = await Promise.all([
+            supabase.from('students').select('id, academia_id, ispaid, plan, lastpaymentdate, lastpaymentmonth, name'),
+            supabase.from('academias').select('id, slug'),
+        ]);
         if (error) throw error;
 
+        const slugById = new Map((academies || []).map((a) => [Number(a.id), String(a.slug || '').toLowerCase()]));
         const now = new Date();
         const currentMonth = now.toISOString().substring(0, 7); // "2026-07"
         let expiredCount = 0;
 
         for (const s of students) {
             if (s.lastpaymentdate && s.ispaid === true) {
+                const acSlug = slugById.get(Number(s.academia_id)) || '';
+                const isKodomo = isKodomoAcademySlug(acSlug);
+                const planLower = String(s.plan || '').trim().toLowerCase();
 
-                // Si el alumno tiene pagos adelantados (lastpaymentmonth > mes actual), NO expirar
-                if (s.lastpaymentmonth && s.lastpaymentmonth > currentMonth) {
+                // Si el alumno tiene pagos adelantados (lastpaymentmonth > mes actual) y NO es pack verano/individual, NO expirar
+                if (!isKodomo && s.lastpaymentmonth && s.lastpaymentmonth > currentMonth) {
                     console.log(`[EXPIRATION] ✅ ${s.name} — Pago adelantado hasta ${s.lastpaymentmonth}. No se expira.`);
                     continue;
                 }
 
-                // Expirar si han pasado más de 28 días desde el último pago
+                // Vigencia según plan:
+                // - Escuela de Verano ($60.000 · 2 meses / 16 clases): 60 días
+                // - Clase individual ($7.000) en Kodomo: 7 días
+                // - Mensualidad Kodomo ($35.000): 30 días desde el primer pago
+                // - Resto de academias: regla estándar de 28 días
+                let validDays = 28;
+                if (planLower === 'verano') {
+                    validDays = 60;
+                } else if (isKodomo && !isCohortPlan(planLower)) {
+                    validDays = 7;
+                } else if (isKodomo) {
+                    validDays = 30;
+                }
+
                 const pDate = new Date(s.lastpaymentdate);
-                pDate.setDate(pDate.getDate() + 28);
+                pDate.setDate(pDate.getDate() + validDays);
                 if (now > pDate) {
-                    console.log(`[EXPIRATION] 🔴 Expirando pago de ${s.name} (ID: ${s.id}). Último pago: ${s.lastpaymentdate}`);
-                    await supabase.from('students').update({ ispaid: false }).eq('id', s.id);
+                    console.log(`[EXPIRATION] 🔴 Expirando pago de ${s.name} (ID: ${s.id}, plan: ${s.plan || '-'}, ${validDays}d). Último pago: ${s.lastpaymentdate}`);
+                    const expPatch = isKodomo ? { ispaid: false, scheduledclasses: [] } : { ispaid: false };
+                    await supabase.from('students').update(expPatch).eq('id', s.id);
                     expiredCount++;
                 }
             }
@@ -3449,10 +3650,14 @@ app.get('/api/public/enrollment-info', async (req, res) => {
             .order('id', { ascending: true });
         const primarySedeId = sedes?.[0]?.id || null;
         const fees = await loadFeesForSede(academy.id, primarySedeId);
+        const groupQuotas = isKodomoAcademySlug(academy.slug)
+            ? await computeKodomoGroupQuotas(academy.id)
+            : undefined;
         sendPublicJson(req, res, {
             academy: publicAcademyPayload(academy),
             sedes: sedes || [],
             fees,
+            ...(groupQuotas ? { groupQuotas } : {}),
         });
     } catch (e) {
         res.status(500).json({ error: e.message });
@@ -3550,6 +3755,7 @@ app.post('/api/public/students/register', async (req, res) => {
         }
 
         const isStrictNorthside = String(academy.slug || '').toLowerCase().includes('northside');
+        const isKodomoReg = isKodomoAcademySlug(academy.slug);
         const normalizeStrictDisc = (raw) => {
             const v = String(raw || '').trim().toUpperCase();
             if (v === 'MMA' || v === 'BJJ') return v;
@@ -3584,6 +3790,25 @@ app.post('/api/public/students/register', async (req, res) => {
             }
             if (isStrictNorthside && !normalizeStrictDisc(fm?.discipline || fm?.plan)) {
                 return res.status(400).json({ error: `Debes elegir la disciplina (BJJ o MMA) para ${fmName}.` });
+            }
+        }
+
+        // Opción A (Kodomo Sensei): si el grupo de edad ya completó sus 12 cupos pagados, cerrar inscripción de planes fijos
+        if (isKodomoReg && isCohortPlan(planKey)) {
+            const quotas = await computeKodomoGroupQuotas(academiaId);
+            const mainGrp = resolveKodomoGroup({ birthdate: birthDate, discipline: b.discipline });
+            if (mainGrp && quotas[mainGrp]?.full) {
+                return res.status(409).json({
+                    error: `Los ${quotas[mainGrp].capacity} cupos de ${quotas[mainGrp].name} (${quotas[mainGrp].ages}) ya están completos. Escríbenos por WhatsApp para lista de espera.`,
+                });
+            }
+            for (const fm of rawFamily) {
+                const fmGrp = resolveKodomoGroup({ birthdate: fm.birthDate, discipline: fm.discipline });
+                if (fmGrp && quotas[fmGrp]?.full) {
+                    return res.status(409).json({
+                        error: `Los ${quotas[fmGrp].capacity} cupos de ${quotas[fmGrp].name} (${quotas[fmGrp].ages}) ya están completos para ${fm.name}.`,
+                    });
+                }
             }
         }
 

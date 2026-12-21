@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, DollarSign, Mail, MessageCircle, Save, Trash2, X } from 'lucide-react';
+import { Camera, DollarSign, Mail, MessageCircle, Percent, Save, Trash2, X } from 'lucide-react';
 import { MpLogo } from './MpLogo';
 import { BRAND, studentWhatsappHref } from './brand';
 import type { Student, Belt, PlanFees } from './types';
@@ -35,6 +35,8 @@ type Props = {
   onManualPay: (student: Student) => Promise<boolean | void> | boolean | void;
   academySlug?: string;
   fees?: PlanFees;
+  discountCategories?: string[];
+  onAddDiscountCategory?: (name: string) => void | Promise<unknown>;
 };
 
 const TABS: { id: Tab; label: string }[] = [
@@ -88,6 +90,8 @@ export default function StudentFile({
   onManualPay,
   academySlug,
   fees,
+  discountCategories = ['Convenio Bomberos', 'Profesor', 'Becados'],
+  onAddDiscountCategory,
 }: Props) {
   const isNorthside = String(academySlug || '').toLowerCase() === 'northsidefightclub';
   const isRanas = String(academySlug || '').toLowerCase() === 'ranasjiujitsu';
@@ -99,14 +103,54 @@ export default function StudentFile({
   const [saveHint, setSaveHint] = useState('');
   const [payingManual, setPayingManual] = useState(false);
   const [paymentNotice, setPaymentNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [showDiscountBox, setShowDiscountBox] = useState(false);
+  const [discCategory, setDiscCategory] = useState('');
+  const [discPercent, setDiscPercent] = useState<number>(100);
+  const [addingDiscCat, setAddingDiscCat] = useState(false);
+  const [newDiscCatName, setNewDiscCatName] = useState('');
+  const [savingDiscount, setSavingDiscount] = useState(false);
   const backdropDown = useRef(false);
   const canEdit = role === 'admin' || role === 'superadmin';
+
+  const parsePlanDiscount = (planStr?: string | null) => {
+    const raw = String(planStr || '').trim();
+    const m = raw.match(/\s*\(Desc\.\s*(\d+)%\s*-\s*([^)]+)\)\s*$/i);
+    if (!m) return { basePlan: raw, percent: 0, category: '' };
+    return {
+      basePlan: raw.slice(0, m.index).trim(),
+      percent: Number(m[1]) || 0,
+      category: m[2].trim(),
+    };
+  };
+
+  const getBaseFeeForPlan = (planRaw?: string | null, fallbackFee?: number) => {
+    const { basePlan } = parsePlanDiscount(planRaw);
+    if (isNorthside) {
+      const norm = normalizeNorthsidePlan(basePlan);
+      return NORTHSIDE_PLANS.find((p) => p.value === norm)?.fee ?? (fallbackFee || 40000);
+    }
+    if (isRanas) {
+      const norm = normalizeRanasPlan(basePlan, fallbackFee);
+      const matched = RANAS_PLANS.find((p) => p.key === norm);
+      return fees?.adults?.[norm] ?? matched?.defaultFee ?? (fallbackFee || 35000);
+    }
+    if (isNavarrete) return 15000;
+    const byKey = fees?.adults?.[basePlan];
+    if (typeof byKey === 'number' && byKey > 0) return byKey;
+    return fallbackFee && fallbackFee > 0 ? fallbackFee : 35000;
+  };
 
   useEffect(() => {
     setDraft(student);
     setTab('datos');
     setSaveHint('');
     setPaymentNotice(null);
+    setShowDiscountBox(false);
+    setAddingDiscCat(false);
+    setNewDiscCatName('');
+    const parsed = parsePlanDiscount(student.plan);
+    setDiscCategory(parsed.category || (Number(student.monthlyFee) === 0 ? 'Becados' : ''));
+    setDiscPercent(parsed.percent || (Number(student.monthlyFee) === 0 ? 100 : 100));
   }, [student.id]);
 
   // Mantener sincronizado el estado de pagos dentro del modal cuando cambia el alumno sin salir de la pestaña
@@ -404,9 +448,18 @@ export default function StudentFile({
               )}
               <div className="sf-status">
                 <div className={draft.isPaid ? 'ok' : 'warn'}>
-                  {draft.isPaid ? 'Mensualidad al día' : 'Pago pendiente'}
+                  {Number(draft.monthlyFee) === 0
+                    ? 'Becado / Exento de pago'
+                    : (draft.isPaid ? 'Mensualidad al día' : 'Pago pendiente')}
                 </div>
-                <p>{planLabels[String(draft.plan || '')] || draft.plan || 'Sin plan'} · {formatCLP(draft.monthlyFee || 0)}</p>
+                <p>
+                  {(() => {
+                    const parsed = parsePlanDiscount(draft.plan);
+                    const baseLabel = planLabels[parsed.basePlan] || parsed.basePlan || 'Sin plan';
+                    const discTag = parsed.category ? ` · Desc. ${parsed.percent}% (${parsed.category})` : '';
+                    return `${baseLabel}${discTag} · ${formatCLP(draft.monthlyFee || 0)}`;
+                  })()}
+                </p>
                 <p>Último pago: {formatDate(draft.lastPaymentDate)}</p>
               </div>
               {isAdmin && (
@@ -515,7 +568,21 @@ export default function StudentFile({
                   <button type="button" className="sf-btn" disabled={payingManual} onClick={handleManualPayClick}>
                     <DollarSign size={16} /> {payingManual ? 'Registrando pago…' : 'Anotar pago'}
                   </button>
-                  {!draft.isPaid && (
+                  <button
+                    type="button"
+                    className={`sf-btn ${showDiscountBox || Number(draft.monthlyFee) === 0 || parsePlanDiscount(draft.plan).percent > 0 ? 'sf-btn-discount is-active' : 'ghost'}`}
+                    onClick={() => {
+                      const parsed = parsePlanDiscount(draft.plan);
+                      if (!showDiscountBox) {
+                        setDiscCategory(parsed.category || (Number(draft.monthlyFee) === 0 ? 'Becados' : 'Becados'));
+                        setDiscPercent(parsed.percent || 100);
+                      }
+                      setShowDiscountBox((v) => !v);
+                    }}
+                  >
+                    <Percent size={15} /> {Number(draft.monthlyFee) === 0 ? 'Becado (100%)' : 'Descuento / Becado'}
+                  </button>
+                  {!draft.isPaid && Number(draft.monthlyFee) > 0 && (
                     <button type="button" className="sf-btn sf-btn-mp" disabled={isGeneratingPayment} onClick={onCreatePaymentLink}>
                       <MpLogo height={24} />
                     </button>
@@ -525,6 +592,165 @@ export default function StudentFile({
                   </button>
                 </div>
               )}
+
+              {isAdmin && showDiscountBox && (() => {
+                const baseFee = getBaseFeeForPlan(draft.plan, draft.monthlyFee);
+                const pct = Math.max(0, Math.min(100, Number(discPercent) || 0));
+                const finalFee = Math.round(baseFee * (1 - pct / 100));
+                const existingDisc = parsePlanDiscount(draft.plan);
+                const applyDiscount = async () => {
+                  if (savingDiscount) return;
+                  setSavingDiscount(true);
+                  setPaymentNotice(null);
+                  try {
+                    const cat = discCategory.trim() || 'Descuento';
+                    const basePlan = existingDisc.basePlan || String(draft.plan || '2');
+                    const nextPlan = pct > 0 ? `${basePlan} (Desc. ${pct}% - ${cat})` : basePlan;
+                    const updated: Student = {
+                      ...draft,
+                      plan: nextPlan,
+                      monthlyFee: finalFee,
+                      ...(finalFee === 0 ? { isPaid: true } : {}),
+                    };
+                    const res = await onSave(updated);
+                    if (res === false) {
+                      setPaymentNotice({ ok: false, text: 'No se pudo aplicar el descuento.' });
+                    } else {
+                      setDraft(updated);
+                      setShowDiscountBox(false);
+                      setPaymentNotice({
+                        ok: true,
+                        text: finalFee === 0
+                          ? `${draft.name} quedó marcado como ${cat} (100% · \$0) y Al día.`
+                          : `Descuento aplicado (${pct}% · ${cat}). Nueva mensualidad: ${formatCLP(finalFee)}.`,
+                      });
+                    }
+                  } catch {
+                    setPaymentNotice({ ok: false, text: 'Error al guardar el descuento.' });
+                  } finally {
+                    setSavingDiscount(false);
+                  }
+                };
+                const removeDiscount = async () => {
+                  if (savingDiscount) return;
+                  setSavingDiscount(true);
+                  setPaymentNotice(null);
+                  try {
+                    const basePlan = existingDisc.basePlan || String(draft.plan || '2');
+                    const restoredFee = getBaseFeeForPlan(basePlan, draft.monthlyFee);
+                    const updated: Student = {
+                      ...draft,
+                      plan: basePlan,
+                      monthlyFee: restoredFee,
+                    };
+                    const res = await onSave(updated);
+                    if (res !== false) {
+                      setDraft(updated);
+                      setShowDiscountBox(false);
+                      setPaymentNotice({
+                        ok: true,
+                        text: `Descuento quitado. Mensualidad restaurada a ${formatCLP(restoredFee)}.`,
+                      });
+                    }
+                  } finally {
+                    setSavingDiscount(false);
+                  }
+                };
+
+                return (
+                  <div className="sf-discount-box">
+                    <div className="sf-discount-head">
+                      <strong>Descuento o Beca</strong>
+                      <div className="sf-discount-pills">
+                        {[25, 50, 100].map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            className={`sf-disc-pill${pct === v ? ' is-on' : ''}`}
+                            onClick={() => {
+                              setDiscPercent(v);
+                              if (v === 100 && !discCategory) setDiscCategory('Becados');
+                            }}
+                          >
+                            {v === 100 ? '100% Becado' : `${v}%`}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="sf-grid">
+                      <label>
+                        Categoría
+                        <select
+                          value={discCategory}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === 'NEW') {
+                              setAddingDiscCat(true);
+                              return;
+                            }
+                            setAddingDiscCat(false);
+                            setDiscCategory(val);
+                            if (/becad|profesor/i.test(val)) setDiscPercent(100);
+                          }}
+                        >
+                          <option value="">Seleccionar categoría…</option>
+                          {discountCategories.map((c) => (
+                            <option key={c} value={c}>{c}</option>
+                          ))}
+                          <option value="NEW">+ Crear nueva categoría…</option>
+                        </select>
+                      </label>
+                      <label>
+                        % Descuento
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={discPercent}
+                          onChange={(e) => setDiscPercent(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+                        />
+                      </label>
+                    </div>
+                    {addingDiscCat && (
+                      <div className="sf-discount-newcat">
+                        <input
+                          placeholder="Nombre nueva categoría…"
+                          value={newDiscCatName}
+                          onChange={(e) => setNewDiscCatName(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="sf-btn"
+                          onClick={async () => {
+                            const clean = newDiscCatName.trim();
+                            if (!clean) return;
+                            await onAddDiscountCategory?.(clean);
+                            setDiscCategory(clean);
+                            setNewDiscCatName('');
+                            setAddingDiscCat(false);
+                          }}
+                        >
+                          Agregar
+                        </button>
+                      </div>
+                    )}
+                    <div className="sf-discount-summary">
+                      <span>Mensualidad final (base {formatCLP(baseFee)})</span>
+                      <strong>{formatCLP(finalFee)}</strong>
+                    </div>
+                    <div className="sf-discount-foot">
+                      {(existingDisc.percent > 0 || Number(draft.monthlyFee) === 0) && (
+                        <button type="button" className="sf-btn ghost" disabled={savingDiscount} onClick={removeDiscount}>
+                          Quitar descuento
+                        </button>
+                      )}
+                      <button type="button" className="sf-btn" disabled={savingDiscount || !discCategory} onClick={applyDiscount}>
+                        {savingDiscount ? 'Guardando…' : 'Aplicar descuento'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
 

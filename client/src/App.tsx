@@ -2303,7 +2303,15 @@ const App: React.FC = () => {
             const keys = await caches.keys();
             await Promise.all(keys.map((k) => caches.delete(k)));
           }
-          window.location.reload();
+          // En Android WebView (Ranapp), window.location.reload() puede re-leer /acceso desde caché de disco;
+          // cambiar la query garantiza una petición fresca al HTML nuevo.
+          const nextUrl = new URL(window.location.href);
+          nextUrl.searchParams.set('_v', remoteMatch[0]);
+          window.location.replace(nextUrl.toString());
+        } else if (window.location.search.includes('_v=')) {
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('_v');
+          window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
         }
       } catch { /* ignore */ }
     };
@@ -6519,6 +6527,18 @@ const App: React.FC = () => {
               student={selectedStudent}
               academySlug={publicAcademy?.slug}
               fees={fees}
+              discountCategories={discountCategories}
+              onAddDiscountCategory={async (name) => {
+                const clean = name.trim();
+                if (!clean || discountCategories.includes(clean)) return;
+                const updatedCategories = [...discountCategories, clean];
+                setDiscountCategories(updatedCategories);
+                await fetch(`${API_URL}/api/discount-categories`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(updatedCategories),
+                }).catch(() => {});
+              }}
               isMobile={isMobile}
               role={role}
               sedes={sedes}

@@ -395,6 +395,105 @@
   background: rgba(239, 68, 68, 0.08);
 }
 
+.sf-btn-discount.is-active {
+  background: var(--logo-green-soft, rgba(5, 168, 106, 0.12));
+  color: var(--logo-green, #006970);
+  border-color: var(--logo-green, #006970);
+}
+
+.sf-discount-box {
+  margin-top: 0.35rem;
+  padding: 0.95rem 1rem;
+  border-radius: 14px;
+  background: var(--panel-surface, #f8fafc);
+  border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.1));
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.sf-discount-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.sf-discount-head strong {
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--panel-text, #161616);
+}
+
+.sf-discount-pills {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.sf-disc-pill {
+  border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.12));
+  background: var(--panel-card, #ffffff);
+  color: var(--panel-text, #334155);
+  border-radius: 999px;
+  padding: 0.3rem 0.68rem;
+  font-size: 0.72rem;
+  font-weight: 800;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.sf-disc-pill.is-on {
+  background: var(--logo-green, #006970);
+  color: #ffffff;
+  border-color: var(--logo-green, #006970);
+}
+
+.sf-discount-newcat {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.sf-discount-newcat input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.58rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.14));
+  background: var(--panel-card, #ffffff);
+  color: var(--panel-text, #161616);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.sf-discount-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  background: var(--panel-card, #ffffff);
+  border: 1px dashed var(--panel-border, rgba(22, 22, 22, 0.16));
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--panel-muted, #64748b);
+}
+
+.sf-discount-summary strong {
+  font-size: 1.05rem;
+  font-weight: 900;
+  color: var(--logo-green, #006970);
+}
+
+.sf-discount-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
 .sf-class,
 .sf-empty {
   border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.08));

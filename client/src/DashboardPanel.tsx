@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Award, Calendar, Clock, CreditCard, Users } from 'lucide-react';
 import type { Belt, ClassSlot, Student } from './types';
 import { chileWeekday } from './data/attendance';
+import { getStudentBillingStatus, INACTIVE_DAYS_THRESHOLD } from './data/studentStatus';
 import { avatarSrc } from './brand';
 import PanelTabs from './PanelTabs';
 import './DashboardPanel.css';
@@ -49,8 +50,8 @@ function upcomingBirthdays(students: Student[]) {
 }
 
 export default function DashboardPanel({ students, slots, activeSedeId, academyStudentCount, studentSoftCap, onOpenStudent, onGo }: Props) {
-  const paid = students.filter((s) => s.isPaid).length;
-  const pending = students.filter((s) => !s.isPaid);
+  const paid = students.filter((s) => getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === 'PAID').length;
+  const pending = students.filter((s) => getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === 'PENDING');
   const todayName = chileWeekday();
   const todaySlots = useMemo(() => {
     return slots

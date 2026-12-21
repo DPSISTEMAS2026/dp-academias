@@ -3648,7 +3648,7 @@ async function expireOldPayments() {
     console.log('[EXPIRATION] Verificando vencimientos de mensualidades y ciclos...');
     try {
         const [{ data: students, error }, { data: academies }] = await Promise.all([
-            supabase.from('students').select('id, academia_id, ispaid, plan, lastpaymentdate, lastpaymentmonth, history, name').eq('ispaid', true),
+            supabase.from('students').select('id, academia_id, ispaid, plan, monthlyfee, lastpaymentdate, lastpaymentmonth, history, name').eq('ispaid', true),
             supabase.from('academias').select('id, slug'),
         ]);
         if (error) throw error;
@@ -3660,6 +3660,10 @@ async function expireOldPayments() {
 
         for (const s of (students || [])) {
             if (s.ispaid !== true) continue;
+            // Nunca expirar alumnos becados / profesores / exentos (mensualidad $0 o Desc. 100%)
+            if (Number(s.monthlyfee) === 0 || /desc\.\s*100%/i.test(String(s.plan || ''))) {
+                continue;
+            }
             const acSlug = slugById.get(Number(s.academia_id)) || '';
             const isKodomo = isKodomoAcademySlug(acSlug);
 

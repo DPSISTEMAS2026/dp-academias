@@ -120,9 +120,19 @@ async function getAcademyBrand(academiaId, req) {
         row = data || null;
     }
     const reqOrigin = req?.get?.('origin');
+    const safeReqOrigin = (() => {
+        if (!reqOrigin || !/^https?:\/\//i.test(reqOrigin)) return null;
+        try {
+            const h = String(new URL(reqOrigin).hostname || '').toLowerCase();
+            if (!h || h === 'localhost' || h === '127.0.0.1' || h === '::1' || h.endsWith('.local')) return null;
+            return reqOrigin.replace(/\/+$/, '');
+        } catch {
+            return null;
+        }
+    })();
     const siteUrl = row?.custom_domain
         ? `https://${String(row.custom_domain).replace(/^https?:\/\//, '').replace(/\/+$/, '')}`
-        : (reqOrigin && /^https?:\/\//.test(reqOrigin) ? reqOrigin.replace(/\/+$/, '') : BRAND.url);
+        : (safeReqOrigin || BRAND.url);
     return {
         id: row?.id || academiaId || null,
         slug: row?.slug || '',
@@ -748,6 +758,7 @@ app.get('/api/admin/payments', async (req, res) => {
 
         const result = await mpPayment.search({
             options: {
+                status: 'approved',
                 range: 'date_created',
                 begin_date: beginDate,
                 end_date: endDate,
@@ -2114,46 +2125,45 @@ app.post('/api/students/:id/sync-payments', async (req, res) => {
 
         const studentEmail = student.email.toLowerCase();
         const studentName = student.name.toLowerCase();
+        const legacyNumMatch = String(student.id || '').match(/(?:^|_)(\d+)$/);
+        const legacyNumId = legacyNumMatch ? legacyNumMatch[1] : null;
 
         const newPayments = payments.filter(pay => {
              const payerEmail = pay.payer?.email?.toLowerCase() || '';
              const description = pay.description?.toLowerCase() || '';
+             const extParts = String(pay.external_reference || '').split(',').map(x => x.trim()).filter(Boolean);
+             const matchesExt = extParts.includes(String(student.id)) || (legacyNumId && extParts.includes(legacyNumId));
              const idRegex = new RegExp(`(^|\\D)${student.id}(\\D|$)`);
-             return payerEmail === studentEmail || description.includes(studentName) || idRegex.test(description);
+             const legacyRegex = legacyNumId ? new RegExp(`\\bID[:\\s]*${legacyNumId}\\b`, 'i') : null;
+             return matchesExt || payerEmail === studentEmail || description.includes(studentName) || idRegex.test(description) || (legacyRegex && legacyRegex.test(description));
         });
 
         let updatedCount = 0;
-        const history = Array.isArray(student.history) ? student.history : [];
+        let currentStudent = student;
 
-        newPayments.forEach(pay => {
-            const payDate = pay.date_approved ? pay.date_approved.split('T')[0] : pay.date_created.split('T')[0];
-            if (!history.some(h => h.transaction_id === pay.id.toString())) {
-                history.push({
-                    date: payDate,
-                    status: 'Completado',
-                    amount: pay.transaction_amount,
-                    method: 'Mercado Pago',
-                    transaction_id: pay.id.toString()
-                });
-                updatedCount++;
+        for (const pay of newPayments) {
+            const payDate = toChileDateString(pay.date_approved || pay.date_created);
+            const extParts = String(pay.external_reference || '').split(',').map(x => x.trim()).filter(Boolean);
+            const isFamily = extParts.length > 1;
+            const perAmount = isFamily ? Math.round(Number(pay.transaction_amount || 0) / extParts.length) : Number(pay.transaction_amount || 0);
+            const resApply = await applyConfirmedMpPaymentToStudent({
+                student: currentStudent,
+                academiaId,
+                payDate,
+                amount: perAmount,
+                method: isFamily ? 'Mercado Pago (Familiar)' : 'Mercado Pago',
+                txId: String(pay.id),
+            });
+            if (resApply.updated && resApply.student) {
+                currentStudent = resApply.student;
+                if (resApply.addedTx) updatedCount++;
             }
-        });
-
-        const updatePayload = { history };
-        if (updatedCount > 0) {
-            const lastPay = [...history].sort((a, b) => b.date.localeCompare(a.date))[0];
-            if (lastPay) {
-                updatePayload.lastpaymentmonth = lastPay.date.substring(0, 7);
-                updatePayload.ispaid = true;
-                updatePayload.lastpaymentdate = lastPay.date;
-            }
-            await supabase.from('students').update(updatePayload).eq('id', req.params.id);
         }
 
         res.json({
             message: `Sincronización completada. Se encontraron ${newPayments.length} pagos en Mercado Pago.`,
             addedCount: updatedCount,
-            student: { ...student, history, isPaid: updatePayload.ispaid || student.ispaid }
+            student: formatStudent(currentStudent)
         });
 
     } catch (error) {
@@ -2195,9 +2205,233 @@ function getBackendPublicUrl(req) {
 function getReturnSiteUrl(req, brand) {
     const reqOrigin = req?.get?.('origin');
     if (reqOrigin && /^https?:\/\//i.test(reqOrigin)) {
-        return reqOrigin.replace(/\/+$/, '');
+        try {
+            const parsed = new URL(reqOrigin);
+            const h = String(parsed.hostname || '').toLowerCase();
+            // Nunca usar localhost/loopback/Capacitor como back_url de Mercado Pago (ej. Ranapp Android usa https://localhost)
+            if (h && h !== 'localhost' && h !== '127.0.0.1' && h !== '::1' && !h.endsWith('.local')) {
+                return reqOrigin.replace(/\/+$/, '');
+            }
+        } catch {}
     }
     return String(brand?.siteUrl || BRAND.url).replace(/\/+$/, '');
+}
+
+function toChileDateString(rawDate) {
+    if (rawDate) {
+        const dt = typeof rawDate === 'string'
+            ? DateTime.fromISO(rawDate, { setZone: true })
+            : DateTime.fromJSDate(new Date(rawDate));
+        if (dt.isValid) {
+            return dt.setZone('America/Santiago').toFormat('yyyy-MM-dd');
+        }
+        const isoMatch = String(rawDate).match(/^(\d{4}-\d{2}-\d{2})/);
+        if (isoMatch) return isoMatch[1];
+    }
+    return DateTime.now().setZone('America/Santiago').toFormat('yyyy-MM-dd');
+}
+
+function extractCompletedPayments(history) {
+    if (!Array.isArray(history)) return [];
+    return history.filter((h) => (
+        h &&
+        typeof h === 'object' &&
+        !h._ficha &&
+        !h._progress &&
+        !h._competition_info &&
+        h.status === 'Completado' &&
+        typeof h.date === 'string' &&
+        /^\d{4}-\d{2}-\d{2}/.test(h.date)
+    ));
+}
+
+function latestCompletedPaymentDate(history) {
+    const completed = extractCompletedPayments(history);
+    if (completed.length === 0) return null;
+    let latest = null;
+    for (const h of completed) {
+        const d = h.date.slice(0, 10);
+        if (!latest || d > latest) latest = d;
+    }
+    return latest;
+}
+
+function validDaysForStudent(acSlug, plan) {
+    const isKodomo = isKodomoAcademySlug(acSlug);
+    const planLower = String(plan || '').trim().toLowerCase();
+    if (planLower === 'verano') return 60;
+    if (isKodomo && !isCohortPlan(planLower)) return 7;
+    if (isKodomo) return 30;
+    return 28;
+}
+
+function isPaymentDateStillValid(payDateStr, acSlug, plan) {
+    if (!payDateStr || !/^\d{4}-\d{2}-\d{2}/.test(String(payDateStr))) return false;
+    const validDays = validDaysForStudent(acSlug, plan);
+    const payDt = DateTime.fromISO(String(payDateStr).slice(0, 10), { zone: 'America/Santiago' }).startOf('day');
+    if (!payDt.isValid) return false;
+    const todayChile = DateTime.now().setZone('America/Santiago').startOf('day');
+    return todayChile <= payDt.plus({ days: validDays });
+}
+
+function candidateLegacyStudentIds(rawSid, academiaId, acSlug) {
+    const clean = String(rawSid || '').trim();
+    if (!clean) return [];
+    const candidates = [clean];
+    if (/^\d+$/.test(clean)) {
+        if (String(acSlug || '').toLowerCase() === 'ranasjiujitsu' || Number(academiaId) === 4) {
+            candidates.push(`ranas_${clean}`);
+        }
+        if (academiaId) {
+            candidates.push(`${Number(academiaId)}_${clean}`);
+        }
+    }
+    return Array.from(new Set(candidates));
+}
+
+async function findStudentsForMpPayment({ externalRef, payerEmail, description, academiaId, sedeId, preloadedStudents = null }) {
+    const { data: acRow } = await supabase.from('academias').select('id, slug').eq('id', Number(academiaId)).maybeSingle();
+    const acSlug = String(acRow?.slug || '').toLowerCase();
+
+    let studentsList = Array.isArray(preloadedStudents) ? preloadedStudents : null;
+    const matched = [];
+    const seenIds = new Set();
+    const addStudent = (st) => {
+        if (!st || seenIds.has(String(st.id))) return;
+        seenIds.add(String(st.id));
+        matched.push(st);
+    };
+
+    // 1. Cruce por external_reference (incluye compatibilidad con IDs numéricos legacy ej. "17" -> "ranas_17" dentro de la misma academia)
+    const refStr = String(externalRef || '').trim();
+    if (refStr && !refStr.startsWith('money_transfer') && !refStr.startsWith('event:') && !refStr.includes('-')) {
+        const rawIds = refStr.split(',').map((s) => s.trim()).filter(Boolean);
+        for (const rawId of rawIds) {
+            const cands = candidateLegacyStudentIds(rawId, academiaId, acSlug);
+            if (studentsList) {
+                const hit = studentsList.find((s) => cands.includes(String(s.id)));
+                if (hit) addStudent(hit);
+            } else {
+                const { data: rows } = await supabase
+                    .from('students')
+                    .select(STUDENT_LIST_COLS)
+                    .in('id', cands)
+                    .eq('academia_id', Number(academiaId));
+                if (rows && rows.length > 0) {
+                    const orderedHit = cands.map((c) => rows.find((r) => String(r.id) === c)).find(Boolean);
+                    if (orderedHit) addStudent(orderedHit);
+                }
+            }
+        }
+    }
+
+    // 2. Fallback seguro por email SOLO dentro de la misma academia y sede (si external_reference no resolvió ningún alumno)
+    const cleanEmail = String(payerEmail || '').trim().toLowerCase();
+    if (matched.length === 0 && cleanEmail) {
+        if (studentsList) {
+            studentsList
+                .filter((s) => s.email && s.email.trim().toLowerCase() === cleanEmail)
+                .forEach(addStudent);
+        } else if (sedeId) {
+            const { data: byEmail } = await supabase
+                .from('students')
+                .select(STUDENT_LIST_COLS)
+                .eq('academia_id', Number(academiaId))
+                .eq('sede_id', Number(sedeId))
+                .ilike('email', cleanEmail);
+            (byEmail || []).forEach(addStudent);
+        }
+    }
+
+    // 3. Fallback por glosa/descripción (ej. "ID:17" o nombre exacto del alumno en esta misma sede)
+    const descStr = String(description || '').trim();
+    if (matched.length === 0 && descStr && studentsList) {
+        const idRegex = /\bID[:\s]*(\d+)\b/gi;
+        let m;
+        while ((m = idRegex.exec(descStr)) !== null) {
+            const cands = candidateLegacyStudentIds(m[1], academiaId, acSlug);
+            const hit = studentsList.find((s) => cands.includes(String(s.id)));
+            if (hit) addStudent(hit);
+        }
+    }
+
+    return { students: matched, acSlug };
+}
+
+async function applyConfirmedMpPaymentToStudent({ student, academiaId, acSlug = '', payDate, amount, method, txId }) {
+    if (!student || !student.id) return { updated: false, addedTx: false, student: null };
+    const cleanTxId = String(txId || '').trim();
+    const cleanPayDate = toChileDateString(payDate);
+    const history = Array.isArray(student.history) ? [...student.history] : [];
+    const alreadyHasTx = Boolean(cleanTxId) && history.some((h) => h && String(h.transaction_id || '') === cleanTxId);
+
+    if (!alreadyHasTx) {
+        history.push({
+            date: cleanPayDate,
+            status: 'Completado',
+            amount: Number(amount) || 0,
+            method: method || 'Mercado Pago',
+            transaction_id: cleanTxId || undefined,
+        });
+    }
+
+    const nextFicha = student.ficha && typeof student.ficha === 'object'
+        ? { ...student.ficha, enrollmentPaid: true }
+        : { enrollmentPaid: true };
+
+    const paidExtra = await buildKodomoPaidFields(academiaId, { ...student, ficha: nextFicha }, cleanPayDate);
+    const latestDate = latestCompletedPaymentDate(history) || cleanPayDate;
+    const prevDate = typeof student.lastpaymentdate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(student.lastpaymentdate)
+        ? student.lastpaymentdate.slice(0, 10)
+        : null;
+    const bestDate = (!prevDate || latestDate >= prevDate) ? latestDate : prevDate;
+
+    const computedMonth = paidExtra.lastpaymentmonth || bestDate.slice(0, 7);
+    const prevMonth = typeof student.lastpaymentmonth === 'string' && /^\d{4}-\d{2}/.test(student.lastpaymentmonth)
+        ? student.lastpaymentmonth.slice(0, 7)
+        : null;
+    const bestMonth = (!prevMonth || computedMonth >= prevMonth) ? computedMonth : prevMonth;
+
+    let slugResolved = acSlug;
+    if (!slugResolved) {
+        const { data: acRow } = await supabase.from('academias').select('slug').eq('id', Number(academiaId)).maybeSingle();
+        slugResolved = String(acRow?.slug || '').toLowerCase();
+    }
+    const shouldBePaid = student.ispaid === true || isPaymentDateStillValid(bestDate, slugResolved, student.plan);
+
+    const needsRepair =
+        !alreadyHasTx ||
+        (shouldBePaid && student.ispaid !== true) ||
+        student.lastpaymentdate !== bestDate ||
+        student.lastpaymentmonth !== bestMonth ||
+        (paidExtra.scheduledclasses && JSON.stringify(paidExtra.scheduledclasses) !== JSON.stringify(student.scheduledclasses || []));
+
+    if (!needsRepair) {
+        return { updated: false, addedTx: false, student };
+    }
+
+    const updatePayload = {
+        history,
+        ispaid: shouldBePaid,
+        lastpaymentdate: bestDate,
+        lastpaymentmonth: bestMonth,
+        ...(paidExtra.scheduledclasses ? { scheduledclasses: paidExtra.scheduledclasses } : {}),
+        ficha: nextFicha,
+    };
+
+    const { data: upd, error: upErr } = await supabase
+        .from('students')
+        .update(updatePayload)
+        .eq('id', student.id)
+        .eq('academia_id', Number(academiaId))
+        .select(STUDENT_LIST_COLS)
+        .maybeSingle();
+
+    if (upErr) {
+        console.error(`[MP-APPLY ERROR] student=${student.id}:`, upErr.message);
+        return { updated: false, addedTx: false, student };
+    }
+    return { updated: true, addedTx: !alreadyHasTx, student: upd || { ...student, ...updatePayload } };
 }
 
 function calculateSurcharge(baseAmount) {
@@ -2725,17 +2959,21 @@ app.get('/health', async (req, res) => {
 
 // Mercado Pago: Webhook
 app.post('/api/webhooks', async (req, res) => {
-    console.log('--- WEBHOOK RECEIVED ---', JSON.stringify(req.body));
+    console.log('--- WEBHOOK RECEIVED ---', JSON.stringify(req.body), JSON.stringify(req.query));
 
     // Respond IMMEDIATELY so Mercado Pago doesn't timeout
     res.sendStatus(200);
 
-    // Mercado Pago manda el ID de diferentes formas dependiendo del evento
-    const paymentId = req.body.data?.id || req.body.id;
-    const action = req.body.action || req.body.type;
+    // Mercado Pago manda el ID en body (webhook v1/v2) o en query params (IPN)
+    const paymentId = req.body?.data?.id || req.body?.id || req.query?.['data.id'] || req.query?.id;
+    const action = String(req.body?.action || req.body?.type || req.query?.topic || req.query?.type || '').toLowerCase();
 
     if (!paymentId) {
-        console.log('No payment ID found in webhook body');
+        console.log('No payment ID found in webhook body/query');
+        return;
+    }
+    if (action && !action.includes('payment')) {
+        console.log(`Webhook ignored non-payment topic/action: ${action}`);
         return;
     }
 
@@ -2760,23 +2998,12 @@ app.post('/api/webhooks', async (req, res) => {
         const payDetails = await mpPayment.get({ id: paymentId });
 
         if (payDetails.status === 'approved') {
-            const payerEmail = payDetails.payer.email;
-            const amount = payDetails.transaction_amount;
-            const payDate = payDetails.date_approved.split('T')[0];
+            const payerEmail = payDetails.payer?.email || '';
+            const amount = Number(payDetails.transaction_amount || 0);
+            const payDate = toChileDateString(payDetails.date_approved || payDetails.date_created);
+            const externalRef = String(payDetails.external_reference || '').trim();
 
-            console.log(`Payment Approved: ${paymentId} - Email: ${payerEmail} - Amount: ${amount}`);
-
-            // Buscamos alumno(s) en Supabase usando Preferencia de ID
-            const externalRef = payDetails.external_reference;
-            let studentIds = [];
-
-            if (externalRef) {
-                studentIds = externalRef.split(',');
-            }
-
-            if (studentIds.length === 0) {
-                console.warn(`Webhook ${paymentId}: sin external_reference. No se busca por email global.`);
-            }
+            console.log(`Payment Approved: ${paymentId} - Email: ${payerEmail} - Amount: ${amount} - ExtRef: ${externalRef}`);
 
             const metaAcademy = Number(payDetails.metadata?.academia_id || 0);
             const metaSede = Number(payDetails.metadata?.sede_id || 0);
@@ -2828,43 +3055,38 @@ app.post('/api/webhooks', async (req, res) => {
                 return;
             }
 
-            if (studentIds.length > 0) {
-                const historyAmount = studentIds.length > 1 ? (amount / studentIds.length) : amount;
-                
-                for (const sid of studentIds) {
-                    const { data: student } = await supabase.from('students').select(STUDENT_LIST_COLS).eq('id', sid.trim()).eq('academia_id', academiaId).maybeSingle();
-                    if (student) {
-                        const history = Array.isArray(student.history) ? student.history : [];
-                        if (!history.some(h => h.transaction_id === paymentId.toString())) {
-                            history.push({
-                                date: payDate,
-                                status: 'Completado',
-                                amount: historyAmount,
-                                method: studentIds.length > 1 ? 'Mercado Pago (Familiar)' : 'Mercado Pago',
-                                transaction_id: paymentId.toString()
-                            });
+            const { students: matchedStudents, acSlug } = await findStudentsForMpPayment({
+                externalRef,
+                payerEmail,
+                description: payDetails.description,
+                academiaId,
+                sedeId,
+            });
 
-                            const nextFicha = student.ficha && typeof student.ficha === 'object'
-                                ? { ...student.ficha, enrollmentPaid: true }
-                                : { enrollmentPaid: true };
-                            const paidExtra = await buildKodomoPaidFields(academiaId, { ...student, ficha: nextFicha }, payDate);
-                            await supabase.from('students').update({
-                                history: history,
-                                ispaid: true,
-                                lastpaymentdate: payDate,
-                                lastpaymentmonth: paidExtra.lastpaymentmonth,
-                                ...(paidExtra.scheduledclasses ? { scheduledclasses: paidExtra.scheduledclasses } : {}),
-                                ficha: nextFicha,
-                            }).eq('id', student.id).eq('academia_id', academiaId);
+            if (matchedStudents.length > 0) {
+                const historyAmount = matchedStudents.length > 1 ? Math.round(amount / matchedStudents.length) : amount;
+                const payMethod = payDetails.operation_type === 'money_transfer'
+                    ? 'Transferencia MP'
+                    : (matchedStudents.length > 1 ? 'Mercado Pago (Familiar)' : 'Mercado Pago');
 
-                            console.log(`Student ${student.name} updated successfully via Webhook.`);
-                        } else {
-                            console.log(`Payment already exists in history for ${student.name}. Skipping.`);
-                        }
+                for (const student of matchedStudents) {
+                    const applied = await applyConfirmedMpPaymentToStudent({
+                        student,
+                        academiaId,
+                        acSlug,
+                        payDate,
+                        amount: historyAmount,
+                        method: payMethod,
+                        txId: String(paymentId),
+                    });
+                    if (applied.updated) {
+                        console.log(`Student ${student.name} (${student.id}) updated successfully via Webhook (${paymentId}).`);
+                    } else {
+                        console.log(`Payment ${paymentId} already applied for ${student.name} (${student.id}).`);
                     }
                 }
             } else {
-                console.warn(`No student found for email: ${payerEmail} and no External Ref. Payment ${paymentId} received but not linked.`);
+                console.warn(`No student found in academia ${academiaId} sede ${sedeId} for extRef="${externalRef}" / email="${payerEmail}". Payment ${paymentId} not linked.`);
             }
         } else {
             console.log(`Payment ${paymentId} status: ${payDetails.status}. No action taken.`);
@@ -2906,49 +3128,30 @@ app.post('/api/payments/confirm-return', async (req, res) => {
                     if (payDetails.status === 'approved') {
                         const metaAcademy = Number(payDetails.metadata?.academia_id || 0);
                         if (!metaAcademy || metaAcademy === academiaId) {
-                            const externalRef = String(payDetails.external_reference || '');
-                            const studentIds = externalRef ? externalRef.split(',').map((s) => s.trim()).filter(Boolean) : [];
+                            const externalRef = String(payDetails.external_reference || '').trim();
                             const amount = Number(payDetails.transaction_amount || 0);
-                            const payDate = (payDetails.date_approved || payDetails.date_created || new Date().toISOString()).split('T')[0];
-                            const historyAmount = studentIds.length > 1 ? (amount / studentIds.length) : amount;
+                            const payDate = toChileDateString(payDetails.date_approved || payDetails.date_created);
+                            const { students: matchedStudents, acSlug } = await findStudentsForMpPayment({
+                                externalRef,
+                                payerEmail: payDetails.payer?.email || '',
+                                description: payDetails.description,
+                                academiaId,
+                                sedeId: targetSedeId,
+                            });
+                            const historyAmount = matchedStudents.length > 1 ? Math.round(amount / matchedStudents.length) : amount;
+                            const payMethod = matchedStudents.length > 1 ? 'Mercado Pago (Familiar)' : 'Mercado Pago';
 
-                            for (const sid of studentIds) {
-                                const { data: student } = await supabase
-                                    .from('students')
-                                    .select(STUDENT_LIST_COLS)
-                                    .eq('id', sid)
-                                    .eq('academia_id', academiaId)
-                                    .maybeSingle();
-                                if (!student) continue;
-                                const history = Array.isArray(student.history) ? [...student.history] : [];
-                                if (!history.some((h) => String(h.transaction_id) === String(paymentId))) {
-                                    history.push({
-                                        date: payDate,
-                                        status: 'Completado',
-                                        amount: historyAmount,
-                                        method: studentIds.length > 1 ? 'Mercado Pago (Familiar)' : 'Mercado Pago',
-                                        transaction_id: String(paymentId),
-                                    });
-                                }
-                                const nextFicha = student.ficha && typeof student.ficha === 'object'
-                                    ? { ...student.ficha, enrollmentPaid: true }
-                                    : { enrollmentPaid: true };
-                                const paidExtra = await buildKodomoPaidFields(academiaId, { ...student, ficha: nextFicha }, payDate);
-                                const { data: upd } = await supabase
-                                    .from('students')
-                                    .update({
-                                        history,
-                                        ispaid: true,
-                                        lastpaymentdate: payDate,
-                                        lastpaymentmonth: paidExtra.lastpaymentmonth,
-                                        ...(paidExtra.scheduledclasses ? { scheduledclasses: paidExtra.scheduledclasses } : {}),
-                                        ficha: nextFicha,
-                                    })
-                                    .eq('id', student.id)
-                                    .eq('academia_id', academiaId)
-                                    .select(STUDENT_LIST_COLS)
-                                    .single();
-                                if (upd) updatedStudents.push(formatStudent(upd));
+                            for (const student of matchedStudents) {
+                                const applied = await applyConfirmedMpPaymentToStudent({
+                                    student,
+                                    academiaId,
+                                    acSlug,
+                                    payDate,
+                                    amount: historyAmount,
+                                    method: payMethod,
+                                    txId: String(paymentId),
+                                });
+                                if (applied.student) updatedStudents.push(formatStudent(applied.student));
                             }
                             confirmed = true;
                         }
@@ -3100,38 +3303,33 @@ app.get('/api/global-notice', async (req, res) => {
 // Función auxiliar para sincronizar transferencias de una sede específica
 async function syncTransferPaymentsForSede(sedeId) {
     try {
-        // Traer alumnos de esta sede
+        const { data: sedeMeta } = await supabase.from('sedes').select('id, academia_id').eq('id', Number(sedeId)).maybeSingle();
+        const academiaId = Number(sedeMeta?.academia_id || 0);
+        if (!academiaId) return { synced: 0, details: [] };
+
+        // Traer alumnos de esta sede (aislados por academia_id y sede_id)
         const { data: students, error: studErr } = await supabase
             .from('students')
-            .select('id, email, name, history, ispaid, lastpaymentdate, lastpaymentmonth')
+            .select(STUDENT_LIST_COLS)
+            .eq('academia_id', academiaId)
             .eq('sede_id', Number(sedeId));
         if (studErr) throw studErr;
 
         if (!students || students.length === 0) return { synced: 0, details: [] };
 
-        // Build email->students map
-        const emailToStudents = {};
-        students.forEach(s => {
-            if (s.email) {
-                const key = s.email.trim().toLowerCase();
-                if (!emailToStudents[key]) emailToStudents[key] = [];
-                emailToStudents[key].push(s);
-            }
-        });
-
         // Get MP payments
-        const { data: sedeMeta } = await supabase.from('sedes').select('id, academia_id').eq('id', Number(sedeId)).maybeSingle();
-        const mpClient = await getMPClientForSede(sedeId, sedeMeta?.academia_id);
+        const mpClient = await getMPClientForSede(sedeId, academiaId);
         if (!mpClient) {
             console.log(`[SYNC-SEDE-${sedeId}] Saltando sincronización: Mercado Pago no configurado para esta sede.`);
             return { synced: 0, details: [] };
         }
         const mpPayment = new Payment(mpClient);
         const since = new Date();
-        since.setDate(since.getDate() - 15);
+        since.setDate(since.getDate() - 35);
 
         const result = await mpPayment.search({
             options: {
+                status: 'approved',
                 range: 'date_created',
                 begin_date: since.toISOString(),
                 end_date: new Date().toISOString(),
@@ -3148,74 +3346,56 @@ async function syncTransferPaymentsForSede(sedeId) {
 
         let synced = 0;
         let details = [];
+        const studentMap = new Map(students.map((s) => [String(s.id), s]));
 
         for (const payment of payments) {
-            const payerEmail = payment.payer?.email?.toLowerCase();
-            const extRef = payment.external_reference;
-            const payDate = payment.date_created?.split('T')[0] || new Date().toISOString().split('T')[0];
-            const payMonth = payDate.substring(0, 7);
-            const amount = payment.transaction_amount;
+            const metaAcademy = Number(payment.metadata?.academia_id || 0);
+            if (metaAcademy && metaAcademy !== academiaId) continue;
+            const extRef = String(payment.external_reference || '').trim();
+            if (extRef.startsWith('event:') || payment.metadata?.type === 'event') continue;
+
+            const payerEmail = payment.payer?.email?.toLowerCase() || '';
+            const payDate = toChileDateString(payment.date_approved || payment.date_created);
+            const amount = Number(payment.transaction_amount || 0);
             const isTransfer = payment.operation_type === 'money_transfer';
 
-            // Try to match by external_reference first (checkout payments)
-            let matchedStudentIds = [];
-            if (extRef && !extRef.startsWith('money_transfer') && !extRef.includes('-')) {
-                matchedStudentIds = extRef.split(',').map(id => id.trim());
-            }
+            const currentList = Array.from(studentMap.values());
+            const { students: matchedStudents, acSlug } = await findStudentsForMpPayment({
+                externalRef: extRef,
+                payerEmail,
+                description: payment.description,
+                academiaId,
+                sedeId: Number(sedeId),
+                preloadedStudents: currentList,
+            });
 
-            // Then try by email (transfers)
-            if (matchedStudentIds.length === 0 && payerEmail) {
-                const matched = emailToStudents[payerEmail] || [];
-                matchedStudentIds = matched.map(s => s.id.toString());
-            }
+            if (matchedStudents.length === 0) continue;
 
-            // Search in description (glosa) for ID pattern
-            if (matchedStudentIds.length === 0 && payment.description) {
-                const idRegex = /\bID[:\s]*(\d+)\b/gi;
-                let match;
-                while ((match = idRegex.exec(payment.description)) !== null) {
-                    const potentialId = match[1];
-                    const numIdStr = Number(potentialId).toString();
-                    const found = students.find(s => s.id.toString() === numIdStr);
-                    if (found && !matchedStudentIds.includes(numIdStr)) {
-                        matchedStudentIds.push(numIdStr);
-                    }
-                }
-            }
+            const perStudentAmount = matchedStudents.length > 1 ? Math.round(amount / matchedStudents.length) : amount;
+            const payMethod = isTransfer
+                ? 'Transferencia MP'
+                : (matchedStudents.length > 1 ? 'Mercado Pago (Familiar)' : 'Mercado Pago');
 
-            if (matchedStudentIds.length === 0) continue;
-
-            const perStudentAmount = matchedStudentIds.length > 1 ? Math.round(amount / matchedStudentIds.length) : amount;
-
-            for (const sid of matchedStudentIds) {
-                const student = students.find(s => s.id.toString() === sid.toString());
-                if (!student) continue;
-
-                const history = Array.isArray(student.history) ? student.history : [];
-                const txId = payment.id.toString();
-
-                // Skip if already registered
-                if (history.some(h => h.transaction_id === txId)) continue;
-
-                history.push({
-                    date: payDate,
-                    status: 'Completado',
+            for (const student of matchedStudents) {
+                const latestLocal = studentMap.get(String(student.id)) || student;
+                const txId = String(payment.id);
+                const applied = await applyConfirmedMpPaymentToStudent({
+                    student: latestLocal,
+                    academiaId,
+                    acSlug,
+                    payDate,
                     amount: perStudentAmount,
-                    method: isTransfer ? 'Transferencia MP' : 'Mercado Pago',
-                    transaction_id: txId
+                    method: payMethod,
+                    txId,
                 });
 
-                const { error: upErr } = await supabase.from('students').update({
-                    history: history,
-                    ispaid: true,
-                    lastpaymentdate: payDate,
-                    lastpaymentmonth: payMonth
-                }).eq('id', student.id);
-
-                if (!upErr) {
-                    synced++;
-                    details.push({ name: student.name, amount: perStudentAmount, type: isTransfer ? 'transfer' : 'checkout', txId });
-                    console.log(`[SYNC-SEDE-${sedeId}] ✅ ${student.name} - $${perStudentAmount} (${isTransfer ? 'Transferencia' : 'Checkout'}) - TX: ${txId}`);
+                if (applied.updated && applied.student) {
+                    studentMap.set(String(student.id), applied.student);
+                    if (applied.addedTx) {
+                        synced++;
+                        details.push({ name: student.name, amount: perStudentAmount, type: isTransfer ? 'transfer' : 'checkout', txId });
+                        console.log(`[SYNC-SEDE-${sedeId}] ✅ ${student.name} (${student.id}) - $${perStudentAmount} (${isTransfer ? 'Transferencia' : 'Checkout'}) - TX: ${txId}`);
+                    }
                 }
             }
         }
@@ -3281,38 +3461,41 @@ app.post('/api/transfer-intent', async (req, res) => {
 async function repairInconsistentProfiles() {
     console.log('[REPAIR] Iniciando escaneo de perfiles inconsistentes...');
     try {
-        const { data: students, error } = await supabase.from('students').select('id, name, ispaid, history');
+        const [{ data: students, error }, { data: academies }] = await Promise.all([
+            supabase.from('students').select('id, academia_id, name, ispaid, plan, lastpaymentdate, lastpaymentmonth, history'),
+            supabase.from('academias').select('id, slug'),
+        ]);
         if (error) throw error;
 
-        const now = DateTime.now().setZone('America/Santiago');
-        const currentMonth = now.toFormat('yyyy-MM');
+        const slugById = new Map((academies || []).map((a) => [Number(a.id), String(a.slug || '').toLowerCase()]));
         let repairedCount = 0;
 
-        for (const student of students) {
-            const history = Array.isArray(student.history) ? student.history : [];
-            // Check if there is a completed payment in the current month
-            const hasRecentPayment = history.some(h => 
-                h.status === 'Completado' && 
-                h.date && h.date.startsWith(currentMonth)
-            );
+        for (const student of (students || [])) {
+            const latestDate = latestCompletedPaymentDate(student.history);
+            if (!latestDate) continue;
 
-            // If they paid this month but are marked as unpaid, FIX THEM
-            if (hasRecentPayment && student.ispaid === false) {
-                console.log(`[REPAIR] 🔧 Reparando perfil de ${student.name} (ID: ${student.id}) - Tenía pago en ${currentMonth} pero estaba como No Pagado.`);
-                
-                // Find the latest payment date in history to use as lastpaymentdate
-                const sortedHistory = [...history].sort((a, b) => b.date.localeCompare(a.date));
-                const lastPay = sortedHistory.find(h => h.status === 'Completado');
-                
-                if (lastPay) {
-                    const { error: updErr } = await supabase.from('students').update({
-                        ispaid: true,
-                        lastpaymentdate: lastPay.date,
-                        lastpaymentmonth: lastPay.date.substring(0, 7)
-                    }).eq('id', student.id);
-                    
-                    if (!updErr) repairedCount++;
-                }
+            const acSlug = slugById.get(Number(student.academia_id)) || '';
+            const stillValid = isPaymentDateStillValid(latestDate, acSlug, student.plan);
+            const prevDate = typeof student.lastpaymentdate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(student.lastpaymentdate)
+                ? student.lastpaymentdate.slice(0, 10)
+                : null;
+
+            const needsDateHeal = !prevDate || latestDate > prevDate;
+            const needsPaidHeal = stillValid && student.ispaid === false;
+
+            if (needsPaidHeal || (student.ispaid === true && needsDateHeal)) {
+                console.log(`[REPAIR] 🔧 Reparando perfil de ${student.name} (ID: ${student.id}) - Último pago en historial: ${latestDate} (ispaid=${student.ispaid}, lastpaymentdate=${student.lastpaymentdate || 'null'}).`);
+                const bestDate = (!prevDate || latestDate >= prevDate) ? latestDate : prevDate;
+                const nextMonth = bestDate.slice(0, 7);
+                const bestMonth = (!student.lastpaymentmonth || nextMonth >= student.lastpaymentmonth) ? nextMonth : student.lastpaymentmonth;
+
+                const { error: updErr } = await supabase.from('students').update({
+                    ...(needsPaidHeal ? { ispaid: true } : {}),
+                    lastpaymentdate: bestDate,
+                    lastpaymentmonth: bestMonth
+                }).eq('id', student.id);
+
+                if (!updErr) repairedCount++;
             }
         }
 
@@ -3465,50 +3648,54 @@ async function expireOldPayments() {
     console.log('[EXPIRATION] Verificando vencimientos de mensualidades y ciclos...');
     try {
         const [{ data: students, error }, { data: academies }] = await Promise.all([
-            supabase.from('students').select('id, academia_id, ispaid, plan, lastpaymentdate, lastpaymentmonth, name'),
+            supabase.from('students').select('id, academia_id, ispaid, plan, lastpaymentdate, lastpaymentmonth, history, name').eq('ispaid', true),
             supabase.from('academias').select('id, slug'),
         ]);
         if (error) throw error;
 
         const slugById = new Map((academies || []).map((a) => [Number(a.id), String(a.slug || '').toLowerCase()]));
-        const now = new Date();
-        const currentMonth = now.toISOString().substring(0, 7); // "2026-07"
+        const nowChile = DateTime.now().setZone('America/Santiago').startOf('day');
+        const currentMonth = nowChile.toFormat('yyyy-MM');
         let expiredCount = 0;
 
-        for (const s of students) {
-            if (s.lastpaymentdate && s.ispaid === true) {
-                const acSlug = slugById.get(Number(s.academia_id)) || '';
-                const isKodomo = isKodomoAcademySlug(acSlug);
-                const planLower = String(s.plan || '').trim().toLowerCase();
+        for (const s of (students || [])) {
+            if (s.ispaid !== true) continue;
+            const acSlug = slugById.get(Number(s.academia_id)) || '';
+            const isKodomo = isKodomoAcademySlug(acSlug);
 
-                // Si el alumno tiene pagos adelantados (lastpaymentmonth > mes actual) y NO es pack verano/individual, NO expirar
-                if (!isKodomo && s.lastpaymentmonth && s.lastpaymentmonth > currentMonth) {
-                    console.log(`[EXPIRATION] ✅ ${s.name} — Pago adelantado hasta ${s.lastpaymentmonth}. No se expira.`);
-                    continue;
-                }
+            // Auto-sanar lastpaymentdate si history tiene un pago completado más reciente (evita falsas expiraciones)
+            const histLatest = latestCompletedPaymentDate(s.history);
+            const rawLast = typeof s.lastpaymentdate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(s.lastpaymentdate)
+                ? s.lastpaymentdate.slice(0, 10)
+                : null;
+            const effectiveDate = (!rawLast || (histLatest && histLatest > rawLast)) ? histLatest : rawLast;
 
-                // Vigencia según plan:
-                // - Escuela de Verano ($60.000 · 2 meses / 16 clases): 60 días
-                // - Clase individual ($7.000) en Kodomo: 7 días
-                // - Mensualidad Kodomo ($35.000): 30 días desde el primer pago
-                // - Resto de academias: regla estándar de 28 días
-                let validDays = 28;
-                if (planLower === 'verano') {
-                    validDays = 60;
-                } else if (isKodomo && !isCohortPlan(planLower)) {
-                    validDays = 7;
-                } else if (isKodomo) {
-                    validDays = 30;
-                }
+            if (!effectiveDate) continue;
 
-                const pDate = new Date(s.lastpaymentdate);
-                pDate.setDate(pDate.getDate() + validDays);
-                if (now > pDate) {
-                    console.log(`[EXPIRATION] 🔴 Expirando pago de ${s.name} (ID: ${s.id}, plan: ${s.plan || '-'}, ${validDays}d). Último pago: ${s.lastpaymentdate}`);
-                    const expPatch = isKodomo ? { ispaid: false, scheduledclasses: [] } : { ispaid: false };
-                    await supabase.from('students').update(expPatch).eq('id', s.id);
-                    expiredCount++;
-                }
+            if (histLatest && (!rawLast || histLatest > rawLast)) {
+                const nextMonth = effectiveDate.slice(0, 7);
+                const bestMonth = (!s.lastpaymentmonth || nextMonth >= s.lastpaymentmonth) ? nextMonth : s.lastpaymentmonth;
+                await supabase.from('students').update({ lastpaymentdate: effectiveDate, lastpaymentmonth: bestMonth }).eq('id', s.id);
+            }
+
+            // Si el alumno tiene pagos adelantados (lastpaymentmonth > mes actual) y NO es Kodomo, NO expirar
+            if (!isKodomo && s.lastpaymentmonth && s.lastpaymentmonth > currentMonth) {
+                console.log(`[EXPIRATION] ✅ ${s.name} — Pago adelantado hasta ${s.lastpaymentmonth}. No se expira.`);
+                continue;
+            }
+
+            // Vigencia según plan:
+            // - Escuela de Verano ($60.000 · 2 meses / 16 clases): 60 días
+            // - Clase individual ($7.000) en Kodomo: 7 días
+            // - Mensualidad Kodomo ($35.000): 30 días desde el primer pago
+            // - Resto de academias: regla estándar de 28 días
+            const validDays = validDaysForStudent(acSlug, s.plan);
+            const payDt = DateTime.fromISO(effectiveDate, { zone: 'America/Santiago' }).startOf('day');
+            if (payDt.isValid && nowChile > payDt.plus({ days: validDays })) {
+                console.log(`[EXPIRATION] 🔴 Expirando pago de ${s.name} (ID: ${s.id}, plan: ${s.plan || '-'}, ${validDays}d). Último pago: ${effectiveDate}`);
+                const expPatch = isKodomo ? { ispaid: false, scheduledclasses: [] } : { ispaid: false };
+                await supabase.from('students').update(expPatch).eq('id', s.id);
+                expiredCount++;
             }
         }
         if (expiredCount > 0) {

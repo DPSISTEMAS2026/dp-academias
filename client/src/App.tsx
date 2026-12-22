@@ -4936,6 +4936,7 @@ const App: React.FC = () => {
                 students={students}
                 slots={classSlots}
                 activeSedeId={activeSedeId}
+                academySlug={publicAcademy?.slug}
                 academyStudentCount={academyStudentCount}
                 studentSoftCap={studentSoftCap}
                 onOpenStudent={setSelectedStudent}

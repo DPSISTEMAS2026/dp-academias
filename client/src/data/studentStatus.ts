@@ -46,16 +46,15 @@ export function getStudentBillingStatus(
   referenceDate: string | null;
 } {
   const lastPay = getLastPaymentIso(student);
-  const referenceDate = lastPay || (student.joinDate ? String(student.joinDate).slice(0, 10) : null);
-  const days = daysSinceIso(referenceDate);
+  const days = daysSinceIso(lastPay);
 
   if (student.isPaid) {
-    return { state: 'PAID', daysWithoutPayment: 0, referenceDate };
+    return { state: 'PAID', daysWithoutPayment: 0, referenceDate: lastPay };
   }
   if (days !== null && days >= inactiveDays) {
-    return { state: 'INACTIVE', daysWithoutPayment: days, referenceDate };
+    return { state: 'INACTIVE', daysWithoutPayment: days, referenceDate: lastPay };
   }
-  return { state: 'PENDING', daysWithoutPayment: days, referenceDate };
+  return { state: 'PENDING', daysWithoutPayment: days, referenceDate: lastPay };
 }
 
 export function isEligibleForMonthlyReminder(

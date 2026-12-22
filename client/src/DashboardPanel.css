@@ -1,4 +1,4 @@
-﻿.dash-wrap {
+.dash-wrap {
   display: flex;
   flex-direction: column;
   gap: 1.1rem;
@@ -130,6 +130,29 @@
   color: #b91c1c;
 }
 .dash-row em.ok { color: var(--logo-green, #006970); }
+.dash-row em.dash-bday-day {
+  color: var(--panel-muted, #64748b);
+  text-transform: capitalize;
+  letter-spacing: 0.01em;
+}
+.dash-row em.dash-bday-today {
+  background: var(--logo-green-soft, rgba(5, 168, 106, 0.14));
+  color: var(--logo-green, #05A86A);
+  padding: 0.24rem 0.62rem;
+  border-radius: 999px;
+}
+
+.dash-bday-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.72rem;
+  border-radius: 999px;
+  background: var(--logo-green-soft, rgba(5, 168, 106, 0.12));
+  color: var(--logo-green, #05A86A);
+  font-size: 0.78rem;
+  font-weight: 800;
+}
 
 .dash-time {
   display: flex;

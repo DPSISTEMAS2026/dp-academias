@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Award, Calendar, Clock, CreditCard, Users } from 'lucide-react';
+import { Award, Cake, Calendar, Clock, CreditCard, Users } from 'lucide-react';
 import type { Belt, ClassSlot, Student } from './types';
 import { chileWeekday } from './data/attendance';
 import { getStudentBillingStatus, INACTIVE_DAYS_THRESHOLD } from './data/studentStatus';
@@ -12,6 +12,7 @@ type Props = {
   students: Student[];
   slots: ClassSlot[];
   activeSedeId: number | null;
+  academySlug?: string;
   academyStudentCount?: number;
   studentSoftCap?: number;
   onOpenStudent: (student: Student) => void;
@@ -49,7 +50,71 @@ function upcomingBirthdays(students: Student[]) {
     .slice(0, 4);
 }
 
-export default function DashboardPanel({ students, slots, activeSedeId, academyStudentCount, studentSoftCap, onOpenStudent, onGo }: Props) {
+function weeklyBirthdays(students: Student[]) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Santiago',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const y = Number(parts.find((p) => p.type === 'year')?.value);
+  const m = Number(parts.find((p) => p.type === 'month')?.value) - 1;
+  const d = Number(parts.find((p) => p.type === 'day')?.value);
+  const today = new Date(y, m, d);
+  const dow = today.getDay() || 7; // 1=Lun .. 7=Dom
+  const monday = new Date(y, m, d - (dow - 1));
+  const sunday = new Date(y, m, d + (7 - dow));
+
+  const results: {
+    student: Student;
+    date: Date;
+    isToday: boolean;
+    turningAge: number | null;
+    dayLabel: string;
+  }[] = [];
+
+  for (const s of students) {
+    if (!s.birthDate) continue;
+    const bp = String(s.birthDate).trim().slice(0, 10).split('-').map(Number);
+    if (bp.length !== 3 || !bp[1] || !bp[2]) continue;
+    const [bYear, bMonth, bDay] = bp;
+
+    // Probar año del lunes y año del domingo (cubre semanas que cruzan fin de año ej. 29 dic - 4 ene)
+    const yearsToTest = monday.getFullYear() === sunday.getFullYear()
+      ? [monday.getFullYear()]
+      : [monday.getFullYear(), sunday.getFullYear()];
+
+    let matchDate: Date | null = null;
+    for (const yr of yearsToTest) {
+      const cand = new Date(yr, bMonth - 1, bDay);
+      if (cand >= monday && cand <= sunday) {
+        matchDate = cand;
+        break;
+      }
+    }
+    if (!matchDate) continue;
+
+    const isToday =
+      matchDate.getFullYear() === today.getFullYear() &&
+      matchDate.getMonth() === today.getMonth() &&
+      matchDate.getDate() === today.getDate();
+    const turningAge = bYear > 1900 ? matchDate.getFullYear() - bYear : null;
+    const dayLabel = isToday
+      ? 'Hoy'
+      : matchDate.toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'short' });
+
+    results.push({ student: s, date: matchDate, isToday, turningAge, dayLabel });
+  }
+
+  return results.sort((a, b) => {
+    if (a.isToday && !b.isToday) return -1;
+    if (!a.isToday && b.isToday) return 1;
+    return a.date.getTime() - b.date.getTime();
+  });
+}
+
+export default function DashboardPanel({ students, slots, activeSedeId, academySlug, academyStudentCount, studentSoftCap, onOpenStudent, onGo }: Props) {
+  const isRanas = String(academySlug || '').toLowerCase().startsWith('ranas');
   const paid = students.filter((s) => getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === 'PAID').length;
   const pending = students.filter((s) => getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === 'PENDING');
   const todayName = chileWeekday();
@@ -60,6 +125,7 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
       .sort((a, b) => String(a.startTime).localeCompare(String(b.startTime)));
   }, [slots, todayName, activeSedeId]);
   const births = upcomingBirthdays(students);
+  const weekBirths = useMemo(() => (isRanas ? weeklyBirthdays(students) : []), [students, isRanas]);
   const maxBelt = Math.max(1, ...BELTS.map((b) => students.filter((s) => s.belt === b.id).length));
 
   const [tab, setTab] = useState<'hoy' | 'pagos' | 'academia'>('hoy');
@@ -90,6 +156,41 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
           <span>Clases hoy</span>
         </button>
       </div>
+
+      {isRanas && (
+        <section className="dp-card dash-bday-card">
+          <div className="dp-head">
+            <div>
+              <div className="dp-kicker">Cumpleaños</div>
+              <h2>Esta semana</h2>
+            </div>
+            <span className="dash-bday-count">
+              <Cake size={14} /> {weekBirths.length}
+            </span>
+          </div>
+          {weekBirths.length === 0 ? (
+            <div className="dash-empty">No hay cumpleaños esta semana.</div>
+          ) : (
+            <div>
+              {weekBirths.map((row) => (
+                <button key={row.student.id} type="button" className="dash-row" onClick={() => onOpenStudent(row.student)}>
+                  <div className="dash-ava"><img src={avatarSrc(row.student.avatar)} alt="" /></div>
+                  <div className="dash-who">
+                    <strong>{row.student.name}</strong>
+                    <span>
+                      {BELTS.find((b) => b.id === row.student.belt)?.label || row.student.belt}
+                      {row.turningAge ? ` · Cumple ${row.turningAge} años` : ''}
+                    </span>
+                  </div>
+                  <em className={row.isToday ? 'ok dash-bday-today' : 'dash-bday-day'}>
+                    {row.isToday ? '🎂 Hoy' : row.dayLabel}
+                  </em>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       <section className="dp-card">
         <div className="dp-head">

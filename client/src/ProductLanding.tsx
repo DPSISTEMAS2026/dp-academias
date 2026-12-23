@@ -3,6 +3,7 @@ import {
   ArrowRight,
   ChevronLeft,
   ChevronRight,
+  Smartphone,
 } from 'lucide-react';
 import { BRAND, whatsappHref, appPath } from './brand';
 import { MpLogo } from './MpLogo';
@@ -110,9 +111,18 @@ const PULSE_ITEMS = [
     title: 'Cobros y pagos automáticos',
     line: 'Mercado Pago directo a tu cuenta, suscripciones, becas y control de inactivos.',
   },
+  {
+    id: 'app-movil',
+    tab: 'App móvil',
+    stat: 'APP',
+    title: 'Disponible en Play Store',
+    line: 'Aplicación móvil de DP Academias disponible en Google Play y próximamente en App Store.',
+  },
 ] as const;
 
 const TICKER_WORDS = [
+  'App en Play Store',
+  'Próximamente App Store',
   'Jiu-Jitsu',
   'Boxeo',
   'MMA',
@@ -122,7 +132,6 @@ const TICKER_WORDS = [
   'Yoga',
   'Danza',
   'Mercado Pago',
-  'Pagos automáticos',
   'Asistencia QR',
   'Web propia',
 ] as const;
@@ -224,6 +233,13 @@ function PlatformProofSection() {
             </button>
           );
         })}
+      </div>
+
+      <div className="dp-pulse-app-strip">
+        <Smartphone size={16} />
+        <span>
+          <strong>App DP Academias</strong> disponible en Google Play · <em>Próximamente en App Store</em>
+        </span>
       </div>
 
       <div className="dp-pulse-marquee" aria-hidden="true">
@@ -560,27 +576,24 @@ export default function ProductLanding({ onEnter, apiUrl }: Props) {
 
       <FounderPlanSection onLogin={onEnter} />
 
-      {/* SECCIÓN DE APOYO A LA COMUNIDAD + FORMULARIO DE CONTACTO — IDENTIDAD DP SISTEMAS */}
+      {/* SECCIÓN DE APOYO A LA COMUNIDAD + FORMULARIO COMPACTO — IDENTIDAD DP SISTEMAS */}
       <section className="dp-section dp-community" id="compromiso" aria-labelledby="dp-community-title">
-        <div className="dp-community-split">
+        <div className="dp-community-wrap">
           <div className="dp-community-copy">
             <span className="dp-kicker">Apoyo a la comunidad</span>
             <h2 id="dp-community-title">
-              También estamos <span>emprendiendo.</span>
+              Conocemos lo que es <span>emprender.</span>
             </h2>
             <p className="dp-community-lead">
-              En DP Sistemas sabemos lo que significa empezar un proyecto, conseguir los primeros alumnos y asumir los gastos iniciales. Nosotros también estamos recorriendo ese camino.
+              En DP Sistemas también recorrimos ese camino: sabemos lo que significa empezar un proyecto, conseguir los primeros alumnos y asumir los gastos iniciales.
             </p>
             <p className="dp-community-sublead">
-              Si estás comenzando tu academia o formas parte de una organización sin fines de lucro, podemos darte acceso gratuito a la plataforma o evaluar juntos la mejor forma de apoyarte hasta que puedas financiarla.
-            </p>
-            <p className="dp-community-mail">
-              También puedes escribirnos directo a <a href={`mailto:${BRAND.email}`}>{BRAND.email}</a>
+              Si estás dando tus primeros pasos o formas parte de una organización sin fines de lucro, podemos darte acceso gratuito a la plataforma o evaluar juntos cómo apoyarte hasta que puedas financiarla.
             </p>
           </div>
 
           <form className="dp-community-form" onSubmit={handleProjectSubmit}>
-            <div className="dp-cf-row">
+            <div className="dp-cf-grid">
               <label className="dp-cf-field">
                 <span>Nombre y academia u organización</span>
                 <input
@@ -591,6 +604,7 @@ export default function ProductLanding({ onEnter, apiUrl }: Props) {
                   placeholder="Ej. Escuela de Judo Tomé"
                 />
               </label>
+
               <label className="dp-cf-field">
                 <span>Correo o WhatsApp</span>
                 <input
@@ -601,61 +615,44 @@ export default function ProductLanding({ onEnter, apiUrl }: Props) {
                   placeholder="Ej. +56 9 1234 5678"
                 />
               </label>
-            </div>
 
-            <div className="dp-cf-field">
-              <span>¿En qué etapa estás?</span>
-              <div className="dp-cf-types" role="radiogroup" aria-label="Tipo de proyecto">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={projectType === 'iniciando'}
-                  className={`dp-cf-type${projectType === 'iniciando' ? ' is-on' : ''}`}
-                  onClick={() => setProjectType('iniciando')}
+              <label className="dp-cf-field">
+                <span>Tipo de proyecto</span>
+                <select
+                  value={projectType}
+                  onChange={(e) => setProjectType(e.target.value as 'iniciando' | 'ong' | 'demo')}
                 >
-                  Estoy comenzando
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={projectType === 'ong'}
-                  className={`dp-cf-type${projectType === 'ong' ? ' is-on' : ''}`}
-                  onClick={() => setProjectType('ong')}
-                >
-                  Sin fines de lucro
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={projectType === 'demo'}
-                  className={`dp-cf-type${projectType === 'demo' ? ' is-on' : ''}`}
-                  onClick={() => setProjectType('demo')}
-                >
-                  Quiero un demo
-                </button>
-              </div>
+                  <option value="iniciando">Estoy comenzando mi academia</option>
+                  <option value="ong">Organización sin fines de lucro</option>
+                  <option value="demo">Quiero conocer el demo</option>
+                </select>
+              </label>
             </div>
 
             <label className="dp-cf-field">
-              <span>Cuéntanos brevemente tu historia</span>
+              <span>Cuéntanos brevemente tu proyecto</span>
               <textarea
-                rows={3}
+                rows={2}
                 value={projectStory}
                 onChange={(e) => { setProjectStory(e.target.value); setProjectSent(false); }}
-                placeholder="Disciplina, ciudad, cuántos alumnos tienes o cómo te podemos ayudar..."
+                placeholder="Disciplina, ciudad, cuántos alumnos tienes o cómo te podemos apoyar..."
               />
             </label>
 
-            <div className="dp-cf-actions">
+            <div className="dp-cf-footer">
               <button type="submit" className="dp-btn dp-btn-solid dp-btn-lg">
                 Cuéntanos sobre tu proyecto <ArrowRight size={17} />
               </button>
-              {projectSent ? (
-                <p className="dp-cf-sent">
-                  Abrimos WhatsApp con tu mensaje listo para enviar.
-                </p>
-              ) : null}
+              <span className="dp-cf-direct">
+                o escríbenos directo a <a href={`mailto:${BRAND.email}`}>{BRAND.email}</a>
+              </span>
             </div>
+
+            {projectSent ? (
+              <p className="dp-cf-sent">
+                Abrimos WhatsApp con tu mensaje listo para enviar.
+              </p>
+            ) : null}
           </form>
         </div>
       </section>

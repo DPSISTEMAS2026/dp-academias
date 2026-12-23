@@ -151,7 +151,6 @@ import { calculateIBJJFCategory } from './data/ibjjf';
 import BeltPath from './BeltPath';
 import { DEMO_LOCK, demoAlert } from './demo';
 import ModuleBoundary from './ModuleBoundary';
-import DemoGuide from './DemoGuide.tsx';
 
 // Este origen (localhost:5173) corrió antes la app de Ranas. Sin esto,
 // localStorage restaura alumnos, fotos y sesión de esa academia.
@@ -464,8 +463,8 @@ const App: React.FC = () => {
 
   const tenantAvatarFallback =
     isTenantAcademy(publicAcademy) && publicAcademy.slug !== 'dpdemo'
-      ? (academyLogoSrc(publicAcademy, API_URL) || BRAND.mascotAvatar)
-      : BRAND.mascotAvatar;
+      ? (academyLogoSrc(publicAcademy, API_URL) || BRAND.logoMark)
+      : BRAND.logoMark;
 
   const studentPhoto = (student?: { avatar?: string | null } | null) => {
     const raw = student?.avatar;
@@ -4636,18 +4635,6 @@ const App: React.FC = () => {
             <div style={{ color: '#fff', fontWeight: 800 }}>{photoLightboxStudent.name}</div>
           </div>
         )}
-        {publicAcademy?.slug === 'dpdemo' && (
-          <ModuleBoundary name="guia-alumno">
-          <DemoGuide
-            mode="student"
-            moduleId={activeTab}
-            onGo={(tab) => {
-              if (tab === 'access') setShowStudentAccess(true);
-              else setActiveTab(tab as any);
-            }}
-          />
-          </ModuleBoundary>
-        )}
       </motion.div>
     );
   }
@@ -7072,11 +7059,6 @@ const App: React.FC = () => {
         )}
         
       </AnimatePresence>
-      {publicAcademy?.slug === 'dpdemo' && (
-        <ModuleBoundary name="guia">
-          <DemoGuide mode="admin" moduleId={activeTab} onGo={(tab) => { setActiveTab(tab as any); setIsMobileMenuOpen(false); }} />
-        </ModuleBoundary>
-      )}
     </motion.div>
   );
 };

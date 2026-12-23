@@ -77,8 +77,10 @@
 }
 
 .dp-plan-layout {
+  max-width: 780px;
+  margin: 0 auto;
   display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(260px, 0.88fr);
+  grid-template-columns: 1fr;
   gap: 1.35rem;
   align-items: stretch;
 }

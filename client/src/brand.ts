@@ -73,8 +73,8 @@ export function studentWhatsappHref(
 }
 
 export function avatarSrc(avatar?: string | null, apiUrl = '') {
-  if (!avatar || avatar === BRAND.mascot || avatar.endsWith('mascota-dp.png')) return BRAND.mascotAvatar;
-  if (avatar.startsWith('http') || avatar.startsWith('data:') || avatar.includes('/mascota') || avatar.includes('/logo') || avatar.startsWith('/academies/')) return avatar;
+  if (!avatar || avatar === BRAND.mascot || avatar.endsWith('mascota-dp.png') || avatar.includes('mascota-dp')) return BRAND.logoMark;
+  if (avatar.startsWith('http') || avatar.startsWith('data:') || avatar.includes('/logo') || avatar.startsWith('/academies/')) return avatar;
   return apiUrl ? `${apiUrl}${avatar}` : avatar;
 }
 

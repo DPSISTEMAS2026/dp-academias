@@ -17,7 +17,6 @@ import {
   FOUNDER_CYCLES,
   cycleBadge,
   formatClp,
-  founderConsultMessage,
   founderPlanEnabled,
   founderPlanPrices,
   type BillingCycle,
@@ -188,26 +187,6 @@ export default function FounderPlanSection({ onLogin }: Props) {
               Los valores no incluyen IVA. El precio publicado se aplica durante los primeros 12 meses desde la activación. Posteriormente se cobra el valor de renovación correspondiente a la modalidad seleccionada. Los planes semestral y anual se pagan anticipadamente para acceder al descuento.
             </p>
           </article>
-
-          <aside className="dp-plan-soon">
-            <div className="dp-kicker">Próximamente</div>
-            <h3>Nuevas soluciones para academias en crecimiento</h3>
-            <p>
-              Estamos preparando nuevas alternativas para academias con múltiples sedes, equipos más grandes e integraciones especiales.
-            </p>
-            <div className="dp-soon-mascot">
-              <p className="dp-soon-bubble">¿Tu academia necesita algo diferente? Conversemos.</p>
-              <img src={BRAND.mascotGuide} alt="Mascota de DP Sistemas" />
-            </div>
-            <a
-              className="dp-btn dp-btn-solid"
-              href={whatsappHref(founderConsultMessage)}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Consultar una solución
-            </a>
-          </aside>
         </div>
       </div>
     </section>

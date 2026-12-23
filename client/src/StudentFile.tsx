@@ -261,9 +261,9 @@ export default function StudentFile({
         <div className="sf-hero">
           <button type="button" className="sf-photo" onClick={onViewPhoto} title="Ver foto">
             <img
-              src={avatarUrl || BRAND.mascotAvatar}
+              src={avatarUrl || BRAND.logoMark}
               alt={draft.name}
-              onError={(e) => { e.currentTarget.src = BRAND.mascotAvatar; }}
+              onError={(e) => { e.currentTarget.src = BRAND.logoMark; }}
             />
           </button>
           <div className="sf-hero-copy">

@@ -261,26 +261,61 @@ type Props = {
   apiUrl?: string;
 };
 
+const LOOP_SLIDES: readonly HeroSlide[] = [
+  HERO_SLIDES[HERO_SLIDES.length - 1],
+  ...HERO_SLIDES,
+  HERO_SLIDES[0],
+];
+
+const PANO_WAVE_PATH = Array.from({ length: LOOP_SLIDES.length }, (_, i) => {
+  const x0 = i * 1000;
+  return `${i === 0 ? 'M0,170 ' : ''}C${x0 + 333},82 ${x0 + 667},258 ${x0 + 1000},170`;
+}).join(' ');
+
+const PANO_SOFT_PATH = Array.from({ length: LOOP_SLIDES.length }, (_, i) => {
+  const x0 = i * 1000;
+  return `${i === 0 ? 'M0,188 ' : ''}C${x0 + 333},100 ${x0 + 667},276 ${x0 + 1000},188`;
+}).join(' ');
+
 export default function ProductLanding({ onEnter, apiUrl }: Props) {
-  const [slideIdx, setSlideIdx] = useState(0);
+  const slideCount = HERO_SLIDES.length;
+  const [trackIdx, setTrackIdx] = useState(1);
   const [paused, setPaused] = useState(false);
   const [viewportW, setViewportW] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1440));
   const viewportRef = useRef<HTMLElement | null>(null);
-  const trackX = useMotionValue(0);
+  const trackX = useMotionValue(typeof window !== 'undefined' ? -window.innerWidth : -1440);
   const dragStartX = useRef(0);
+  const skipNextAnimRef = useRef(true);
+  const trackIdxRef = useRef(1);
+  trackIdxRef.current = trackIdx;
+  const realSlideIdx = ((trackIdx - 1) % slideCount + slideCount) % slideCount;
   const [projectName, setProjectName] = useState('');
   const [projectContact, setProjectContact] = useState('');
   const [projectType, setProjectType] = useState<'iniciando' | 'ong' | 'demo'>('iniciando');
   const [projectStory, setProjectStory] = useState('');
   const [projectSent, setProjectSent] = useState(false);
 
-  const goTo = useCallback((nextIdx: number) => {
-    setSlideIdx(((nextIdx % HERO_SLIDES.length) + HERO_SLIDES.length) % HERO_SLIDES.length);
-  }, []);
+  const goTo = useCallback((nextRealIdx: number) => {
+    const normalized = ((nextRealIdx % slideCount) + slideCount) % slideCount;
+    setTrackIdx(normalized + 1);
+  }, [slideCount]);
 
   const stepSlide = useCallback((delta: number) => {
-    setSlideIdx((cur) => (cur + delta + HERO_SLIDES.length) % HERO_SLIDES.length);
-  }, []);
+    setTrackIdx((cur) => {
+      if (delta > 0) {
+        if (cur >= slideCount + 1) {
+          trackX.set(-viewportW);
+          return 2;
+        }
+        return cur + 1;
+      }
+      if (cur <= 0) {
+        trackX.set(-slideCount * viewportW);
+        return slideCount - 1;
+      }
+      return cur - 1;
+    });
+  }, [slideCount, trackX, viewportW]);
 
   useEffect(() => {
     document.documentElement.classList.add('dp-on-landing');
@@ -301,24 +336,40 @@ export default function ProductLanding({ onEnter, apiUrl }: Props) {
     if (!el) return;
     const syncWidth = () => {
       const w = el.clientWidth || window.innerWidth;
+      skipNextAnimRef.current = true;
       setViewportW(w);
+      trackX.set(-trackIdxRef.current * w);
     };
     syncWidth();
     const ro = new ResizeObserver(syncWidth);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [trackX]);
 
   useEffect(() => {
-    const target = -slideIdx * viewportW;
+    const target = -trackIdx * viewportW;
+    if (skipNextAnimRef.current) {
+      skipNextAnimRef.current = false;
+      trackX.set(target);
+      return;
+    }
     const ctrl = animate(trackX, target, {
-      type: 'spring',
-      stiffness: 185,
-      damping: 28,
-      mass: 0.92,
+      duration: 0.62,
+      ease: [0.22, 1, 0.36, 1],
+      onComplete: () => {
+        if (trackIdx === slideCount + 1) {
+          skipNextAnimRef.current = true;
+          trackX.set(-viewportW);
+          setTrackIdx(1);
+        } else if (trackIdx === 0) {
+          skipNextAnimRef.current = true;
+          trackX.set(-slideCount * viewportW);
+          setTrackIdx(slideCount);
+        }
+      },
     });
     return () => ctrl.stop();
-  }, [slideIdx, viewportW, trackX]);
+  }, [trackIdx, viewportW, trackX, slideCount]);
 
   useEffect(() => {
     if (paused) return;
@@ -330,34 +381,45 @@ export default function ProductLanding({ onEnter, apiUrl }: Props) {
 
   const handlePanStart = () => {
     setPaused(true);
+    let cur = trackIdxRef.current;
+    if (cur === slideCount + 1) {
+      skipNextAnimRef.current = true;
+      cur = 1;
+      trackX.set(-viewportW);
+      setTrackIdx(1);
+    } else if (cur === 0) {
+      skipNextAnimRef.current = true;
+      cur = slideCount;
+      trackX.set(-slideCount * viewportW);
+      setTrackIdx(slideCount);
+    }
     dragStartX.current = trackX.get();
   };
 
   const handlePan = (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
-    const minX = -(HERO_SLIDES.length - 1) * viewportW;
+    const minX = -(LOOP_SLIDES.length - 1) * viewportW;
     const raw = dragStartX.current + info.offset.x;
-    // Soft rubberband resistance at very first/last edge
-    const clamped =
-      raw > 0 ? raw * 0.25 : raw < minX ? minX + (raw - minX) * 0.25 : raw;
+    const clamped = Math.max(minX, Math.min(0, raw));
     trackX.set(clamped);
   };
 
   const handlePanEnd = (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
     const threshold = Math.min(90, viewportW * 0.14);
-    let next = slideIdx;
+    const cur = trackIdxRef.current;
+    let next = cur;
     if (info.offset.x < -threshold || info.velocity.x < -380) {
-      next = Math.min(HERO_SLIDES.length - 1, slideIdx + 1);
+      next = Math.min(LOOP_SLIDES.length - 1, cur + 1);
     } else if (info.offset.x > threshold || info.velocity.x > 380) {
-      next = Math.max(0, slideIdx - 1);
+      next = Math.max(0, cur - 1);
     }
-    setSlideIdx(next);
-    // Ensure spring snaps back even if slideIdx didn't change
-    animate(trackX, -next * viewportW, {
-      type: 'spring',
-      stiffness: 210,
-      damping: 29,
-      mass: 0.9,
-    });
+    if (next !== cur) {
+      setTrackIdx(next);
+    } else {
+      animate(trackX, -cur * viewportW, {
+        duration: 0.42,
+        ease: [0.22, 1, 0.36, 1],
+      });
+    }
     setPaused(false);
   };
 
@@ -428,29 +490,25 @@ export default function ProductLanding({ onEnter, apiUrl }: Props) {
 
         <motion.div
           className="dp-pano-world"
-          style={{ x: trackX, width: `${HERO_SLIDES.length * 100}%` }}
+          style={{ x: trackX, width: `${LOOP_SLIDES.length * 100}%` }}
           onPanStart={handlePanStart}
           onPan={handlePan}
           onPanEnd={handlePanEnd}
         >
           <div className="dp-pano-backdrop" aria-hidden="true" />
 
-          {/* Cinta panorámica continua cruzando los 7 tramos sin cortes */}
+          {/* Cinta panorámica periódica sin cortes (bucle infinito real) */}
           <svg
             className="dp-pano-svg"
-            viewBox="0 0 7000 320"
+            viewBox={`0 0 ${LOOP_SLIDES.length * 1000} 320`}
             preserveAspectRatio="none"
             aria-hidden="true"
           >
             <defs>
               <linearGradient id="dpPanoRibbonGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#008090" stopOpacity="0.88" />
-                <stop offset="18%" stopColor="#26b8c4" stopOpacity="0.7" />
-                <stop offset="36%" stopColor="#f5a623" stopOpacity="0.58" />
-                <stop offset="54%" stopColor="#008090" stopOpacity="0.86" />
-                <stop offset="72%" stopColor="#1ea896" stopOpacity="0.76" />
-                <stop offset="88%" stopColor="#26b8c4" stopOpacity="0.74" />
-                <stop offset="100%" stopColor="#f5a623" stopOpacity="0.62" />
+                <stop offset="0%" stopColor="#008090" stopOpacity="0.86" />
+                <stop offset="50%" stopColor="#1fa6b2" stopOpacity="0.78" />
+                <stop offset="100%" stopColor="#008090" stopOpacity="0.86" />
               </linearGradient>
               <linearGradient id="dpPanoPulseGrad" x1="0%" y1="0%" x2="100%" y2="0%">
                 <stop offset="0%" stopColor="#ffffff" stopOpacity="0.85" />
@@ -460,7 +518,7 @@ export default function ProductLanding({ onEnter, apiUrl }: Props) {
             </defs>
 
             <path
-              d="M0,210 C320,95 680,275 1000,175 C1320,75 1680,265 2000,168 C2320,72 2680,270 3000,172 C3320,76 3680,262 4000,170 C4320,80 4680,260 5000,168 C5320,76 5680,258 6000,166 C6320,78 6680,248 7000,162"
+              d={PANO_SOFT_PATH}
               fill="none"
               stroke="#008090"
               strokeOpacity="0.1"
@@ -469,7 +527,7 @@ export default function ProductLanding({ onEnter, apiUrl }: Props) {
             />
 
             <path
-              d="M0,192 C320,78 680,256 1000,158 C1320,60 1680,248 2000,152 C2320,56 2680,252 3000,156 C3320,60 3680,244 4000,154 C4320,66 4680,242 5000,152 C5320,62 5680,240 6000,150 C6320,64 6680,232 7000,146"
+              d={PANO_WAVE_PATH}
               fill="none"
               stroke="url(#dpPanoRibbonGrad)"
               strokeWidth="11"
@@ -478,7 +536,7 @@ export default function ProductLanding({ onEnter, apiUrl }: Props) {
 
             <path
               className="dp-pano-pulse-line"
-              d="M0,192 C320,78 680,256 1000,158 C1320,60 1680,248 2000,152 C2320,56 2680,252 3000,156 C3320,60 3680,244 4000,154 C4320,66 4680,242 5000,152 C5320,62 5680,240 6000,150 C6320,64 6680,232 7000,146"
+              d={PANO_WAVE_PATH}
               fill="none"
               stroke="url(#dpPanoPulseGrad)"
               strokeWidth="4.2"
@@ -488,7 +546,7 @@ export default function ProductLanding({ onEnter, apiUrl }: Props) {
             <line
               x1="0"
               y1="274"
-              x2="7000"
+              x2={LOOP_SLIDES.length * 1000}
               y2="274"
               stroke="#1a1c1e"
               strokeOpacity="0.08"
@@ -496,24 +554,27 @@ export default function ProductLanding({ onEnter, apiUrl }: Props) {
             />
           </svg>
 
-          {HERO_SLIDES.slice(0, -1).map((item, idx) => (
+          {LOOP_SLIDES.slice(0, -1).map((item, idx) => (
             <button
-              key={`seam-${item.id}`}
+              key={`seam-${idx}-${item.id}`}
               type="button"
               className="dp-pano-seam-node"
-              style={{ left: `${(idx + 1) * (100 / HERO_SLIDES.length)}%` }}
-              onClick={() => goTo(idx + 1)}
-              aria-label={`Continuar a ${HERO_SLIDES[idx + 1].label}`}
+              style={{ left: `${(idx + 1) * (100 / LOOP_SLIDES.length)}%` }}
+              onClick={() => stepSlide(1)}
+              aria-label="Siguiente mensaje"
             />
           ))}
 
-          {HERO_SLIDES.map((item, idx) => {
-            const isActive = idx === slideIdx;
+          {LOOP_SLIDES.map((item, idx) => {
+            const isActive =
+              idx === trackIdx ||
+              (trackIdx === slideCount + 1 && idx === 1) ||
+              (trackIdx === 0 && idx === slideCount);
             return (
               <div
-                key={item.id}
-                className={`dp-pano-panel is-slide-${idx + 1}${isActive ? ' is-active' : ''}`}
-                style={{ width: `${100 / HERO_SLIDES.length}%` }}
+                key={`panel-${idx}-${item.id}`}
+                className={`dp-pano-panel${isActive ? ' is-active' : ''}`}
+                style={{ width: `${100 / LOOP_SLIDES.length}%` }}
               >
                 <div className="dp-pano-centered">
                   <h1>
@@ -559,9 +620,9 @@ export default function ProductLanding({ onEnter, apiUrl }: Props) {
               key={item.id}
               type="button"
               role="tab"
-              aria-selected={idx === slideIdx}
+              aria-selected={idx === realSlideIdx}
               aria-label={item.label}
-              className={`dp-pano-dash${idx === slideIdx ? ' is-on' : ''}`}
+              className={`dp-pano-dash${idx === realSlideIdx ? ' is-on' : ''}`}
               onClick={() => goTo(idx)}
             />
           ))}

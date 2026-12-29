@@ -88,6 +88,7 @@ export function academyLogoSrc(academy?: { logoUrl?: string | null; slug?: strin
         if (host.includes('ranasjiujitsu')) return '/academies/ranasjiujitsu/logo.jpeg';
         if (host.includes('navarrete')) return '/academies/boxingclubnavarrete/Logos/Navarrete-Perfil.png';
         if (host.includes('allianceprovidencia')) return '/academies/allianceprovidencia/logo-badge.png';
+        if (host.includes('laserena')) return '/academies/escueladeboxeolaserena/logo.png';
         return '';
       }
     }

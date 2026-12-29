@@ -1,20 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
-  CalendarClock,
+  Check,
   CheckCircle2,
+  Copy,
   CreditCard,
+  ExternalLink,
+  Link2,
+  Loader2,
   PauseCircle,
   PlayCircle,
   RefreshCw,
   Search,
   Send,
-  ShieldCheck,
-  Sparkles,
+  SlidersHorizontal,
+  Unlink,
   X,
 } from 'lucide-react';
 import type { AutomationConfig, PlanFees, Student } from '../../types';
-import PanelTabs from '../../PanelTabs';
+import { MpLogo } from '../../MpLogo';
 import {
   ALLIANCE_PLANS,
   ALLIANCE_PLAN_MAP,
@@ -26,19 +29,31 @@ import {
   loadSavedAllianceSubs,
   saveAllianceRules,
   saveAllianceSubs,
-  statusMeta,
   type AllianceAutoPayRules,
   type AllianceSegment,
   type AllianceSubscription,
 } from './alliancePlans';
 import './AllianceAutoPayPanel.css';
-import '../../panel-shell.css';
+
+type MpStatus = {
+  connected: boolean;
+  mode: 'oauth' | 'manual' | 'none';
+  sedeId: number;
+  sedeName: string;
+  email: string | null;
+  userId: string | null;
+  connectedAt: string | null;
+  oauthConfigured: boolean;
+  canManage: boolean;
+};
 
 type Props = {
   students: Student[];
   fees: PlanFees;
   automation: AutomationConfig;
   formatCLP: (n: number) => string;
+  apiUrl?: string;
+  sedeId?: number | null;
   onSaveFees: (fees: PlanFees) => void;
   onSaveAutomation: (auto: AutomationConfig) => void;
   onRegisterPayment: (studentId: string, date?: string) => void;
@@ -55,23 +70,47 @@ type Props = {
   ) => void;
 };
 
-type FilterId = 'all' | 'active' | 'pending_enrollment' | 'past_due' | 'paused' | 'adults' | 'kids';
+type FilterId = 'all' | 'active' | 'pending' | 'paused';
+
+const FAMILY_LABELS: Record<string, string> = {
+  auto_debit: 'Débito Automático (PAT)',
+  monthly: 'Mensual sin permanencia',
+  upfront: 'Pago único adelantado',
+  pass: 'Pases por período',
+};
+
+function cleanStatusPill(status: AllianceSubscription['status']): { label: string; cls: string } {
+  switch (status) {
+    case 'active':
+      return { label: 'PAT activo', cls: 'is-active' };
+    case 'past_due':
+      return { label: 'Reintento', cls: 'is-warn' };
+    case 'paused':
+      return { label: 'Pausado', cls: 'is-muted' };
+    case 'completed':
+      return { label: 'Completado', cls: 'is-active' };
+    default:
+      return { label: 'Pendiente', cls: 'is-pending' };
+  }
+}
 
 export default function AllianceAutoPayPanel({
   students,
   fees,
   automation,
   formatCLP,
+  apiUrl = '',
+  sedeId = null,
   onSaveFees,
   onSaveAutomation,
   onRegisterPayment,
   onSyncStudentBilling,
 }: Props) {
-  const [tab, setTab] = useState<'suscripciones' | 'planes' | 'cobros'>('suscripciones');
-  const [planSegment, setPlanSegment] = useState<AllianceSegment>('adults');
+  const [tab, setTab] = useState<'ledger' | 'plans' | 'gateway'>('ledger');
   const [filter, setFilter] = useState<FilterId>('all');
   const [search, setSearch] = useState('');
-  const [toast, setToast] = useState('');
+  const [planSegment, setPlanSegment] = useState<AllianceSegment>('adults');
+  const [notice, setNotice] = useState('');
 
   const [draftFees, setDraftFees] = useState<PlanFees>(fees);
   const [rules, setRules] = useState<AllianceAutoPayRules>(() => ({
@@ -80,18 +119,49 @@ export default function AllianceAutoPayPanel({
   }));
   const [subsMap, setSubsMap] = useState<Record<string, AllianceSubscription>>(() => loadSavedAllianceSubs());
 
-  // Modal de enrolamiento / edición de suscripción
-  const [modalStudent, setModalStudent] = useState<Student | null>(null);
-  const [modalPlanKey, setModalPlanKey] = useState<string>('alliance_adult_auto_annual');
-  const [modalBrand, setModalBrand] = useState<'Visa' | 'Mastercard' | 'Amex' | 'Débito'>('Visa');
-  const [modalLast4, setModalLast4] = useState('4242');
-  const [modalExp, setModalExp] = useState('09/28');
+  // Mercado Pago live status
+  const [mpStatus, setMpStatus] = useState<MpStatus | null>(null);
+  const [mpBusy, setMpBusy] = useState(false);
+  const [mpMsg, setMpMsg] = useState('');
+
+  // Slide-over drawer for a single student
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [drawerPlanKey, setDrawerPlanKey] = useState<string>('alliance_adult_auto_annual');
+  const [drawerBusy, setDrawerBusy] = useState<'pat' | 'single' | null>(null);
+  const [generatedLink, setGeneratedLink] = useState<{ kind: 'pat' | 'single'; url: string; amount: number } | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [showSimTools, setShowSimTools] = useState(false);
 
   useEffect(() => {
     setDraftFees(fees);
   }, [fees]);
 
-  // Asegurar que cada alumno tenga una suscripción coherente
+  const loadMpStatus = () => {
+    if (!apiUrl) return;
+    const qs = sedeId ? `?sedeId=${encodeURIComponent(String(sedeId))}` : '';
+    fetch(`${apiUrl}/api/admin/mercadopago/status${qs}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && typeof data === 'object') setMpStatus(data);
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadMpStatus();
+  }, [apiUrl, sedeId]);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (!event.data || event.data.type !== 'dp-mp-oauth') return;
+      setMpBusy(false);
+      setMpMsg(event.data.message || (event.data.ok ? 'Mercado Pago conectado.' : 'No se pudo conectar Mercado Pago.'));
+      if (event.data.ok) loadMpStatus();
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [apiUrl, sedeId]);
+
   const resolvedSubs = useMemo(() => {
     const out: Record<string, AllianceSubscription> = {};
     for (const s of students) {
@@ -111,19 +181,17 @@ export default function AllianceAutoPayPanel({
     });
   };
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-  };
-
-  // KPIs
   const metrics = useMemo(() => {
-    const all = students.map((s) => ({ student: s, sub: resolvedSubs[s.id] }));
-    const active = all.filter((x) => x.sub.status === 'active');
-    const pendingEnroll = all.filter((x) => x.sub.status === 'pending_enrollment');
-    const pastDue = all.filter((x) => x.sub.status === 'past_due');
+    const rows = students.map((s) => ({ student: s, sub: resolvedSubs[s.id] }));
+    const active = rows.filter((x) => x.sub.status === 'active');
+    const pending = rows.filter((x) => x.sub.status === 'pending_enrollment' || x.sub.status === 'past_due' || !x.student.isPaid);
     const mrr = active.reduce((sum, x) => sum + (x.sub.amountClp || 0), 0);
-    const totalExpected = all.reduce((sum, x) => sum + (x.sub.amountClp || 0), 0);
-    return { activeCount: active.length, pendingEnrollCount: pendingEnroll.length, pastDueCount: pastDue.length, mrr, totalExpected };
+    return {
+      mrr,
+      activeCount: active.length,
+      pendingCount: pending.length,
+      totalCount: students.length,
+    };
   }, [students, resolvedSubs]);
 
   const filteredRows = useMemo(() => {
@@ -132,685 +200,806 @@ export default function AllianceAutoPayPanel({
       .map((student) => ({ student, sub: resolvedSubs[student.id] }))
       .filter(({ student, sub }) => {
         if (filter === 'active' && sub.status !== 'active') return false;
-        if (filter === 'pending_enrollment' && sub.status !== 'pending_enrollment') return false;
-        if (filter === 'past_due' && sub.status !== 'past_due') return false;
+        if (filter === 'pending' && sub.status !== 'pending_enrollment' && sub.status !== 'past_due' && student.isPaid) return false;
         if (filter === 'paused' && sub.status !== 'paused') return false;
-        if (filter === 'adults' && sub.segment !== 'adults') return false;
-        if (filter === 'kids' && sub.segment !== 'kids') return false;
         if (!q) return true;
         const plan = ALLIANCE_PLAN_MAP[sub.planKey];
         return (
           student.name.toLowerCase().includes(q) ||
           (student.email || '').toLowerCase().includes(q) ||
-          (plan?.label || '').toLowerCase().includes(q)
+          (plan?.shortLabel || '').toLowerCase().includes(q)
         );
       });
   }, [students, resolvedSubs, filter, search]);
 
-  const openEnrollModal = (student: Student) => {
+  const selectedStudent = useMemo(
+    () => (selectedStudentId ? students.find((s) => s.id === selectedStudentId) || null : null),
+    [selectedStudentId, students]
+  );
+  const selectedSub = selectedStudent ? resolvedSubs[selectedStudent.id] : null;
+
+  const openDrawer = (student: Student) => {
     const sub = resolvedSubs[student.id];
-    setModalStudent(student);
-    setModalPlanKey(sub.planKey);
-    setModalBrand(sub.cardBrand || 'Visa');
-    setModalLast4(sub.cardLast4 || '4242');
-    setModalExp(sub.cardExp || '09/28');
+    setSelectedStudentId(student.id);
+    setDrawerPlanKey(sub.planKey);
+    setGeneratedLink(null);
+    setCopiedLink(false);
+    setShowSimTools(false);
+    setDrawerBusy(null);
   };
 
-  const handleConfirmEnrollment = () => {
-    if (!modalStudent) return;
-    const plan = ALLIANCE_PLAN_MAP[modalPlanKey] || ALLIANCE_PLANS[0];
-    const price = getAlliancePlanPrice(plan.key, draftFees);
-    const cleanLast4 = modalLast4.replace(/\D/g, '').slice(-4).padStart(4, '4');
-    const today = new Date().toISOString().slice(0, 10);
+  const handleConnectMp = async () => {
+    if (!apiUrl || mpBusy) return;
+    setMpBusy(true);
+    setMpMsg('');
+    try {
+      const qs = sedeId ? `?sedeId=${encodeURIComponent(String(sedeId))}` : '';
+      const res = await fetch(`${apiUrl}/api/admin/mercadopago/oauth-url${qs}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.url) {
+        setMpMsg(data.error || 'No se pudo iniciar OAuth de Mercado Pago.');
+        setMpBusy(false);
+        return;
+      }
+      const popup = window.open(data.url, 'dp-mp-oauth', 'width=560,height=720,menubar=no,toolbar=no');
+      if (!popup) window.location.href = data.url;
+    } catch {
+      setMpMsg('Error de red al conectar Mercado Pago.');
+      setMpBusy(false);
+    }
+  };
 
-    updateSub(modalStudent.id, (prev) => ({
+  const handleDisconnectMp = async () => {
+    if (!apiUrl || mpBusy) return;
+    if (!window.confirm('¿Desconectar la cuenta de Mercado Pago de esta sede?')) return;
+    setMpBusy(true);
+    setMpMsg('');
+    try {
+      const qs = sedeId ? `?sedeId=${encodeURIComponent(String(sedeId))}` : '';
+      const res = await fetch(`${apiUrl}/api/admin/mercadopago/disconnect${qs}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      setMpMsg(res.ok ? 'Cuenta de Mercado Pago desconectada.' : (data.error || 'No se pudo desconectar.'));
+      if (res.ok) loadMpStatus();
+    } catch {
+      setMpMsg('Error de red al desconectar.');
+    } finally {
+      setMpBusy(false);
+    }
+  };
+
+  const handleCreateRealPat = async () => {
+    if (!selectedStudent || !apiUrl || drawerBusy) return;
+    const plan = ALLIANCE_PLAN_MAP[drawerPlanKey] || ALLIANCE_PLANS[0];
+    const amount = getAlliancePlanPrice(plan.key, draftFees);
+    setDrawerBusy('pat');
+    setGeneratedLink(null);
+    setNotice('');
+    try {
+      const res = await fetch(`${apiUrl}/api/mp/create-subscription`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentId: selectedStudent.id,
+          planLabel: `${plan.shortLabel} (${plan.segment === 'kids' ? 'Kids & Juv.' : 'Adultos'})`,
+          amount,
+          payerEmail: selectedStudent.email,
+          sedeId: sedeId || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.init_point) {
+        setNotice(data.error || 'No se pudo crear la suscripción PAT en Mercado Pago.');
+        return;
+      }
+      updateSub(selectedStudent.id, (prev) => ({
+        ...prev,
+        planKey: plan.key,
+        segment: plan.segment,
+        amountClp: amount,
+        cyclesTotal: plan.cyclesTotal,
+      }));
+      setGeneratedLink({ kind: 'pat', url: data.init_point, amount });
+      setNotice(`Link PAT real generado para ${selectedStudent.name} (${formatCLP(amount)}/mes).`);
+    } catch {
+      setNotice('Error de conexión al generar suscripción PAT.');
+    } finally {
+      setDrawerBusy(null);
+    }
+  };
+
+  const handleCreateRealSingleCheckout = async () => {
+    if (!selectedStudent || !apiUrl || drawerBusy) return;
+    const plan = ALLIANCE_PLAN_MAP[drawerPlanKey] || ALLIANCE_PLANS[0];
+    const amount = getAlliancePlanPrice(plan.key, draftFees);
+    setDrawerBusy('single');
+    setGeneratedLink(null);
+    setNotice('');
+    try {
+      const res = await fetch(`${apiUrl}/api/mp/pos-checkout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentId: selectedStudent.id,
+          customerName: selectedStudent.name,
+          payerEmail: selectedStudent.email,
+          sedeId: sedeId || undefined,
+          items: [{ title: `Alliance Providencia · ${plan.shortLabel}`, quantity: 1, unit_price: amount }],
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.init_point) {
+        setNotice(data.error || 'No se pudo generar el link de pago en Mercado Pago.');
+        return;
+      }
+      setGeneratedLink({ kind: 'single', url: data.init_point, amount });
+      setNotice(`Link de cobro generado para ${selectedStudent.name} (${formatCLP(amount)}).`);
+    } catch {
+      setNotice('Error de conexión al generar el link de pago.');
+    } finally {
+      setDrawerBusy(null);
+    }
+  };
+
+  const handleSaveStudentPlan = () => {
+    if (!selectedStudent) return;
+    const plan = ALLIANCE_PLAN_MAP[drawerPlanKey] || ALLIANCE_PLANS[0];
+    const price = getAlliancePlanPrice(plan.key, draftFees);
+    updateSub(selectedStudent.id, (prev) => ({
       ...prev,
       planKey: plan.key,
       segment: plan.segment,
       amountClp: price,
-      status: 'active',
       cyclesTotal: plan.cyclesTotal,
-      cyclesCompleted: Math.max(1, prev.cyclesCompleted),
-      billingDay: rules.billingDay,
+    }));
+    onSyncStudentBilling?.(selectedStudent.id, { plan: plan.key, monthlyFee: price });
+    setNotice(`Plan actualizado para ${selectedStudent.name}: ${plan.shortLabel} (${formatCLP(price)}).`);
+  };
+
+  const handleManualPayStudent = () => {
+    if (!selectedStudent) return;
+    const today = new Date().toISOString().slice(0, 10);
+    const plan = ALLIANCE_PLAN_MAP[drawerPlanKey] || ALLIANCE_PLANS[0];
+    const price = getAlliancePlanPrice(plan.key, draftFees);
+    updateSub(selectedStudent.id, (prev) => ({
+      ...prev,
+      status: 'active',
+      cyclesCompleted: prev.cyclesTotal ? Math.min(prev.cyclesTotal, prev.cyclesCompleted + 1) : prev.cyclesCompleted + 1,
       nextChargeDate: computeNextChargeDate(rules.billingDay, 1),
       retryCount: 0,
-      cardBrand: modalBrand,
-      cardLast4: cleanLast4,
-      cardExp: modalExp || '09/28',
       lastError: null,
     }));
-
-    onSyncStudentBilling?.(modalStudent.id, {
+    onSyncStudentBilling?.(selectedStudent.id, {
       plan: plan.key,
       monthlyFee: price,
       isPaid: true,
       lastPaymentDate: today,
       lastPaymentMonth: today.slice(0, 7),
-      paymentMethod: `Débito Automático Klap (${modalBrand} •••• ${cleanLast4})`,
+      paymentMethod: 'Cobro registrado en Finanzas',
     });
-
-    showToast(`Suscripción activada para ${modalStudent.name} (${plan.shortLabel} · ${modalBrand} •••• ${cleanLast4}).`);
-    setModalStudent(null);
+    onRegisterPayment(selectedStudent.id, today);
+    setNotice(`Pago registrado para ${selectedStudent.name} (${formatCLP(price)}).`);
   };
 
-  const handleSimulateCharge = (student: Student) => {
-    const sub = resolvedSubs[student.id];
-    const plan = ALLIANCE_PLAN_MAP[sub.planKey];
-    const today = new Date().toISOString().slice(0, 10);
-    const nextCycle = sub.cyclesTotal ? Math.min(sub.cyclesTotal, sub.cyclesCompleted + 1) : sub.cyclesCompleted + 1;
-    const isCompleted = Boolean(sub.cyclesTotal && nextCycle >= sub.cyclesTotal && !rules.autoRenewCommitment);
-
-    updateSub(student.id, (prev) => ({
+  const handleTogglePause = () => {
+    if (!selectedStudent || !selectedSub) return;
+    const willPause = selectedSub.status !== 'paused';
+    updateSub(selectedStudent.id, (prev) => ({
       ...prev,
-      status: isCompleted ? 'completed' : 'active',
+      status: willPause ? 'paused' : prev.cardLast4 ? 'active' : 'pending_enrollment',
+      lastError: willPause ? 'Pausado administrativamente' : null,
+    }));
+    setNotice(willPause ? `Suscripción pausada para ${selectedStudent.name}.` : `Suscripción reactivada para ${selectedStudent.name}.`);
+  };
+
+  const handleSimulateCharge = () => {
+    if (!selectedStudent || !selectedSub) return;
+    const today = new Date().toISOString().slice(0, 10);
+    const nextCycle = selectedSub.cyclesTotal
+      ? Math.min(selectedSub.cyclesTotal, selectedSub.cyclesCompleted + 1)
+      : selectedSub.cyclesCompleted + 1;
+    updateSub(selectedStudent.id, (prev) => ({
+      ...prev,
+      status: 'active',
       cyclesCompleted: nextCycle,
+      cardBrand: prev.cardBrand || 'Visa',
+      cardLast4: prev.cardLast4 || '4242',
+      cardExp: prev.cardExp || '09/28',
+      nextChargeDate: computeNextChargeDate(rules.billingDay, 1),
       retryCount: 0,
       lastError: null,
-      nextChargeDate: computeNextChargeDate(rules.billingDay, 1),
     }));
-
-    onSyncStudentBilling?.(student.id, {
-      plan: sub.planKey,
-      monthlyFee: sub.amountClp,
+    onSyncStudentBilling?.(selectedStudent.id, {
+      plan: selectedSub.planKey,
+      monthlyFee: selectedSub.amountClp,
       isPaid: true,
       lastPaymentDate: today,
       lastPaymentMonth: today.slice(0, 7),
-      paymentMethod: `Débito Automático Klap (${sub.cardBrand || 'Tarjeta'} •••• ${sub.cardLast4 || '4242'})`,
+      paymentMethod: 'Débito Automático PAT (Simulado)',
     });
-
-    showToast(
-      `Cargo automático simulado para ${student.name}: ${formatCLP(sub.amountClp)} aprobado (${plan?.shortLabel || 'Plan'} · Cuota ${nextCycle}${sub.cyclesTotal ? `/${sub.cyclesTotal}` : ''}).`
-    );
+    setNotice(`Cargo PAT simulado aprobado para ${selectedStudent.name} (${formatCLP(selectedSub.amountClp)}).`);
   };
 
-  const handleSimulateDecline = (student: Student) => {
-    const sub = resolvedSubs[student.id];
-    const nextRetry = Math.min(rules.maxRetries, (sub.retryCount || 0) + 1);
-    updateSub(student.id, (prev) => ({
+  const handleSimulateDecline = () => {
+    if (!selectedStudent || !selectedSub) return;
+    const nextRetry = Math.min(rules.maxRetries, (selectedSub.retryCount || 0) + 1);
+    updateSub(selectedStudent.id, (prev) => ({
       ...prev,
       status: 'past_due',
       retryCount: nextRetry,
-      lastError: `Intento ${nextRetry}/${rules.maxRetries} rechazado · Reintento automático en ${rules.retryIntervalHours}h`,
+      lastError: `Reintento ${nextRetry}/${rules.maxRetries} programado en ${rules.retryIntervalHours} h`,
     }));
-    onSyncStudentBilling?.(student.id, { isPaid: false });
-    showToast(`Rechazo simulado en ${student.name} (Intento ${nextRetry}/${rules.maxRetries} · aviso automático activado).`);
+    onSyncStudentBilling?.(selectedStudent.id, { isPaid: false });
+    setNotice(`Rechazo simulado en ${selectedStudent.name} (intento ${nextRetry}/${rules.maxRetries}).`);
   };
 
-  const handleTogglePause = (student: Student) => {
-    const sub = resolvedSubs[student.id];
-    const willPause = sub.status !== 'paused';
-    updateSub(student.id, (prev) => ({
-      ...prev,
-      status: willPause ? 'paused' : (prev.cardLast4 ? 'active' : 'pending_enrollment'),
-      lastError: willPause ? 'Suscripción pausada administrativamente' : null,
-    }));
-    showToast(willPause ? `Suscripción pausada para ${student.name}.` : `Suscripción reactivada para ${student.name}.`);
+  const handleCopyGenerated = () => {
+    if (!generatedLink) return;
+    navigator.clipboard?.writeText(generatedLink.url).then(() => {
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2200);
+    }).catch(() => {});
   };
 
-  const handleWhatsappEnrollLink = (student: Student) => {
-    const sub = resolvedSubs[student.id];
-    const plan = ALLIANCE_PLAN_MAP[sub.planKey];
-    const cleanPhone = String(student.phone || '').replace(/\D/g, '');
-    const msg = `Hola ${student.name}, te enviamos el enlace para activar tu ${plan?.label || 'Débito Automático'} en Alliance Providencia (${formatCLP(sub.amountClp)}/mes) desde tu portal de alumno: https://academias.dpsistemas.cl/acceso`;
-    if (cleanPhone.length >= 8) {
-      window.open(`https://wa.me/${cleanPhone.startsWith('56') ? cleanPhone : `56${cleanPhone}`}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
-    } else {
-      navigator.clipboard?.writeText(msg).catch(() => {});
-    }
-    showToast(`Mensaje de enrolamiento preparado para ${student.name}.`);
+  const handleShareWhatsapp = () => {
+    if (!selectedStudent || !generatedLink) return;
+    const digits = String(selectedStudent.phone || '').replace(/\D/g, '');
+    const phone = digits.length === 9 && digits.startsWith('9') ? `56${digits}` : digits;
+    const label = generatedLink.kind === 'pat' ? 'activar tu Pago Automático mensual (PAT)' : 'pagar tu cuota mensual';
+    const msg = `Hola ${selectedStudent.name.split(' ')[0]}, te enviamos el enlace seguro de Mercado Pago de Alliance Providencia para ${label} (${formatCLP(generatedLink.amount)}):\n${generatedLink.url}`;
+    const href = phone
+      ? `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`
+      : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    window.open(href, '_blank', 'noopener,noreferrer');
   };
 
-  const setAlliancePrice = (planKey: string, segment: AllianceSegment, value: number) => {
-    setDraftFees((prev) => ({
-      ...prev,
-      [segment]: {
-        ...(prev[segment] || {}),
-        [planKey]: value,
-      },
-    }));
-  };
-
-  const handleSavePlansAndRules = () => {
-    saveAllianceRules(rules);
+  const handleSavePlans = () => {
     onSaveFees(draftFees);
+    setNotice('Tarifas de Planes 2026 guardadas.');
+  };
+
+  const handleSaveRules = () => {
+    saveAllianceRules(rules);
     onSaveAutomation({
       ...automation,
+      reminderEnabled: true,
       reminderDay: rules.billingDay,
-      reminderEnabled: rules.whatsappNoticeEnabled || rules.emailNoticeEnabled,
-      mercadoPago: false,
-      transfer: true,
+      mercadoPago: true,
+      patEnabled: true,
     });
-    showToast('Planes 2026 y reglas del motor de Pago Automático guardados para Alliance Providencia.');
+    setNotice(`Reglas de cobro guardadas (día ${rules.billingDay} · ${rules.maxRetries} reintentos).`);
   };
 
-  const segmentPlans = ALLIANCE_PLANS.filter((p) => p.segment === planSegment);
-  const families: Array<{ id: 'auto_debit' | 'monthly' | 'one_time' | 'pass'; title: string; badge: string }> = [
-    { id: 'auto_debit', title: 'Débito Automático (Pago Recurrente Klap)', badge: 'Cargo mensual automático' },
-    { id: 'monthly', title: 'Sin Permanencia', badge: 'Renovación mensual' },
-    { id: 'one_time', title: 'Pago Único Adelantado', badge: 'Vigencia multi-mes' },
-    { id: 'pass', title: 'Pases Temporales y Drop-In', badge: 'Sin recurrencia' },
-  ];
-
-  const paidStudents = students.filter((s) => s.isPaid);
-  const pendingStudents = students.filter((s) => !s.isPaid);
+  const plansForSegment = useMemo(
+    () => ALLIANCE_PLANS.filter((p) => p.segment === planSegment),
+    [planSegment]
+  );
 
   return (
-    <div className="ap-wrap">
-      <section className="ap-card">
-        <div className="ap-head">
-          <div>
-            <div className="ap-kicker">Finanzas · Alliance Providencia</div>
-            <h2>
-              {tab === 'suscripciones'
-                ? 'Pago Automático y Suscripciones'
-                : tab === 'planes'
-                  ? 'Planes Oficiales 2026 y Reglas de Cobro'
-                  : 'Control de Cobros y Roadmap Klap'}
-            </h2>
-            <p className="ap-head-sub">
-              Módulo financiero aislado de Alliance Providencia · Sin recargos ni flujo de Mercado Pago.
-            </p>
+    <div className="al-fin">
+      {/* Encabezado limpio + 3 cifras ejecutivas sin ruido */}
+      <section className="al-fin-hero">
+        <div className="al-fin-hero-left">
+          <div className="al-fin-mp-bar">
+            <span className={`al-fin-dot${mpStatus?.connected ? ' is-on' : ''}`} />
+            <span className="al-fin-mp-label">
+              {mpStatus?.connected
+                ? `Mercado Pago conectado${mpStatus.email ? ` · ${mpStatus.email}` : ''}`
+                : 'Mercado Pago sin conectar'}
+            </span>
+            <button
+              type="button"
+              className="al-fin-link-btn"
+              onClick={() => setTab('gateway')}
+            >
+              {mpStatus?.connected ? 'Configurar' : 'Conectar'}
+            </button>
           </div>
-          <div className="ap-gateway-pill">
-            <span className="ap-gateway-dot" />
-            Pasarela aislada: Klap API · Fase 1 UI/UX
-          </div>
+          <h2>Cobros, PAT y planes</h2>
         </div>
 
-        <PanelTabs
-          name="finanzas-alliance"
-          value={tab}
-          onChange={(id) => setTab(id as typeof tab)}
-          items={[
-            { id: 'suscripciones', label: 'Pago Automático' },
-            { id: 'planes', label: 'Planes 2026 (18)' },
-            { id: 'cobros', label: 'Cobros del Mes' },
-          ]}
-        />
-
-        <div className="ap-body">
-          {toast && (
-            <div className="ap-toast">
-              <span>{toast}</span>
-              <button
-                type="button"
-                onClick={() => setToast('')}
-                style={{ border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontWeight: 800 }}
-              >
-                <X size={15} />
-              </button>
-            </div>
-          )}
-
-          {/* ── TAB 1: SUSCRIPCIONES / PAGO AUTOMÁTICO ── */}
-          {tab === 'suscripciones' && (
-            <>
-              <div className="ap-banner">
-                <div className="ap-banner-left">
-                  <div className="ap-banner-icon">
-                    <ShieldCheck size={18} />
-                  </div>
-                  <div>
-                    <strong>Flujo listo para conectar Klap API (Tokenización PCI-DSS)</strong>
-                    <p>
-                      Puedes probar el ciclo completo en vivo: enrolar tarjeta de alumno, simular cobro mensual de permanencia (cuotas 6 o 12) y simular rechazo con reintento automático. Ningún dato real de tarjeta se almacena en DP Academias.
-                    </p>
-                  </div>
-                </div>
-                <span className="ap-pill gold">Día de cargo: {rules.billingDay} de cada mes</span>
-              </div>
-
-              <div className="ap-kpis">
-                <div className="ap-kpi gold">
-                  <span>MRR Automático</span>
-                  <strong>{formatCLP(metrics.mrr)}</strong>
-                  <small>De {formatCLP(metrics.totalExpected)} proyectados</small>
-                </div>
-                <div className="ap-kpi ok">
-                  <span>Débitos Activos</span>
-                  <strong>{metrics.activeCount}</strong>
-                  <small>Tarjetas enroladas al día</small>
-                </div>
-                <div className="ap-kpi">
-                  <span>Sin Enrolar</span>
-                  <strong>{metrics.pendingEnrollCount}</strong>
-                  <small>Listos para invitar a PAT</small>
-                </div>
-                <div className="ap-kpi bad">
-                  <span>En Reintento</span>
-                  <strong>{metrics.pastDueCount}</strong>
-                  <small>Cobros rechazados ({rules.maxRetries} intentos)</small>
-                </div>
-              </div>
-
-              <div className="ap-toolbar">
-                <div className="ap-filters">
-                  {([
-                    ['all', `Todos (${students.length})`],
-                    ['active', 'Débito Activo'],
-                    ['pending_enrollment', 'Sin enrolar'],
-                    ['past_due', 'Reintento'],
-                    ['paused', 'Pausadas'],
-                    ['adults', 'Adultos'],
-                    ['kids', 'Kids & Juv'],
-                  ] as Array<[FilterId, string]>).map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`ap-filter ${filter === id ? 'active' : ''}`}
-                      onClick={() => setFilter(id)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <div className="ap-search">
-                  <Search size={14} />
-                  <input
-                    type="text"
-                    placeholder="Buscar alumno o plan..."
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="ap-sub-list">
-                {filteredRows.map(({ student, sub }) => {
-                  const plan = ALLIANCE_PLAN_MAP[sub.planKey];
-                  const st = statusMeta(sub.status);
-                  const pct = sub.cyclesTotal
-                    ? Math.min(100, Math.round((sub.cyclesCompleted / sub.cyclesTotal) * 100))
-                    : 100;
-
-                  return (
-                    <div key={student.id} className={`ap-sub-row ${sub.status === 'past_due' ? 'is-bad' : ''}`}>
-                      <div>
-                        <div className="ap-student-name">
-                          <span>{student.name}</span>
-                          <span className="ap-seg-tag">{sub.segment === 'kids' ? 'Kids & Juv' : 'Adultos'}</span>
-                        </div>
-                        <div className="ap-student-meta">{student.email || student.phone}</div>
-                        {sub.lastError && <div className="ap-error-note">{sub.lastError}</div>}
-                      </div>
-
-                      <div>
-                        <div className="ap-plan-title">{plan?.shortLabel || sub.planKey}</div>
-                        <div className="ap-cycle-wrap">
-                          <div className="ap-cycle-label">
-                            <span>{plan?.familyLabel || 'Plan'}</span>
-                            <span>
-                              {sub.cyclesTotal
-                                ? `Cuota ${sub.cyclesCompleted} de ${sub.cyclesTotal}`
-                                : 'Mes a mes'}
-                            </span>
-                          </div>
-                          {sub.cyclesTotal && (
-                            <div className="ap-cycle-bar">
-                              <div className="ap-cycle-fill" style={{ width: `${pct}%` }} />
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <div>
-                        {sub.cardLast4 ? (
-                          <div className="ap-card-chip">
-                            <CreditCard size={13} style={{ color: '#c9a14e' }} />
-                            <span>
-                              {sub.cardBrand} •••• {sub.cardLast4}
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="ap-card-chip empty">Sin tarjeta inscrita</div>
-                        )}
-                        <div className="ap-charge-date" style={{ marginTop: '0.28rem' }}>
-                          {sub.cardExp ? `Vence ${sub.cardExp} · Klap` : 'Requiere enrolamiento'}
-                        </div>
-                      </div>
-
-                      <div>
-                        <div className="ap-charge-amount">{formatCLP(sub.amountClp)}</div>
-                        <div className="ap-charge-date">
-                          Próx: {sub.status === 'paused' ? 'Pausado' : formatShortDateES(sub.nextChargeDate)}
-                        </div>
-                        <div style={{ marginTop: '0.3rem' }}>
-                          <span className={`ap-pill ${st.tone}`}>
-                            {sub.status === 'active' && <CheckCircle2 size={11} />}
-                            {sub.status === 'past_due' && <AlertTriangle size={11} />}
-                            {sub.status === 'pending_enrollment' && <CalendarClock size={11} />}
-                            {st.label}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="ap-actions">
-                        <button type="button" className="ap-btn primary" onClick={() => openEnrollModal(student)}>
-                          <CreditCard size={13} /> {sub.cardLast4 ? 'Plan / Tarjeta' : 'Enrolar'}
-                        </button>
-                        {sub.cardLast4 && sub.status !== 'paused' && (
-                          <button type="button" className="ap-btn dark" onClick={() => handleSimulateCharge(student)} title="Simular cobro automático del mes">
-                            <RefreshCw size={13} /> Cobrar mes
-                          </button>
-                        )}
-                        {sub.cardLast4 && sub.status === 'active' && (
-                          <button type="button" className="ap-btn danger" onClick={() => handleSimulateDecline(student)} title="Simular tarjeta rechazada">
-                            <AlertTriangle size={13} /> Rechazo
-                          </button>
-                        )}
-                        {!sub.cardLast4 && (
-                          <button type="button" className="ap-btn" onClick={() => handleWhatsappEnrollLink(student)}>
-                            <Send size={13} /> Link WA
-                          </button>
-                        )}
-                        <button type="button" className="ap-btn" onClick={() => handleTogglePause(student)}>
-                          {sub.status === 'paused' ? <><PlayCircle size={13} /> Reactivar</> : <><PauseCircle size={13} /> Pausar</>}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
-
-          {/* ── TAB 2: PLANES 2026 & REGLAS ── */}
-          {tab === 'planes' && (
-            <>
-              <div className="ap-toolbar">
-                <div className="ap-seg-switch">
-                  <button
-                    type="button"
-                    className={planSegment === 'adults' ? 'active' : ''}
-                    onClick={() => setPlanSegment('adults')}
-                  >
-                    Adultos (9 planes)
-                  </button>
-                  <button
-                    type="button"
-                    className={planSegment === 'kids' ? 'active' : ''}
-                    onClick={() => setPlanSegment('kids')}
-                  >
-                    Kids & Juveniles (9 planes)
-                  </button>
-                </div>
-                <button type="button" className="ap-btn primary" onClick={handleSavePlansAndRules}>
-                  <Sparkles size={14} /> Guardar tarifas y reglas
-                </button>
-              </div>
-
-              {families.map((fam) => {
-                const items = segmentPlans.filter((p) => p.family === fam.id);
-                return (
-                  <div key={fam.id} className="ap-plan-group">
-                    <div className="ap-plan-group-title">
-                      <span>{fam.title}</span>
-                      <span className="ap-seg-tag">{fam.badge}</span>
-                    </div>
-                    <div className="ap-plan-grid">
-                      {items.map((plan) => {
-                        const val = getAlliancePlanPrice(plan.key, draftFees);
-                        return (
-                          <div key={plan.key} className={`ap-plan-card ${plan.recommended ? 'rec' : ''}`}>
-                            {plan.recommended && <span className="ap-plan-rec">Recomendado</span>}
-                            <strong>{plan.shortLabel}</strong>
-                            <p>{plan.subtitle}</p>
-                            {plan.cyclesTotal && plan.cyclesTotal > 1 && (
-                              <span className="ap-seg-tag" style={{ alignSelf: 'flex-start' }}>
-                                Total {plan.cyclesTotal} cuotas: {formatCLP(val * plan.cyclesTotal)}
-                              </span>
-                            )}
-                            {plan.monthlyEquivalent && (
-                              <span className="ap-seg-tag" style={{ alignSelf: 'flex-start' }}>
-                                Equivale a {formatCLP(plan.monthlyEquivalent)}/mes
-                              </span>
-                            )}
-                            <div className="ap-price-edit">
-                              <span style={{ fontSize: '0.73rem', fontWeight: 700, color: 'var(--ap-muted)' }}>
-                                Valor CLP ({plan.unitLabel})
-                              </span>
-                              <input
-                                type="number"
-                                step={500}
-                                value={val}
-                                onChange={(e) => setAlliancePrice(plan.key, plan.segment, parseInt(e.target.value, 10) || 0)}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-
-              <div className="ap-plan-group">
-                <div className="ap-plan-group-title">Reglas del Motor de Cobro Automático (Aislado Alliance)</div>
-                <div className="ap-rules-grid">
-                  <div className="ap-rule-field">
-                    <label>Día de cobro mensual (1–28)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={28}
-                      value={rules.billingDay}
-                      onChange={(e) => setRules({ ...rules, billingDay: Math.min(28, Math.max(1, parseInt(e.target.value, 10) || 5)) })}
-                    />
-                  </div>
-                  <div className="ap-rule-field">
-                    <label>Reintentos ante rechazo</label>
-                    <select
-                      value={rules.maxRetries}
-                      onChange={(e) => setRules({ ...rules, maxRetries: Number(e.target.value) })}
-                    >
-                      <option value={2}>2 reintentos</option>
-                      <option value={3}>3 reintentos (recomendado)</option>
-                      <option value={4}>4 reintentos</option>
-                    </select>
-                  </div>
-                  <div className="ap-rule-field">
-                    <label>Frecuencia de reintento</label>
-                    <select
-                      value={rules.retryIntervalHours}
-                      onChange={(e) => setRules({ ...rules, retryIntervalHours: Number(e.target.value) })}
-                    >
-                      <option value={24}>Cada 24 horas</option>
-                      <option value={48}>Cada 48 horas (recomendado)</option>
-                      <option value={72}>Cada 72 horas</option>
-                    </select>
-                  </div>
-                  <div className="ap-rule-field">
-                    <label>Aviso previo antes del cargo</label>
-                    <select
-                      value={rules.preChargeNoticeDays}
-                      onChange={(e) => setRules({ ...rules, preChargeNoticeDays: Number(e.target.value) })}
-                    >
-                      <option value={1}>1 día antes</option>
-                      <option value={3}>3 días antes (recomendado)</option>
-                      <option value={5}>5 días antes</option>
-                    </select>
-                  </div>
-                  <div className="ap-rule-field">
-                    <label>Al cumplir permanencia (6 o 12 cuotas)</label>
-                    <select
-                      value={rules.autoRenewCommitment ? 'renew' : 'notify'}
-                      onChange={(e) => setRules({ ...rules, autoRenewCommitment: e.target.value === 'renew' })}
-                    >
-                      <option value="renew">Renovar mensual al mismo valor</option>
-                      <option value="notify">Avisar para renovar manualmente</option>
-                    </select>
-                  </div>
-                  <div className="ap-rule-field">
-                    <label>Pasarela configurada (aislada)</label>
-                    <input type="text" value="Klap API (Pendiente credenciales)" readOnly />
-                  </div>
-                </div>
-              </div>
-            </>
-          )}
-
-          {/* ── TAB 3: COBROS DEL MES + ROADMAP ── */}
-          {tab === 'cobros' && (
-            <>
-              <div className="ap-kpis" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
-                <div className="ap-kpi ok">
-                  <span>Al Día este mes</span>
-                  <strong>{paidStudents.length}</strong>
-                  <small>{formatCLP(paidStudents.reduce((s, a) => s + (a.monthlyFee || 0), 0))} recaudados</small>
-                </div>
-                <div className="ap-kpi bad">
-                  <span>Pendientes</span>
-                  <strong>{pendingStudents.length}</strong>
-                  <small>{formatCLP(pendingStudents.reduce((s, a) => s + (a.monthlyFee || 0), 0))} por cobrar</small>
-                </div>
-              </div>
-
-              <div className="ap-sub-list">
-                {students.map((s) => {
-                  const sub = resolvedSubs[s.id];
-                  const plan = ALLIANCE_PLAN_MAP[sub.planKey];
-                  const last = s.history?.[s.history.length - 1] as { method?: string; date?: string } | undefined;
-                  return (
-                    <div key={s.id} className="ap-sub-row" style={{ gridTemplateColumns: '1.4fr 1.1fr 0.9fr 0.9fr auto' }}>
-                      <div>
-                        <div className="ap-student-name">{s.name}</div>
-                        <div className="ap-student-meta">{last?.method || 'Sin movimiento reciente'}</div>
-                      </div>
-                      <div className="ap-plan-title">{plan?.shortLabel || s.plan || 'Plan Alliance'}</div>
-                      <div className="ap-charge-amount">{formatCLP(s.monthlyFee || sub.amountClp)}</div>
-                      <div>
-                        <span className={`ap-pill ${s.isPaid ? 'ok' : 'bad'}`}>
-                          {s.isPaid ? 'Pagado' : 'Pendiente'}
-                        </span>
-                      </div>
-                      <div className="ap-actions">
-                        {!s.isPaid ? (
-                          <button type="button" className="ap-btn primary" onClick={() => onRegisterPayment(s.id)}>
-                            Anotar pago
-                          </button>
-                        ) : (
-                          <span className="ap-pill muted">{last?.date || 'Al día'}</span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="ap-roadmap">
-                <div className="ap-road-card">
-                  <span>Fase 2A · Próximo paso</span>
-                  <strong>Conexión Klap API (Suscripciones)</strong>
-                  <p>Enrolamiento real de tarjetas vía Klap Checkout, cobro recurrente por token y webhooks idempotentes.</p>
-                </div>
-                <div className="ap-road-card">
-                  <span>Fase 2B · Mesón / Recepción</span>
-                  <strong>POS Conectado en Recepción</strong>
-                  <p>Cobro de mensualidad, matrícula o pase diario desde el mesón con conciliación inmediata en la ficha del alumno.</p>
-                </div>
-                <div className="ap-road-card">
-                  <span>Fase 2C · Finanzas</span>
-                  <strong>Conciliación Bancaria</strong>
-                  <p>Cruce automático de abonos Klap + transferencias bancarias por RUT y monto, con cierre de caja exportable.</p>
-                </div>
-              </div>
-            </>
-          )}
+        <div className="al-fin-kpis">
+          <div className="al-fin-kpi">
+            <span>Recurrente / mes</span>
+            <strong>{formatCLP(metrics.mrr)}</strong>
+          </div>
+          <div className="al-fin-kpi">
+            <span>PAT activos</span>
+            <strong>
+              {metrics.activeCount}
+              <small> / {metrics.totalCount}</small>
+            </strong>
+          </div>
+          <div className="al-fin-kpi">
+            <span>Pendientes</span>
+            <strong className={metrics.pendingCount > 0 ? 'is-accent' : ''}>{metrics.pendingCount}</strong>
+          </div>
         </div>
       </section>
 
-      {/* ── MODAL DE ENROLAMIENTO / CAMBIO DE PLAN (VISTA PREVIA KLAP) ── */}
-      {modalStudent && (
-        <div className="ap-modal-backdrop" onClick={() => setModalStudent(null)}>
-          <div className="ap-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="ap-modal-head">
-              <div>
-                <div className="ap-kicker">Enrolamiento Débito Automático · Klap</div>
-                <h3>{modalStudent.name}</h3>
-              </div>
-              <button type="button" className="ap-modal-close" onClick={() => setModalStudent(null)}>
-                <X size={16} />
-              </button>
-            </div>
+      {/* Navegación limpia de 3 pestañas con subrayado */}
+      <nav className="al-fin-tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'ledger'}
+          className={tab === 'ledger' ? 'is-on' : ''}
+          onClick={() => setTab('ledger')}
+        >
+          Cobros y PAT
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'plans'}
+          className={tab === 'plans' ? 'is-on' : ''}
+          onClick={() => setTab('plans')}
+        >
+          Planes 2026
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'gateway'}
+          className={tab === 'gateway' ? 'is-on' : ''}
+          onClick={() => setTab('gateway')}
+        >
+          Pasarela y reglas
+        </button>
+      </nav>
 
-            <div className="ap-card-visual">
-              <div className="ap-card-visual-top">
-                <span>ALLIANCE PROVIDENCIA · PAT</span>
-                <span>{modalBrand}</span>
-              </div>
-              <div className="ap-card-visual-num">
-                •••• •••• •••• {modalLast4.replace(/\D/g, '').slice(-4).padStart(4, '4')}
-              </div>
-              <div className="ap-card-visual-foot">
-                <span>{modalStudent.name.toUpperCase()}</span>
-                <span>VENCE {modalExp || '09/28'}</span>
-              </div>
-            </div>
+      {notice && (
+        <div className="al-fin-toast" role="status">
+          <CheckCircle2 size={15} />
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice('')} aria-label="Cerrar aviso">
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
-            <div className="ap-modal-field">
-              <label>Plan Oficial 2026</label>
-              <select value={modalPlanKey} onChange={(e) => setModalPlanKey(e.target.value)}>
-                <optgroup label="Adultos">
-                  {ALLIANCE_PLANS.filter((p) => p.segment === 'adults').map((p) => (
-                    <option key={p.key} value={p.key}>
-                      {p.label} — {formatCLP(getAlliancePlanPrice(p.key, draftFees))} {p.unitLabel}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="Kids & Juveniles">
-                  {ALLIANCE_PLANS.filter((p) => p.segment === 'kids').map((p) => (
-                    <option key={p.key} value={p.key}>
-                      {p.label} — {formatCLP(getAlliancePlanPrice(p.key, draftFees))} {p.unitLabel}
-                    </option>
-                  ))}
-                </optgroup>
-              </select>
-            </div>
-
-            <div className="ap-modal-row">
-              <div className="ap-modal-field">
-                <label>Marca tarjeta (simulación)</label>
-                <select value={modalBrand} onChange={(e) => setModalBrand(e.target.value as typeof modalBrand)}>
-                  <option value="Visa">Visa</option>
-                  <option value="Mastercard">Mastercard</option>
-                  <option value="Amex">Amex</option>
-                  <option value="Débito">Débito</option>
-                </select>
-              </div>
-              <div className="ap-modal-field">
-                <label>Últimos 4 dígitos</label>
-                <input
-                  type="text"
-                  maxLength={4}
-                  value={modalLast4}
-                  onChange={(e) => setModalLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                />
-              </div>
-            </div>
-
-            <div className="ap-modal-field">
-              <label>Vencimiento (MM/AA)</label>
+      {/* PESTAÑA 1: TABLA LIMPIA DE COBROS Y PAT */}
+      {tab === 'ledger' && (
+        <section className="al-fin-card">
+          <div className="al-fin-toolbar">
+            <label className="al-fin-search">
+              <Search size={15} />
               <input
                 type="text"
-                maxLength={5}
-                value={modalExp}
-                onChange={(e) => setModalExp(e.target.value.slice(0, 5))}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar alumno o plan..."
               />
-            </div>
+            </label>
 
-            <div className="ap-modal-notice">
-              <strong>Modo vista previa (sin pasarela activa):</strong> al conectar la API de Klap en Fase 2, el botón abrirá el formulario seguro PCI-DSS de Klap y solo guardaremos el token cifrado + los últimos 4 dígitos.
-            </div>
-
-            <div className="ap-modal-actions">
-              <button type="button" className="ap-btn" onClick={() => setModalStudent(null)}>
-                Cancelar
-              </button>
-              <button type="button" className="ap-btn primary" onClick={handleConfirmEnrollment}>
-                <ShieldCheck size={15} /> Activar Débito Automático
-              </button>
+            <div className="al-fin-filters">
+              {(
+                [
+                  ['all', 'Todos'],
+                  ['active', 'PAT activo'],
+                  ['pending', 'Pendientes'],
+                  ['paused', 'Pausados'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={filter === id ? 'is-on' : ''}
+                  onClick={() => setFilter(id)}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
+
+          <div className="al-fin-table-wrap">
+            <table className="al-fin-table">
+              <thead>
+                <tr>
+                  <th>Alumno</th>
+                  <th>Monto</th>
+                  <th>Estado</th>
+                  <th className="al-hide-sm">Próximo cobro</th>
+                  <th className="is-right">Acción</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="al-fin-empty">
+                      No hay alumnos que coincidan con el filtro.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredRows.map(({ student, sub }) => {
+                    const plan = ALLIANCE_PLAN_MAP[sub.planKey];
+                    const pill = cleanStatusPill(sub.status);
+                    return (
+                      <tr key={student.id} className="al-fin-row-click" onClick={() => openDrawer(student)}>
+                        <td>
+                          <div className="al-fin-student">
+                            <strong>{student.name}</strong>
+                            <span>
+                              {plan?.shortLabel || 'Sin plan'}
+                              {sub.segment === 'kids' ? ' · Kids' : ''}
+                            </span>
+                          </div>
+                        </td>
+                        <td>
+                          <div className="al-fin-amount">
+                            <strong>{formatCLP(sub.amountClp)}</strong>
+                            {sub.cyclesTotal && sub.cyclesTotal > 1 ? (
+                              <span>
+                                Cuota {sub.cyclesCompleted}/{sub.cyclesTotal}
+                              </span>
+                            ) : (
+                              <span>Mensual</span>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          <span className={`al-fin-pill ${pill.cls}`}>{pill.label}</span>
+                        </td>
+                        <td className="al-hide-sm">
+                          <div className="al-fin-next">
+                            <strong>{formatShortDateES(sub.nextChargeDate)}</strong>
+                            <span>
+                              {sub.cardLast4 ? `${sub.cardBrand || 'Tarjeta'} •••• ${sub.cardLast4}` : 'Sin tarjeta'}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="is-right">
+                          <button
+                            type="button"
+                            className="al-fin-row-btn"
+                            onClick={(e) => { e.stopPropagation(); openDrawer(student); }}
+                          >
+                            Gestionar
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* PESTAÑA 2: PLANES 2026 (TABLA LIMPIA SIN TARJETAS RECARGADAS) */}
+      {tab === 'plans' && (
+        <section className="al-fin-card">
+          <div className="al-fin-toolbar">
+            <div className="al-fin-seg">
+              <button
+                type="button"
+                className={planSegment === 'adults' ? 'is-on' : ''}
+                onClick={() => setPlanSegment('adults')}
+              >
+                Adultos
+              </button>
+              <button
+                type="button"
+                className={planSegment === 'kids' ? 'is-on' : ''}
+                onClick={() => setPlanSegment('kids')}
+              >
+                Kids y Juveniles
+              </button>
+            </div>
+            <button type="button" className="al-fin-primary-btn" onClick={handleSavePlans}>
+              Guardar tarifas
+            </button>
+          </div>
+
+          <div className="al-fin-table-wrap">
+            <table className="al-fin-table">
+              <thead>
+                <tr>
+                  <th>Plan</th>
+                  <th>Modalidad</th>
+                  <th className="is-right">Valor CLP</th>
+                </tr>
+              </thead>
+              <tbody>
+                {plansForSegment.map((plan) => {
+                  const val = getAlliancePlanPrice(plan.key, draftFees);
+                  return (
+                    <tr key={plan.key}>
+                      <td>
+                        <div className="al-fin-student">
+                          <strong>{plan.shortLabel}</strong>
+                          <span>{plan.cyclesTotal && plan.cyclesTotal > 1 ? `${plan.cyclesTotal} cuotas mensuales` : plan.subtitle}</span>
+                        </div>
+                      </td>
+                      <td>
+                        <span className="al-fin-subtext">{plan.familyLabel || FAMILY_LABELS[plan.family] || plan.family}</span>
+                      </td>
+                      <td className="is-right">
+                        <div className="al-fin-price-input">
+                          <span>$</span>
+                          <input
+                            type="number"
+                            min={0}
+                            step={1}
+                            value={val}
+                            onChange={(e) =>
+                              setDraftFees((prev) => ({
+                                ...prev,
+                                [plan.key]: Math.max(0, Number(e.target.value) || 0),
+                              }))
+                            }
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* PESTAÑA 3: PASARELA MERCADO PAGO + REGLAS PAT */}
+      {tab === 'gateway' && (
+        <div className="al-fin-two-col">
+          <section className="al-fin-card al-fin-pad">
+            <div className="al-fin-card-head">
+              <MpLogo height={34} />
+              <span className={`al-fin-pill ${mpStatus?.connected ? 'is-active' : 'is-pending'}`}>
+                {mpStatus?.connected ? 'Conectado' : 'Pendiente'}
+              </span>
+            </div>
+
+            <dl className="al-fin-dl">
+              <div>
+                <dt>Sede</dt>
+                <dd>{mpStatus?.sedeName || 'Sede Providencia'}</dd>
+              </div>
+              <div>
+                <dt>Cuenta activa</dt>
+                <dd>{mpStatus?.email || (mpStatus?.connected ? `ID ${mpStatus.userId}` : 'No vinculada')}</dd>
+              </div>
+              <div>
+                <dt>Suscripciones PAT</dt>
+                <dd>Habilitado (cobro recurrente mensual)</dd>
+              </div>
+            </dl>
+
+            <div className="al-fin-gateway-actions">
+              <button
+                type="button"
+                className="al-fin-primary-btn"
+                disabled={mpBusy}
+                onClick={handleConnectMp}
+              >
+                <Link2 size={15} />
+                {mpBusy ? 'Abriendo…' : mpStatus?.connected ? 'Cambiar cuenta (OAuth)' : 'Conectar Mercado Pago'}
+              </button>
+              {mpStatus?.connected && (
+                <button
+                  type="button"
+                  className="al-fin-ghost-btn"
+                  disabled={mpBusy}
+                  onClick={handleDisconnectMp}
+                >
+                  <Unlink size={14} /> Desconectar
+                </button>
+              )}
+            </div>
+
+            {mpMsg && <p className="al-fin-msg">{mpMsg}</p>}
+          </section>
+
+          <section className="al-fin-card al-fin-pad">
+            <div className="al-fin-card-head">
+              <div className="al-fin-card-title">
+                <SlidersHorizontal size={16} />
+                <h3>Reglas de cobro automático</h3>
+              </div>
+            </div>
+
+            <div className="al-fin-form-rows">
+              <label>
+                <span>Día de cobro mensual</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={28}
+                  value={rules.billingDay}
+                  onChange={(e) => setRules({ ...rules, billingDay: Math.max(1, Math.min(28, Number(e.target.value) || 5)) })}
+                />
+              </label>
+
+              <label>
+                <span>Reintentos ante rechazo</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={5}
+                  value={rules.maxRetries}
+                  onChange={(e) => setRules({ ...rules, maxRetries: Math.max(1, Math.min(5, Number(e.target.value) || 3)) })}
+                />
+              </label>
+
+              <label>
+                <span>Aviso previo (días)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={rules.preChargeNoticeDays}
+                  onChange={(e) => setRules({ ...rules, preChargeNoticeDays: Math.max(1, Math.min(10, Number(e.target.value) || 3)) })}
+                />
+              </label>
+
+              <div className="al-fin-switch-row">
+                <span>Renovar automáticamente al finalizar ciclo</span>
+                <button
+                  type="button"
+                  className={`al-fin-toggle${rules.autoRenewCommitment ? ' is-on' : ''}`}
+                  onClick={() => setRules({ ...rules, autoRenewCommitment: !rules.autoRenewCommitment })}
+                >
+                  {rules.autoRenewCommitment ? 'Activo' : 'Manual'}
+                </button>
+              </div>
+            </div>
+
+            <button type="button" className="al-fin-primary-btn" onClick={handleSaveRules}>
+              Guardar reglas
+            </button>
+          </section>
+        </div>
+      )}
+
+      {/* DRAWER LATERAL LIMPIO POR ALUMNO (CERO SOBRECARGA EN LA TABLA) */}
+      {selectedStudent && selectedSub && (
+        <div className="al-fin-backdrop" onClick={() => setSelectedStudentId(null)}>
+          <aside className="al-fin-drawer" onClick={(e) => e.stopPropagation()} aria-label="Gestión de cobro del alumno">
+            <header className="al-fin-drawer-head">
+              <div>
+                <span className={`al-fin-pill ${cleanStatusPill(selectedSub.status).cls}`}>
+                  {cleanStatusPill(selectedSub.status).label}
+                </span>
+                <h3>{selectedStudent.name}</h3>
+                <p>{selectedStudent.email || 'Sin correo registrado'}</p>
+              </div>
+              <button
+                type="button"
+                className="al-fin-icon-btn"
+                onClick={() => setSelectedStudentId(null)}
+                aria-label="Cerrar"
+              >
+                <X size={18} />
+              </button>
+            </header>
+
+            <div className="al-fin-drawer-body">
+              <div className="al-fin-block">
+                <label className="al-fin-field">
+                  <span>Plan asignado</span>
+                  <select
+                    value={drawerPlanKey}
+                    onChange={(e) => setDrawerPlanKey(e.target.value)}
+                  >
+                    <optgroup label="Adultos">
+                      {ALLIANCE_PLANS.filter((p) => p.segment === 'adults').map((p) => (
+                        <option key={p.key} value={p.key}>
+                          {p.shortLabel} — {formatCLP(getAlliancePlanPrice(p.key, draftFees))}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Kids y Juveniles">
+                      {ALLIANCE_PLANS.filter((p) => p.segment === 'kids').map((p) => (
+                        <option key={p.key} value={p.key}>
+                          {p.shortLabel} — {formatCLP(getAlliancePlanPrice(p.key, draftFees))}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+                </label>
+
+                <div className="al-fin-inline-actions">
+                  <button type="button" className="al-fin-ghost-btn" onClick={handleSaveStudentPlan}>
+                    Actualizar plan
+                  </button>
+                  <button type="button" className="al-fin-ghost-btn" onClick={handleTogglePause}>
+                    {selectedSub.status === 'paused' ? (
+                      <>
+                        <PlayCircle size={14} /> Reactivar
+                      </>
+                    ) : (
+                      <>
+                        <PauseCircle size={14} /> Pausar
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="al-fin-block">
+                <span className="al-fin-block-title">Cobro con Mercado Pago</span>
+                <div className="al-fin-action-stack">
+                  <button
+                    type="button"
+                    className="al-fin-primary-btn is-full"
+                    disabled={drawerBusy !== null}
+                    onClick={handleCreateRealPat}
+                  >
+                    {drawerBusy === 'pat' ? <Loader2 size={15} className="al-spin" /> : <RefreshCw size={15} />}
+                    Activar PAT mensual (Mercado Pago)
+                  </button>
+
+                  <button
+                    type="button"
+                    className="al-fin-outline-btn is-full"
+                    disabled={drawerBusy !== null}
+                    onClick={handleCreateRealSingleCheckout}
+                  >
+                    {drawerBusy === 'single' ? <Loader2 size={15} className="al-spin" /> : <CreditCard size={15} />}
+                    Generar link cobro único (Mercado Pago)
+                  </button>
+
+                  <button
+                    type="button"
+                    className="al-fin-ghost-btn is-full"
+                    onClick={handleManualPayStudent}
+                  >
+                    <Check size={15} /> Registrar pago manual hoy
+                  </button>
+                </div>
+
+                {generatedLink && (
+                  <div className="al-fin-link-box">
+                    <div className="al-fin-link-meta">
+                      <strong>
+                        {generatedLink.kind === 'pat' ? 'Suscripción PAT lista' : 'Link de cobro listo'} · {formatCLP(generatedLink.amount)}
+                      </strong>
+                      <span>Mercado Pago en vivo</span>
+                    </div>
+                    <div className="al-fin-link-btns">
+                      <a
+                        href={generatedLink.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="al-fin-primary-btn"
+                      >
+                        <ExternalLink size={14} /> Abrir
+                      </a>
+                      <button type="button" className="al-fin-ghost-btn" onClick={handleCopyGenerated}>
+                        {copiedLink ? <Check size={14} /> : <Copy size={14} />}
+                        {copiedLink ? 'Copiado' : 'Copiar'}
+                      </button>
+                      <button type="button" className="al-fin-ghost-btn" onClick={handleShareWhatsapp}>
+                        <Send size={14} /> WhatsApp
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="al-fin-sim-wrap">
+                <button
+                  type="button"
+                  className="al-fin-link-btn"
+                  onClick={() => setShowSimTools((v) => !v)}
+                >
+                  {showSimTools ? 'Ocultar herramientas de demostración' : 'Herramientas de demostración'}
+                </button>
+                {showSimTools && (
+                  <div className="al-fin-inline-actions" style={{ marginTop: '0.7rem' }}>
+                    <button type="button" className="al-fin-ghost-btn" onClick={handleSimulateCharge}>
+                      Simular cobro OK
+                    </button>
+                    <button type="button" className="al-fin-ghost-btn" onClick={handleSimulateDecline}>
+                      Simular rechazo
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </aside>
         </div>
       )}
     </div>

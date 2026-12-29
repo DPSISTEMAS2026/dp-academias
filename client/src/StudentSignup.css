@@ -189,7 +189,7 @@
 
 .ss-plans {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 0.75rem;
 }
 
@@ -220,6 +220,41 @@
   font-size: 0.84rem;
   font-weight: 700;
   color: var(--ss-accent, #006970);
+}
+
+.ss-plan-tag {
+  display: inline-block;
+  font-style: normal;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 0.18rem 0.5rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ss-accent, #006970) 14%, transparent);
+  color: var(--ss-accent, #006970);
+  margin-bottom: 0.35rem;
+}
+
+.ss-plan-desc {
+  display: block;
+  margin-top: 0.35rem;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: #475569;
+  font-weight: 500;
+}
+
+.ss-club-note {
+  margin-top: 0.9rem;
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-left: 3px solid var(--ss-accent, #C81E2B);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: #334155;
 }
 
 .ss-terms-box {

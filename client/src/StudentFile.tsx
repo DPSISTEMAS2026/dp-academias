@@ -6,6 +6,7 @@ import type { Student, Belt, PlanFees } from './types';
 import { RANAS_PLANS, normalizeRanasPlan } from './data/plans';
 import BeltPath from './BeltPath';
 import { beltOrderForAcademy, currentRankLabel, formatShortDate, withProgress } from './data/grades';
+import { getAcademyDiscipline } from './data/academyDiscipline';
 import './StudentFile.css';
 
 type Tab = 'datos' | 'pagos' | 'agenda' | 'progreso';
@@ -96,7 +97,10 @@ export default function StudentFile({
   const isNorthside = String(academySlug || '').toLowerCase() === 'northsidefightclub';
   const isRanas = String(academySlug || '').toLowerCase() === 'ranasjiujitsu';
   const isNavarrete = String(academySlug || '').toLowerCase() === 'boxingclubnavarrete';
-  const visibleTabs = isNavarrete ? TABS.filter((t) => t.id !== 'progreso') : TABS;
+  const isLaSerena = String(academySlug || '').toLowerCase() === 'escueladeboxeolaserena';
+  const isKodomo = String(academySlug || '').toLowerCase().includes('kodomo');
+  const discipline = getAcademyDiscipline(academySlug);
+  const visibleTabs = !discipline.usesBelts ? TABS.filter((t) => t.id !== 'progreso') : TABS;
   const [tab, setTab] = useState<Tab>('datos');
   const [draft, setDraft] = useState<Student>(student);
   const [saving, setSaving] = useState(false);
@@ -294,8 +298,8 @@ export default function StudentFile({
             </div>
             <div className="sf-chips">
               {draft.allergies && <span>{draft.allergies}</span>}
-              <span>{draft.discipline || (isNavarrete ? 'Boxeo' : 'Sin disciplina')}</span>
-              {!isNavarrete && <span>{beltLabels[draft.belt] || draft.belt}</span>}
+              <span>{draft.discipline || discipline.defaultDiscipline}</span>
+              {discipline.usesBelts && <span>{beltLabels[draft.belt] || draft.belt}</span>}
               {sedeName && <span>{sedeName}</span>}
             </div>
             {age !== null && (
@@ -341,7 +345,7 @@ export default function StudentFile({
               </label>
               <label>
                 Disciplina
-                <input value={draft.discipline || ''} onChange={(e) => setField('discipline', e.target.value)} disabled={!isAdmin} placeholder="Jiu Jitsu Kids" />
+                <input value={draft.discipline || ''} onChange={(e) => setField('discipline', e.target.value)} disabled={!isAdmin} placeholder={discipline.defaultDiscipline} />
               </label>
               <label>
                 Alergias
@@ -360,7 +364,7 @@ export default function StudentFile({
                   </select>
                 </label>
               )}
-              {!isNavarrete && (
+              {discipline.usesBelts && (
                 <label>
                   Cinturón
                   <select value={draft.belt} onChange={(e) => setField('belt', e.target.value as Belt)} disabled={!isAdmin}>
@@ -524,6 +528,62 @@ export default function StudentFile({
                         }}
                       >
                         <option value="Boxeo">Boxeo — $15.000</option>
+                      </select>
+                    </label>
+                  ) : isLaSerena ? (
+                    <label>
+                      Plan
+                      <select
+                        value={draft.plan || 'Plan Mensual Full'}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const defaults: Record<string, number> = {
+                            'Plan Mensual Full': 42000,
+                            'Boxeo Online': 34990,
+                            'Boxeo Femenino': 35000,
+                            'Plan Clientas Antiguas': 35000,
+                            'Pase Diario': 5000,
+                          };
+                          const nextFee = fees?.adults?.[val] ?? defaults[val] ?? draft.monthlyFee ?? 42000;
+                          setDraft((prev) => ({
+                            ...prev,
+                            plan: val,
+                            discipline: 'Boxeo',
+                            monthlyFee: nextFee,
+                          }));
+                        }}
+                      >
+                        {[
+                          { key: 'Plan Mensual Full', fee: fees?.adults?.['Plan Mensual Full'] ?? 42000 },
+                          { key: 'Boxeo Online', fee: fees?.adults?.['Boxeo Online'] ?? 34990 },
+                          { key: 'Boxeo Femenino', fee: fees?.adults?.['Boxeo Femenino'] ?? 35000 },
+                          { key: 'Plan Clientas Antiguas', fee: fees?.adults?.['Plan Clientas Antiguas'] ?? 35000 },
+                          { key: 'Pase Diario', fee: fees?.adults?.['Pase Diario'] ?? 5000 },
+                        ].map((p) => (
+                          <option key={p.key} value={p.key}>{p.key} — {formatCLP(p.fee)}</option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : isKodomo ? (
+                    <label>
+                      Plan
+                      <select
+                        value={draft.plan || '2'}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const defaults: Record<string, number> = { '2': 35000, verano: 60000, '1': 7000 };
+                          const nextFee = fees?.adults?.[val] ?? defaults[val] ?? draft.monthlyFee ?? 35000;
+                          setDraft((prev) => ({
+                            ...prev,
+                            plan: val,
+                            discipline: 'Judo',
+                            monthlyFee: nextFee,
+                          }));
+                        }}
+                      >
+                        <option value="2">Mensualidad — {formatCLP(fees?.adults?.['2'] ?? 35000)}</option>
+                        <option value="verano">Escuela de Verano — {formatCLP(fees?.adults?.['verano'] ?? 60000)}</option>
+                        <option value="1">Clase individual — {formatCLP(fees?.adults?.['1'] ?? 7000)}</option>
                       </select>
                     </label>
                   ) : (

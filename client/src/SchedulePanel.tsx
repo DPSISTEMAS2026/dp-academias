@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Plus, Save, Trash2, X } from 'lucide-react';
 import type { ClassAudience, ClassSlot } from './types';
 import { CLASS_NAMES, DAYS, TEACHERS, defaultCapacity, findConflicts, isOpenMat, nextFreeSlot } from './data/schedule';
+import { getAcademyDiscipline } from './data/academyDiscipline';
 import { DEMO_LOCK, DEMO_MSG } from './demo';
 import { BRAND } from './brand';
 import PanelTabs from './PanelTabs';
@@ -17,9 +18,12 @@ type Props = {
   onSave: (slots: ClassSlot[]) => void;
   academyName?: string;
   academyLogo?: string;
+  academySlug?: string;
 };
 
-export default function SchedulePanel({ slots, sedes, activeSedeId, saving, onSave, academyName, academyLogo }: Props) {
+export default function SchedulePanel({ slots, sedes, activeSedeId, saving, onSave, academyName, academyLogo, academySlug }: Props) {
+  const discipline = getAcademyDiscipline(academySlug);
+  const isBoxing = discipline.kind === 'boxing';
   const [draft, setDraft] = useState<ClassSlot[]>(slots);
   const [saveHint, setSaveHint] = useState('');
   const [newIds, setNewIds] = useState<string[]>([]);
@@ -80,14 +84,33 @@ export default function SchedulePanel({ slots, sedes, activeSedeId, saving, onSa
     }));
   };
 
+  const suggestedClassNames = useMemo(() => {
+    const existing = draft.map((s) => s.name.trim()).filter(Boolean);
+    const base = isBoxing
+      ? ['Boxeo', 'Boxeo Femenino', 'Cardio Boxing', 'Training', 'Combate']
+      : discipline.kind === 'judo'
+        ? ['Judo Infantil', 'Judo Juvenil', 'Judo Adultos', 'Judo']
+        : CLASS_NAMES;
+    return Array.from(new Set([...existing, ...base]));
+  }, [draft, isBoxing, discipline.kind]);
+
+  const suggestedTeachers = useMemo(() => {
+    const existing = draft.map((s) => s.teacher.trim()).filter(Boolean);
+    if (existing.length > 0) return Array.from(new Set(existing));
+    return isBoxing ? ['Entrenador / Entrenadora'] : TEACHERS;
+  }, [draft, isBoxing]);
+
   const addRow = () => {
+    const defaultTeacher = draft.map((s) => s.teacher.trim()).find(Boolean) || (isBoxing ? '' : 'Entrenador 1');
     const created = {
       ...nextFreeSlot(draft, activeSedeId || sedes[0]?.id || 1, draft.length + 1),
       name: '',
+      teacher: defaultTeacher,
+      capacity: isBoxing ? 16 : 20,
     };
     setDraft((prev) => [created, ...prev]);
     setNewIds((prev) => [created.id, ...prev]);
-    setFlash(`Clase ${draft.length + 1} añadida arriba: ${created.day} ${created.startTime}–${created.endTime}. Completa el nombre y guarda.`);
+    setFlash(`Clase añadida: ${created.day} ${created.startTime}–${created.endTime}.`);
     setSaveHint('');
   };
 
@@ -264,18 +287,17 @@ export default function SchedulePanel({ slots, sedes, activeSedeId, saving, onSa
         </div>
         )}
         <datalist id="sch-class-names">
-          {CLASS_NAMES.map((n) => <option key={n} value={n} />)}
+          {suggestedClassNames.map((n) => <option key={n} value={n} />)}
         </datalist>
         <datalist id="sch-teachers">
-          {TEACHERS.map((n) => <option key={n} value={n} />)}
+          {suggestedTeachers.map((n) => <option key={n} value={n} />)}
         </datalist>
         {tab === 'pieza' && (
         <div className="sch-ig">
-          <h3>Para una historia</h3>
-          <p className="sch-ig-lead">El horario es dinámico: cambias clases y cupos, y queda listo para subirlo a Instagram.</p>
+          <h3>Historia</h3>
           <button type="button" className="sch-ig-hit" onClick={() => setPosterOpen(true)}>
             <IgPoster slots={draft} days={posterDays} times={timeRows} academyName={academyName} academyLogo={academyLogo} compact />
-            <span className="sch-ig-tap">Tocar para agrandar</span>
+            <span className="sch-ig-tap">Agrandar</span>
           </button>
         </div>
         )}

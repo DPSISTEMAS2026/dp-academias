@@ -3,6 +3,8 @@ import { Award, Cake, Calendar, Clock, CreditCard, Users } from 'lucide-react';
 import type { Belt, ClassSlot, Student } from './types';
 import { chileWeekday } from './data/attendance';
 import { getStudentBillingStatus, INACTIVE_DAYS_THRESHOLD } from './data/studentStatus';
+import { getAcademyDiscipline } from './data/academyDiscipline';
+import { BELT_LABELS, beltOrderForAcademy } from './data/grades';
 import { avatarSrc } from './brand';
 import PanelTabs from './PanelTabs';
 import './DashboardPanel.css';
@@ -114,8 +116,15 @@ function weeklyBirthdays(students: Student[]) {
 }
 
 export default function DashboardPanel({ students, slots, activeSedeId, academySlug, academyStudentCount, studentSoftCap, onOpenStudent, onGo }: Props) {
-  const isRanas = String(academySlug || '').toLowerCase().startsWith('ranas');
-  const paid = students.filter((s) => getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === 'PAID').length;
+  const slugLower = String(academySlug || '').toLowerCase();
+  const showWeeklyBirthdays = slugLower.startsWith('ranas') || slugLower === 'escueladeboxeolaserena';
+  const discipline = getAcademyDiscipline(academySlug);
+  const academyBelts = beltOrderForAcademy(academySlug).map((id) => ({
+    id,
+    label: BELT_LABELS[id] || BELTS.find((b) => b.id === id)?.label || id,
+  }));
+  const paidStudents = students.filter((s) => getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === 'PAID');
+  const paid = paidStudents.length;
   const pending = students.filter((s) => getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === 'PENDING');
   const todayName = chileWeekday();
   const todaySlots = useMemo(() => {
@@ -125,8 +134,18 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
       .sort((a, b) => String(a.startTime).localeCompare(String(b.startTime)));
   }, [slots, todayName, activeSedeId]);
   const births = upcomingBirthdays(students);
-  const weekBirths = useMemo(() => (isRanas ? weeklyBirthdays(students) : []), [students, isRanas]);
-  const maxBelt = Math.max(1, ...BELTS.map((b) => students.filter((s) => s.belt === b.id).length));
+  const weekBirths = useMemo(() => (showWeeklyBirthdays ? weeklyBirthdays(students) : []), [students, showWeeklyBirthdays]);
+  const maxBelt = Math.max(1, ...academyBelts.map((b) => students.filter((s) => s.belt === b.id).length));
+  const planBreakdown = useMemo(() => {
+    if (discipline.usesBelts) return [];
+    const counts = new Map<string, number>();
+    for (const s of paidStudents) {
+      const k = String(s.plan || 'Sin plan').trim() || 'Sin plan';
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  }, [discipline.usesBelts, paidStudents]);
+  const maxPlan = Math.max(1, ...planBreakdown.map(([, n]) => n));
 
   const [tab, setTab] = useState<'hoy' | 'pagos' | 'academia'>('hoy');
   void studentSoftCap;
@@ -157,7 +176,7 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
         </button>
       </div>
 
-      {isRanas && (
+      {showWeeklyBirthdays && (
         <section className="dp-card dash-bday-card">
           <div className="dp-head">
             <div>
@@ -178,7 +197,9 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
                   <div className="dash-who">
                     <strong>{row.student.name}</strong>
                     <span>
-                      {BELTS.find((b) => b.id === row.student.belt)?.label || row.student.belt}
+                      {discipline.usesBelts
+                        ? (BELT_LABELS[row.student.belt] || BELTS.find((b) => b.id === row.student.belt)?.label || row.student.belt)
+                        : (row.student.plan || 'Alumno')}
                       {row.turningAge ? ` · Cumple ${row.turningAge} años` : ''}
                     </span>
                   </div>
@@ -206,7 +227,7 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
           items={[
             { id: 'hoy', label: 'Hoy' },
             { id: 'pagos', label: `Pendientes (${pending.length})` },
-            { id: 'academia', label: 'Grados' },
+            { id: 'academia', label: discipline.usesBelts ? 'Grados' : 'Planes' },
           ]}
         />
         {tab === 'hoy' && (
@@ -234,7 +255,7 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
                 <div className="dash-ava"><img src={avatarSrc(s.avatar)} alt="" /></div>
                 <div className="dash-who">
                   <strong>{s.name}</strong>
-                  <span>{BELTS.find((b) => b.id === s.belt)?.label || s.belt}</span>
+                  <span>{discipline.usesBelts ? (BELT_LABELS[s.belt] || BELTS.find((b) => b.id === s.belt)?.label || s.belt) : (s.plan || 'Sin plan')}</span>
                 </div>
                 <em>Pendiente</em>
               </button>
@@ -246,19 +267,36 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
         )}
         {tab === 'academia' && (
           <div className="dp-body">
-            <div className="dash-belts">
-              {BELTS.map((b) => {
-                const n = students.filter((s) => s.belt === b.id).length;
-                return (
-                  <div key={b.id} className="dash-belt">
-                    <span className={`dash-dot belt-${b.id.toLowerCase()}`} />
-                    <strong>{b.label}</strong>
-                    <i style={{ width: `${(n / maxBelt) * 100}%` }} />
-                    <em>{n}</em>
-                  </div>
-                );
-              })}
-            </div>
+            {discipline.usesBelts ? (
+              <div className="dash-belts">
+                {academyBelts.map((b) => {
+                  const n = students.filter((s) => s.belt === b.id).length;
+                  return (
+                    <div key={b.id} className="dash-belt">
+                      <span className={`dash-dot belt-${b.id.toLowerCase()}`} />
+                      <strong>{b.label}</strong>
+                      <i style={{ width: `${(n / maxBelt) * 100}%` }} />
+                      <em>{n}</em>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="dash-belts">
+                {planBreakdown.length === 0 ? (
+                  <div className="dash-empty">Sin planes activos registrados aún.</div>
+                ) : (
+                  planBreakdown.map(([planName, n]) => (
+                    <div key={planName} className="dash-belt">
+                      <span className="dash-dot" style={{ background: 'var(--logo-green, #006970)' }} />
+                      <strong>{planName}</strong>
+                      <i style={{ width: `${(n / maxPlan) * 100}%` }} />
+                      <em>{n}</em>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
             {births.map((row) => (
               <button key={row.student.id} type="button" className="dash-row" onClick={() => onOpenStudent(row.student)}>
                 <div className="dash-who">
@@ -267,7 +305,9 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
                 </div>
               </button>
             ))}
-            <button type="button" className="dash-link" onClick={() => onGo('grades')}>Ver grados</button>
+            <button type="button" className="dash-link" onClick={() => onGo(discipline.usesBelts ? 'grades' : 'payments')}>
+              {discipline.usesBelts ? 'Ver grados' : 'Ver finanzas'}
+            </button>
           </div>
         )}
       </section>

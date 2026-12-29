@@ -21,6 +21,26 @@ type Props = {
   academySlug?: string;
   apiUrl?: string;
   sedeId?: number | null;
+  mpPassFee?: boolean;
+  onRefreshStudents?: () => void;
+};
+
+type MpSubscriptionRow = {
+  id: number;
+  student_id: string;
+  mp_preapproval_id: string;
+  plan_label: string;
+  base_amount: number;
+  charge_amount: number;
+  surcharge_applied: boolean;
+  payer_email?: string | null;
+  init_point?: string | null;
+  status: 'pending' | 'authorized' | 'paused' | 'cancelled';
+  next_payment_date?: string | null;
+  last_payment_id?: string | null;
+  last_payment_date?: string | null;
+  last_synced_at?: string | null;
+  created_at: string;
 };
 
 type MpStatus = {
@@ -50,6 +70,33 @@ const KODOMO_PLANS = [
   { key: '1', label: 'Clase individual', subtitle: '1 clase', defaultFee: 7000 },
 ] as const;
 
+const LASERENA_PLANS = [
+  { key: 'Plan Mensual Full', label: 'Plan Mensual Full', subtitle: 'Acceso total presencial · vigencia 1 mes', defaultFee: 42000 },
+  { key: 'Boxeo Online', label: 'Boxeo Online', subtitle: 'Modalidad online · precio de lanzamiento', defaultFee: 34990 },
+  { key: 'Boxeo Femenino', label: 'Boxeo Femenino', subtitle: 'Bloques femeninos · vigencia 1 mes', defaultFee: 35000 },
+  { key: 'Plan Clientas Antiguas', label: 'Plan Clientas Antiguas', subtitle: 'Tarifa preferencial clientas antiguas', defaultFee: 35000 },
+  { key: 'Pase Diario', label: 'Pase Diario', subtitle: '1 clase presencial · pago único', defaultFee: 5000 },
+] as const;
+
+function formatShortDateCL(iso?: string | null) {
+  if (!iso) return '—';
+  const raw = String(iso).trim();
+  const dateOnly = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const dt = dateOnly
+    ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
+    : new Date(raw);
+  if (Number.isNaN(dt.getTime())) return raw.slice(0, 10);
+  return dt.toLocaleDateString('es-CL', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function cleanPhoneForWa(phone?: string | null) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('56')) return digits;
+  if (digits.length === 9 && digits.startsWith('9')) return `56${digits}`;
+  return digits;
+}
+
 function dueLabel(day: number, cycleMode?: AutomationConfig['patCycleMode']) {
   if (cycleMode === '30_days_from_first_payment') return 'Cada 30 días';
   const now = new Date();
@@ -78,27 +125,47 @@ export default function PaymentsPanel({
   academySlug,
   apiUrl = '',
   sedeId = null,
+  mpPassFee = true,
+  onRefreshStudents,
 }: Props) {
   const slugLower = String(academySlug || '').toLowerCase();
   const isRanas = slugLower === 'ranasjiujitsu';
   const isRanasChiguayante = slugLower === 'ranaschiguayante';
   const isKodomo = slugLower.includes('kodomo');
+  const isLaSerena = slugLower === 'escueladeboxeolaserena';
   const [draftFees, setDraftFees] = useState<PlanFees>(fees);
   const [draftAuto, setDraftAuto] = useState<AutomationConfig>({
     reminderEnabled: true,
     mercadoPago: true,
     transfer: true,
-    patEnabled: isKodomo,
-    patCycleMode: isKodomo ? '30_days_from_first_payment' : 'fixed_day',
+    patEnabled: isKodomo || isLaSerena,
+    patCycleMode: isKodomo || isLaSerena ? '30_days_from_first_payment' : 'fixed_day',
     whatsappMonthlyReminder: true,
     whatsappExcludeInactiveDays: INACTIVE_DAYS_THRESHOLD,
     ...automation,
   });
   const [hint, setHint] = useState('');
-  const [tab, setTab] = useState<'planes' | 'cobros'>('cobros');
+  const [tab, setTab] = useState<'planes' | 'cobros' | 'suscripciones'>('cobros');
   const [mpStatus, setMpStatus] = useState<MpStatus | null>(null);
   const [mpBusy, setMpBusy] = useState(false);
   const [mpMsg, setMpMsg] = useState('');
+
+  // Suscripciones recurrentes (Mercado Pago PAT / Preapproval) — Escuela de Boxeo La Serena
+  const [subscriptions, setSubscriptions] = useState<MpSubscriptionRow[]>([]);
+  const [subsLoading, setSubsLoading] = useState(false);
+  const [subStudentId, setSubStudentId] = useState('');
+  const [subAmount, setSubAmount] = useState<number>(42000);
+  const [subPlanLabel, setSubPlanLabel] = useState('Plan Mensual Full');
+  const [subBusyId, setSubBusyId] = useState<string | null>(null);
+  const [subNotice, setSubNotice] = useState('');
+  const [subError, setSubError] = useState('');
+  const [createdSubLink, setCreatedSubLink] = useState<{
+    studentName: string;
+    phone?: string;
+    planLabel: string;
+    chargeAmount: number;
+    initPoint: string;
+  } | null>(null);
 
   useEffect(() => { setDraftFees(fees); }, [fees]);
   useEffect(() => {
@@ -116,9 +183,160 @@ export default function PaymentsPanel({
       .catch(() => {});
   };
 
+  const loadSubscriptions = () => {
+    if (!apiUrl || !isLaSerena) return;
+    setSubsLoading(true);
+    const qs = sedeId ? `?sedeId=${encodeURIComponent(String(sedeId))}` : '';
+    fetch(`${apiUrl}/api/mp/subscriptions${qs}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && Array.isArray(data.subscriptions)) {
+          setSubscriptions(data.subscriptions);
+        }
+      })
+      .catch(() => {})
+      .finally(() => setSubsLoading(false));
+  };
+
   useEffect(() => {
     loadMpStatus();
-  }, [apiUrl, sedeId]);
+    if (isLaSerena) loadSubscriptions();
+  }, [apiUrl, sedeId, isLaSerena]);
+
+  const handleSelectSubStudent = (sid: string) => {
+    setSubStudentId(sid);
+    setSubError('');
+    const st = students.find((x) => String(x.id) === String(sid));
+    if (st) {
+      setSubPlanLabel(st.plan || 'Plan Mensual Full');
+      setSubAmount(Number(st.monthlyFee || 0) || 42000);
+    }
+  };
+
+  const handleCreateSubscription = async () => {
+    if (!apiUrl || !subStudentId || subBusyId) return;
+    const st = students.find((x) => String(x.id) === String(subStudentId));
+    if (!st) return;
+    setSubBusyId('create');
+    setSubError('');
+    setSubNotice('');
+    setCreatedSubLink(null);
+    try {
+      const res = await fetch(`${apiUrl}/api/mp/create-subscription`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentId: st.id,
+          planLabel: subPlanLabel || st.plan || 'Plan Mensual Full',
+          amount: Number(subAmount || st.monthlyFee || 42000),
+          payerEmail: st.email || undefined,
+          sedeId: sedeId || undefined,
+          withSurcharge: mpPassFee,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.init_point) {
+        setSubError(data.error || 'No se pudo generar la suscripción en Mercado Pago.');
+        return;
+      }
+      setCreatedSubLink({
+        studentName: st.name,
+        phone: st.phone,
+        planLabel: subPlanLabel || st.plan || 'Plan Mensual',
+        chargeAmount: Number(data.amount || subAmount),
+        initPoint: data.init_point,
+      });
+      setSubNotice(`Link de suscripción generado para ${st.name}. Compártelo para que active el pago automático.`);
+      loadSubscriptions();
+    } catch {
+      setSubError('Error de red al conectar con el servidor de suscripciones.');
+    } finally {
+      setSubBusyId(null);
+    }
+  };
+
+  const handleSyncSubscription = async (preapprovalId: string) => {
+    if (!apiUrl || subBusyId) return;
+    setSubBusyId(`sync:${preapprovalId}`);
+    setSubError('');
+    setSubNotice('');
+    try {
+      const res = await fetch(`${apiUrl}/api/mp/subscriptions/${encodeURIComponent(preapprovalId)}/sync`, {
+        method: 'POST',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setSubError(data.error || 'No se pudo sincronizar con Mercado Pago.');
+        return;
+      }
+      const applied = Number(data.appliedPayments || 0);
+      setSubNotice(
+        applied > 0
+          ? `Suscripción sincronizada (${data.subscription?.status || 'ok'}) y ${applied} cobro(s) aplicados.`
+          : `Estado actualizado desde Mercado Pago: ${data.subscription?.status || 'ok'}.`
+      );
+      loadSubscriptions();
+      if (applied > 0 && onRefreshStudents) onRefreshStudents();
+    } catch {
+      setSubError('Error de red al sincronizar la suscripción.');
+    } finally {
+      setSubBusyId(null);
+    }
+  };
+
+  const handleUpdateSubscription = async (preapprovalId: string, action: 'pause' | 'resume' | 'cancel', studentName: string) => {
+    if (!apiUrl || subBusyId) return;
+    const confirmText =
+      action === 'cancel'
+        ? `¿Cancelar definitivamente la suscripción mensual de ${studentName}? Dejará de cobrarse automáticamente en Mercado Pago.`
+        : action === 'pause'
+          ? `¿Pausar temporalmente los cobros automáticos de ${studentName}?`
+          : `¿Reactivar la suscripción mensual automática de ${studentName}?`;
+    if (!window.confirm(confirmText)) return;
+
+    setSubBusyId(`${action}:${preapprovalId}`);
+    setSubError('');
+    setSubNotice('');
+    try {
+      const res = await fetch(`${apiUrl}/api/mp/subscriptions/${encodeURIComponent(preapprovalId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setSubError(data.error || 'No se pudo actualizar la suscripción en Mercado Pago.');
+        return;
+      }
+      setSubNotice(`Suscripción de ${studentName} actualizada correctamente.`);
+      loadSubscriptions();
+    } catch {
+      setSubError('Error de red al actualizar la suscripción.');
+    } finally {
+      setSubBusyId(null);
+    }
+  };
+
+  const openWaSubscription = (studentName: string, phone: string | undefined, plan: string, amount: number, link: string) => {
+    const firstName = studentName.split(' ')[0] || studentName;
+    const text = `Hola ${firstName}, aquí tienes tu enlace de suscripción mensual automática en Escuela de Boxeo La Serena (${plan} · ${formatCLP(amount)}/mes vía Mercado Pago): ${link}`;
+    const num = cleanPhoneForWa(phone);
+    const url = num
+      ? `https://wa.me/${num}?text=${encodeURIComponent(text)}`
+      : `https://wa.me/?text=${encodeURIComponent(text)}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  const latestSubByStudent = new Map<string, MpSubscriptionRow>();
+  if (isLaSerena) {
+    for (const sub of subscriptions) {
+      const key = String(sub.student_id);
+      if (!latestSubByStudent.has(key)) latestSubByStudent.set(key, sub);
+    }
+  }
+  const activeSubs = subscriptions.filter((s) => s.status === 'authorized');
+  const pendingSubs = subscriptions.filter((s) => s.status === 'pending');
+  const stoppedSubs = subscriptions.filter((s) => s.status === 'paused' || s.status === 'cancelled');
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -206,17 +424,29 @@ export default function PaymentsPanel({
         <div className="pay-head">
           <div className="pay-kicker">Finanzas</div>
           <h2>
-            {tab === 'planes' ? 'Planes y mensualidades' : 'Control de pagos'}
+            {tab === 'planes'
+              ? 'Planes y mensualidades'
+              : tab === 'suscripciones'
+                ? 'Suscripciones automáticas'
+                : 'Control de pagos'}
           </h2>
         </div>
         <PanelTabs
           name="finanzas"
           value={tab}
           onChange={(id) => setTab(id as typeof tab)}
-          items={[
-            { id: 'cobros', label: 'Cobros' },
-            { id: 'planes', label: 'Planes' },
-          ]}
+          items={
+            isLaSerena
+              ? [
+                  { id: 'cobros', label: 'Cobros' },
+                  { id: 'suscripciones', label: `Suscripciones${activeSubs.length ? ` (${activeSubs.length})` : ''}` },
+                  { id: 'planes', label: 'Planes' },
+                ]
+              : [
+                  { id: 'cobros', label: 'Cobros' },
+                  { id: 'planes', label: 'Planes' },
+                ]
+          }
         />
 
         {tab === 'planes' && (
@@ -253,6 +483,21 @@ export default function PaymentsPanel({
               ))
             ) : isKodomo ? (
               KODOMO_PLANS.map((plan) => (
+                <div className="pay-plan" key={plan.key}>
+                  <div>
+                    <strong>{plan.label}</strong>
+                    <span>{plan.subtitle}</span>
+                  </div>
+                  <input
+                    type="number"
+                    step={1000}
+                    value={draftFees.adults[plan.key] ?? plan.defaultFee}
+                    onChange={(e) => setPlanPrice(plan.key, parseInt(e.target.value, 10) || 0)}
+                  />
+                </div>
+              ))
+            ) : isLaSerena ? (
+              LASERENA_PLANS.map((plan) => (
                 <div className="pay-plan" key={plan.key}>
                   <div>
                     <strong>{plan.label}</strong>
@@ -379,6 +624,288 @@ export default function PaymentsPanel({
           </div>
         )}
 
+        {tab === 'suscripciones' && isLaSerena && (
+          <div className="pay-body">
+            <div className="pay-stats pay-stats-3 pay-stats-inline">
+              <div className="pay-stat ok">
+                <span>Activas (PAT)</span>
+                <strong>{activeSubs.length}</strong>
+              </div>
+              <div className="pay-stat note">
+                <span>Pendientes de activar</span>
+                <strong>{pendingSubs.length}</strong>
+              </div>
+              <div className="pay-stat muted">
+                <span>Pausadas / Canceladas</span>
+                <strong>{stoppedSubs.length}</strong>
+              </div>
+            </div>
+
+            {mpStatus && !mpStatus.connected && (
+              <div className="pay-sub-alert">
+                <div>
+                  <strong>Conecta Mercado Pago para activar suscripciones</strong>
+                  <span>Las suscripciones mensuales se cobran directo en la cuenta Mercado Pago de la escuela.</span>
+                </div>
+                <button type="button" className="pay-mp-btn" onClick={() => setTab('planes')}>
+                  Ir a conectar Mercado Pago
+                </button>
+              </div>
+            )}
+
+            <div className="pay-sub-creator">
+              <div className="pay-sub-creator-head">
+                <div>
+                  <div className="pay-pat-kicker">Cobro recurrente mensual · Mercado Pago</div>
+                  <h3>Generar enlace de suscripción para un alumno</h3>
+                </div>
+                <MpLogo height={24} />
+              </div>
+
+              <div className="pay-sub-form">
+                <label className="pay-sub-field">
+                  <span>Alumno</span>
+                  <select
+                    className="pay-select"
+                    value={subStudentId}
+                    onChange={(e) => handleSelectSubStudent(e.target.value)}
+                  >
+                    <option value="">Selecciona un alumno…</option>
+                    {students.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.name} · {planLabel(st.plan)} ({formatCLP(st.monthlyFee || 0)})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="pay-sub-field">
+                  <span>Plan</span>
+                  <input
+                    type="text"
+                    className="pay-input"
+                    value={subPlanLabel}
+                    onChange={(e) => setSubPlanLabel(e.target.value)}
+                    placeholder="Plan Mensual Full"
+                  />
+                </label>
+
+                <label className="pay-sub-field pay-sub-field-sm">
+                  <span>Monto base (CLP)</span>
+                  <input
+                    type="number"
+                    step={1000}
+                    min={1000}
+                    className="pay-input"
+                    value={subAmount}
+                    onChange={(e) => setSubAmount(parseInt(e.target.value, 10) || 0)}
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  className="pay-save pay-sub-submit"
+                  disabled={!subStudentId || subBusyId === 'create' || (mpStatus ? !mpStatus.connected : false)}
+                  onClick={handleCreateSubscription}
+                >
+                  {subBusyId === 'create' ? 'Creando…' : 'Crear suscripción'}
+                </button>
+              </div>
+
+              <p className="pay-sub-footnote">
+                {mpPassFee
+                  ? 'Se aplica recargo automático de comisión Mercado Pago al monto cobrado mensualmente.'
+                  : 'Se cobra el monto base exacto cada mes desde la fecha de activación del alumno.'}
+              </p>
+
+              {subError && <div className="pay-sub-feedback is-error">{subError}</div>}
+              {subNotice && <div className="pay-sub-feedback is-ok">{subNotice}</div>}
+
+              {createdSubLink && (
+                <div className="pay-sub-linkbox">
+                  <div className="pay-sub-linkbox-info">
+                    <strong>Enlace listo para {createdSubLink.studentName}</strong>
+                    <span>
+                      {createdSubLink.planLabel} · {formatCLP(createdSubLink.chargeAmount)} / mes
+                    </span>
+                    <code>{createdSubLink.initPoint}</code>
+                  </div>
+                  <div className="pay-sub-linkbox-actions">
+                    <button
+                      type="button"
+                      className="pay-sub-btn"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(createdSubLink.initPoint);
+                        setSubNotice('Enlace de suscripción copiado al portapapeles.');
+                      }}
+                    >
+                      Copiar link
+                    </button>
+                    <button
+                      type="button"
+                      className="pay-sub-btn is-wa"
+                      onClick={() =>
+                        openWaSubscription(
+                          createdSubLink.studentName,
+                          createdSubLink.phone,
+                          createdSubLink.planLabel,
+                          createdSubLink.chargeAmount,
+                          createdSubLink.initPoint
+                        )
+                      }
+                    >
+                      Enviar por WhatsApp
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="pay-sub-table-head">
+              <strong>Historial de suscripciones ({subscriptions.length})</strong>
+              <button
+                type="button"
+                className="pay-sub-btn"
+                disabled={subsLoading}
+                onClick={loadSubscriptions}
+              >
+                {subsLoading ? 'Actualizando…' : 'Refrescar lista'}
+              </button>
+            </div>
+
+            {subscriptions.length === 0 ? (
+              <div className="pay-sub-empty">
+                Aún no hay suscripciones creadas. Selecciona un alumno arriba o permite que la active desde su portal.
+              </div>
+            ) : (
+              <table className="pay-table">
+                <thead>
+                  <tr>
+                    <th>Alumno</th>
+                    <th>Plan</th>
+                    <th>Cobro mensual</th>
+                    <th>Estado</th>
+                    <th>Últ. cobro / Próx.</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {subscriptions.map((sub) => {
+                    const st = students.find((x) => String(x.id) === String(sub.student_id));
+                    const stName = st?.name || sub.payer_email || sub.student_id;
+                    const pillClass =
+                      sub.status === 'authorized'
+                        ? 'ok'
+                        : sub.status === 'pending'
+                          ? 'note'
+                          : sub.status === 'paused'
+                            ? 'muted'
+                            : 'bad';
+                    const statusLabel =
+                      sub.status === 'authorized'
+                        ? 'Activa'
+                        : sub.status === 'pending'
+                          ? 'Pendiente'
+                          : sub.status === 'paused'
+                            ? 'Pausada'
+                            : 'Cancelada';
+                    const rowBusy = subBusyId?.endsWith(`:${sub.mp_preapproval_id}`);
+                    return (
+                      <tr key={sub.id}>
+                        <td>
+                          <div>{stName}</div>
+                          {sub.payer_email && <div className="pay-sub-email">{sub.payer_email}</div>}
+                        </td>
+                        <td>{sub.plan_label}</td>
+                        <td>
+                          <div>{formatCLP(sub.charge_amount)}</div>
+                          {sub.surcharge_applied && sub.charge_amount !== sub.base_amount && (
+                            <div className="pay-sub-email">Base {formatCLP(sub.base_amount)}</div>
+                          )}
+                        </td>
+                        <td>
+                          <span className={`pay-pill ${pillClass}`}>{statusLabel}</span>
+                        </td>
+                        <td>
+                          <div className="pay-sub-dates">
+                            <span>Últ: {sub.last_payment_date ? formatShortDateCL(sub.last_payment_date) : '—'}</span>
+                            <span>Próx: {formatShortDateCL(sub.next_payment_date)}</span>
+                          </div>
+                        </td>
+                        <td>
+                          <div className="pay-sub-actions">
+                            <button
+                              type="button"
+                              className="pay-sub-btn"
+                              disabled={Boolean(rowBusy)}
+                              onClick={() => handleSyncSubscription(sub.mp_preapproval_id)}
+                            >
+                              {rowBusy && subBusyId?.startsWith('sync:') ? '…' : 'Sincronizar'}
+                            </button>
+                            {sub.status === 'pending' && sub.init_point && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="pay-sub-btn"
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(sub.init_point || '');
+                                    setSubNotice(`Link de ${stName} copiado.`);
+                                  }}
+                                >
+                                  Copiar
+                                </button>
+                                <button
+                                  type="button"
+                                  className="pay-sub-btn is-wa"
+                                  onClick={() =>
+                                    openWaSubscription(stName, st?.phone, sub.plan_label, sub.charge_amount, sub.init_point || '')
+                                  }
+                                >
+                                  WhatsApp
+                                </button>
+                              </>
+                            )}
+                            {sub.status === 'authorized' && (
+                              <button
+                                type="button"
+                                className="pay-sub-btn"
+                                disabled={Boolean(rowBusy)}
+                                onClick={() => handleUpdateSubscription(sub.mp_preapproval_id, 'pause', stName)}
+                              >
+                                Pausar
+                              </button>
+                            )}
+                            {sub.status === 'paused' && (
+                              <button
+                                type="button"
+                                className="pay-sub-btn is-ok"
+                                disabled={Boolean(rowBusy)}
+                                onClick={() => handleUpdateSubscription(sub.mp_preapproval_id, 'resume', stName)}
+                              >
+                                Reactivar
+                              </button>
+                            )}
+                            {(sub.status === 'authorized' || sub.status === 'paused' || sub.status === 'pending') && (
+                              <button
+                                type="button"
+                                className="pay-sub-btn is-danger"
+                                disabled={Boolean(rowBusy)}
+                                onClick={() => handleUpdateSubscription(sub.mp_preapproval_id, 'cancel', stName)}
+                              >
+                                Cancelar
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+
         {tab === 'cobros' && (
           <div>
             <div className="pay-stats pay-stats-3">
@@ -409,11 +936,23 @@ export default function PaymentsPanel({
               <tbody>
                 {students.map((s) => {
                   const billing = getStudentBillingStatus(s, inactiveThreshold);
+                  const studentSub = isLaSerena ? latestSubByStudent.get(String(s.id)) : undefined;
                   return (
                     <tr key={s.id}>
-                      <td>{s.name}</td>
+                      <td>
+                        <div>{s.name}</div>
+                        {studentSub && (studentSub.status === 'authorized' || studentSub.status === 'pending') && (
+                          <span className={`pay-sub-mini ${studentSub.status === 'authorized' ? 'is-ok' : 'is-pending'}`}>
+                            {studentSub.status === 'authorized' ? 'PAT activo' : 'PAT pendiente'}
+                          </span>
+                        )}
+                      </td>
                       <td>{planLabel(s.plan)}</td>
-                      <td>{dueLabel(draftAuto.reminderDay, draftAuto.patCycleMode)}</td>
+                      <td>
+                        {isLaSerena && s.ficha?.validUntil
+                          ? formatShortDateCL(String(s.ficha.validUntil))
+                          : dueLabel(draftAuto.reminderDay, draftAuto.patCycleMode)}
+                      </td>
                       <td>{formatCLP(s.monthlyFee || 0)}</td>
                       <td>
                         <span

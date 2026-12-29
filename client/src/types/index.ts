@@ -13,6 +13,10 @@ export interface Video {
     format?: 'video' | 'document';
     discipline?: string;
     belts?: Belt[];
+    allowedPlans?: string[];
+    allowedStudents?: string[];
+    unlockAfterVideoId?: string | null;
+    sortOrder?: number;
     authorizedOnly?: boolean;
     duration?: string;
     beltLevel?: string;
@@ -60,12 +64,14 @@ export interface Student {
         time: string;
         name: string;
         timestamp: number;
+        classDate?: string;
     }[];
     weight?: number;
     gender?: 'MALE' | 'FEMALE';
     terms_accepted?: boolean;
     sedeId?: number;
     sede_id?: number;
+    ficha?: Record<string, any>;
     progress?: StudentProgress;
 }
 

@@ -78,10 +78,22 @@ type GroupQuotaInfo = {
   preRegistered?: number;
 };
 
+type InviteMeta = {
+  valid: boolean;
+  status: 'valid' | 'missing' | 'invalid' | 'used' | 'expired' | 'revoked';
+  inviteeName?: string;
+  inviteeEmail?: string;
+  inviteePhone?: string;
+  planName?: string;
+  expiresAt?: string | null;
+};
+
 type EnrollmentInfo = {
   academy: PublicAcademy;
   sedes: { id: number; name: string; address?: string }[];
   fees: PlanFees;
+  inviteOnly?: boolean;
+  invite?: InviteMeta;
   groupQuotas?: {
     A?: GroupQuotaInfo;
     B?: GroupQuotaInfo;
@@ -93,6 +105,41 @@ type Props = {
   onSuccessLogin?: (data: { token: string; student: Student; academy: PublicAcademy }) => void;
   onGoLogin: () => void;
 };
+
+const LA_SERENA_PLAN_OPTIONS: { id: string; label: string; desc: string; unit: string; badge?: string }[] = [
+  {
+    id: 'Plan Mensual Full',
+    label: 'Plan Mensual Full',
+    desc: 'Sin restricciones · Boxeo, Training, Cardio Boxing, Femenino y Combate',
+    unit: ' / mes',
+    badge: 'Sin restricciones',
+  },
+  {
+    id: 'Boxeo Online',
+    label: 'Boxeo Online',
+    desc: 'Modalidad online · Precio de lanzamiento',
+    unit: ' / mes',
+    badge: 'Lanzamiento',
+  },
+  {
+    id: 'Boxeo Femenino',
+    label: 'Boxeo Femenino',
+    desc: 'Exclusivo clases de Boxeo Femenino · Martes y Jueves 18:00 hrs',
+    unit: ' / mes',
+  },
+  {
+    id: 'Plan Clientas Antiguas',
+    label: 'Plan Clientas Antiguas',
+    desc: 'Exclusivo clases AM (09:00 a 11:00 hrs)',
+    unit: ' / mes',
+  },
+  {
+    id: 'Pase Diario',
+    label: 'Pase Diario',
+    desc: 'Válido por 1 clase a elección · Sin clase de prueba gratuita',
+    unit: ' / clase',
+  },
+];
 
 const PLAN_OPTIONS: { id: string; label: string }[] = [
   { id: '2', label: '2 clases por semana' },
@@ -139,6 +186,8 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
     : null;
   const slugParam = searchParams?.get('slug') || searchParams?.get('preview') || '';
   const previewParam = searchParams?.get('preview') || '';
+  const planParam = searchParams?.get('plan') || '';
+  const inviteParam = (searchParams?.get('invite') || '').trim();
   const siteHomeHref = previewParam
     ? appPath(`/?preview=${encodeURIComponent(previewParam)}`)
     : appPath('/');
@@ -180,9 +229,10 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
 
   useEffect(() => {
     setLoading(true);
-    const url = slugParam
-      ? `${apiUrl}/api/public/enrollment-info?slug=${encodeURIComponent(slugParam)}`
-      : `${apiUrl}/api/public/enrollment-info`;
+    const qs = new URLSearchParams();
+    if (slugParam) qs.set('slug', slugParam);
+    if (inviteParam) qs.set('invite', inviteParam);
+    const url = `${apiUrl}/api/public/enrollment-info${qs.toString() ? `?${qs.toString()}` : ''}`;
     fetch(url)
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
@@ -191,6 +241,12 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
       })
       .then((data) => {
         setInfo(data);
+        if (data.invite?.valid) {
+          if (data.invite.inviteeName) setName((prev) => prev || data.invite!.inviteeName!);
+          if (data.invite.inviteeEmail) setEmail((prev) => prev || data.invite!.inviteeEmail!);
+          if (data.invite.inviteePhone) setPhone((prev) => prev || data.invite!.inviteePhone!);
+          if (data.invite.planName) setPlan(data.invite.planName);
+        }
         if (data.academy?.name) {
           document.title = `Inscripción · ${data.academy.name}`;
         }
@@ -221,7 +277,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
       })
       .catch((err) => setLoadError(err instanceof Error ? err.message : 'Error cargando inscripción.'))
       .finally(() => setLoading(false));
-  }, [apiUrl, slugParam]);
+  }, [apiUrl, slugParam, inviteParam]);
 
   const age = useMemo(() => calcAge(birthDate), [birthDate]);
   const cachedAcademy = useMemo(() => {
@@ -246,19 +302,26 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
   const nameLower = String(activeAcademy?.name || '').toLowerCase();
   const isRanasFilial = slugLower.includes('ranas') && slugLower !== 'ranasjiujitsu';
   const isKodomo = slugLower.includes('kodomo') || slugLower.includes('judo');
-  const isDarkBrand = ['#dc2626', '#e11d24', '#b91c1c', '#991b1b', '#d91e18', '#09090b', '#000000', '#111111'].includes(rawAccent.toLowerCase())
+  const isLaSerena = slugLower.includes('laserena') || slugLower.includes('boxeolaserena');
+  const isDarkBrand = ['#dc2626', '#e11d24', '#c81e2b', '#b91c1c', '#991b1b', '#d91e18', '#09090b', '#000000', '#111111'].includes(rawAccent.toLowerCase())
     || slugLower.includes('northside')
     || slugLower.includes('navarrete')
+    || isLaSerena
     || isRanasFilial
     || isKodomo;
   const isStrictNorthside = slugLower.includes('northside');
-  const isBoxingAcademy = slugLower.includes('boxing') || slugLower.includes('navarrete') || nameLower.includes('boxing') || nameLower.includes('boxeo');
-  const accent = isDarkBrand && ['#dc2626', '#d91e18'].includes(rawAccent.toLowerCase()) ? '#B82626' : rawAccent;
+  const isBoxingAcademy = slugLower.includes('boxing') || slugLower.includes('navarrete') || isLaSerena || nameLower.includes('boxing') || nameLower.includes('boxeo');
+  const accent = isLaSerena
+    ? '#C81E2B'
+    : (isDarkBrand && ['#dc2626', '#d91e18'].includes(rawAccent.toLowerCase()) ? '#B82626' : rawAccent);
   const academyName = activeAcademy?.name || 'la academia';
   const logoSrc = activeAcademy ? academyLogoSrc(activeAcademy, apiUrl) : '';
   const activeBeltOptions = isKodomo ? JUDO_BELT_OPTIONS : BELT_OPTIONS;
 
   const activePlanOptions = useMemo(() => {
+    if (isLaSerena) {
+      return LA_SERENA_PLAN_OPTIONS;
+    }
     if (isRanasFilial) {
       return [
         { id: '2', label: 'Plan 2x Semana' },
@@ -274,7 +337,20 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
       ];
     }
     return PLAN_OPTIONS;
-  }, [isRanasFilial, isKodomo]);
+  }, [isLaSerena, isRanasFilial, isKodomo]);
+
+  useEffect(() => {
+    if (isLaSerena) {
+      const matched = LA_SERENA_PLAN_OPTIONS.find(
+        (p) => p.id.toLowerCase() === planParam.trim().toLowerCase()
+      );
+      setPlan((prev) => {
+        if (matched) return matched.id;
+        if (LA_SERENA_PLAN_OPTIONS.some((p) => p.id === prev)) return prev;
+        return 'Plan Mensual Full';
+      });
+    }
+  }, [isLaSerena, planParam]);
 
   const feeGroup = isMinor ? info?.fees?.kids : info?.fees?.adults;
   const planPrices = useMemo(
@@ -396,6 +472,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
         headers,
         body: JSON.stringify({
           slug: info?.academy?.slug || slugParam || undefined,
+          inviteToken: inviteParam || undefined,
           name,
           email,
           phone,
@@ -453,17 +530,24 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
           <img
             src={logoSrc}
             alt={academyName}
-            style={(slugLower.includes('ranas') || isKodomo)
-              ? { borderRadius: '50%', objectFit: 'cover', border: `2px solid ${isKodomo ? '#D99B26' : '#05A86A'}` }
+            style={(slugLower.includes('ranas') || isKodomo || isLaSerena)
+              ? {
+                  width: 44,
+                  height: 44,
+                  borderRadius: '50%',
+                  objectFit: 'cover',
+                  background: isLaSerena ? '#ffffff' : 'transparent',
+                  border: `2px solid ${isKodomo ? '#D99B26' : (isLaSerena ? '#C81E2B' : '#05A86A')}`,
+                }
               : undefined}
           />
           <div>
             <strong>{academyName}</strong>
-            <span>Creación de perfil de alumno</span>
+            <span>{isLaSerena ? 'Espacio Eukaliptus · Sector La Florida, La Serena' : 'Creación de perfil de alumno'}</span>
           </div>
         </div>
         <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
-          {hasOwnSite && (
+          {(hasOwnSite || Boolean(previewParam)) && (
             <a href={siteHomeHref} className="ss-btn-ghost">
               <ChevronLeft size={15} /> Sitio
             </a>
@@ -523,6 +607,55 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                 Ir al acceso de alumnos
               </button>
               <a href={appPath('/')} className="ss-btn-ghost">
+                Volver al sitio
+              </a>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  const requiresInvite = Boolean(info?.inviteOnly || isLaSerena);
+  const inviteStatusValue = info?.invite?.status || (inviteParam ? 'invalid' : 'missing');
+  const inviteBlocked = requiresInvite && (!inviteParam || (info?.invite ? !info.invite.valid : false));
+  if (inviteBlocked) {
+    const gateTitle =
+      inviteStatusValue === 'used'
+        ? 'Esta invitación ya fue utilizada'
+        : inviteStatusValue === 'expired'
+          ? 'Esta invitación expiró'
+          : inviteStatusValue === 'revoked'
+            ? 'Esta invitación fue cancelada'
+            : 'Registro solo por invitación individual';
+    const gateDesc =
+      inviteStatusValue === 'used'
+        ? 'Tu ficha ya fue registrada con este enlace. Si ya tienes cuenta, puedes ingresar directamente al portal.'
+        : inviteStatusValue === 'expired' || inviteStatusValue === 'revoked'
+          ? `Solicita un nuevo enlace de invitación directamente a la administración de ${academyName}.`
+          : `En ${academyName} el registro de alumnos se realiza únicamente mediante una invitación individual enviada por la entrenadora.`;
+    return (
+      <div className="ss-page" style={{ ['--ss-accent' as string]: accent }}>
+        {Nav}
+        <main className="ss-shell">
+          <div className="ss-card" style={{ textAlign: 'center', maxWidth: 540, margin: '2rem auto', padding: '2.2rem 1.75rem' }}>
+            <h1 style={{ fontSize: '1.5rem', margin: '0 0 0.75rem', color: '#0f172a' }}>{gateTitle}</h1>
+            <p style={{ color: '#475569', lineHeight: 1.6, margin: '0 0 1.5rem' }}>{gateDesc}</p>
+            <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button type="button" onClick={goAcademyLogin} className="ss-btn">
+                Ir al portal de alumnos
+              </button>
+              {isLaSerena && (
+                <a
+                  href={`https://wa.me/56996159042?text=${encodeURIComponent('Hola Escuela de Boxeo La Serena, necesito una invitación de registro para el portal de alumnos.')}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ss-btn-ghost"
+                >
+                  Solicitar por WhatsApp
+                </a>
+              )}
+              <a href={siteHomeHref} className="ss-btn-ghost">
                 Volver al sitio
               </a>
             </div>
@@ -629,6 +762,12 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
         <div className="ss-hero">
           <div className="ss-kicker">{academyName}</div>
           <h1>Crea tu perfil de alumno</h1>
+          {info?.invite?.valid && (
+            <div className="ss-club-note" style={{ marginTop: '0.75rem', marginBottom: '0.75rem' }}>
+              <strong>Invitación individual verificada{info.invite.inviteeName ? ` para ${info.invite.inviteeName}` : ''}.</strong>{' '}
+              Completa tus datos una sola vez para activar tu acceso al portal de {academyName}.
+            </div>
+          )}
           <p>
             Completa tus datos una sola vez para quedar registrado en {academyName}, reservar clases, llevar tu asistencia y gestionar tus pagos.
             {' '}Si eres apoderado con más de un hijo en la academia, usa el mismo correo y contraseña para vincular el grupo familiar.
@@ -690,7 +829,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                 )}
               </div>
               <div className="ss-field">
-                <label className="ss-label">Género (para categorías)</label>
+                <label className="ss-label">{isBoxingAcademy || isKodomo ? 'Género' : 'Género (para categorías)'}</label>
                 <select className="ss-select" value={gender} onChange={(e) => setGender(e.target.value as 'MALE' | 'FEMALE' | '')}>
                   <option value="">Seleccionar…</option>
                   <option value="MALE">Masculino</option>
@@ -804,26 +943,38 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                 </div>
               </div>
             ) : (
-              <div className="ss-plans">
-                {activePlanOptions.map((opt) => {
-                  const price = feeGroup?.[opt.id];
-                  const selected = plan === opt.id;
-                  const unitLabel = isKodomo
-                    ? (opt.id === 'verano' ? ' · 2 meses (16 clases)' : (opt.id === '1' ? ' · por clase' : ' / mes · cada 30 días'))
-                    : ' / mes';
-                  return (
-                    <button
-                      type="button"
-                      key={opt.id}
-                      onClick={() => setPlan(opt.id)}
-                      className={`ss-plan-opt${selected ? ' is-selected' : ''}`}
-                    >
-                      <strong>{opt.label}</strong>
-                      <span>{price ? `$${clp.format(price)}${unitLabel}` : 'Consultar valor'}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              <>
+                <div className="ss-plans">
+                  {activePlanOptions.map((opt) => {
+                    const price = feeGroup?.[opt.id];
+                    const selected = plan === opt.id;
+                    const optMeta = opt as { id: string; label: string; desc?: string; unit?: string; badge?: string };
+                    const unitLabel = optMeta.unit
+                      ? optMeta.unit
+                      : (isKodomo
+                        ? (opt.id === 'verano' ? ' · 2 meses (16 clases)' : (opt.id === '1' ? ' · por clase' : ' / mes · cada 30 días'))
+                        : ' / mes');
+                    return (
+                      <button
+                        type="button"
+                        key={opt.id}
+                        onClick={() => setPlan(opt.id)}
+                        className={`ss-plan-opt${selected ? ' is-selected' : ''}`}
+                      >
+                        {optMeta.badge && <em className="ss-plan-tag">{optMeta.badge}</em>}
+                        <strong>{opt.label}</strong>
+                        <span>{price ? `$${clp.format(price)}${unitLabel}` : 'Consultar valor'}</span>
+                        {optMeta.desc && <small className="ss-plan-desc">{optMeta.desc}</small>}
+                      </button>
+                    );
+                  })}
+                </div>
+                {isLaSerena && (
+                  <div className="ss-club-note">
+                    <strong>Condiciones Escuela de Boxeo La Serena:</strong> Sin costo de matrícula · Vigencia de 1 mes a partir de tu fecha de contratación · Pagos online vía Mercado Pago (comisión asumida por el alumno), transferencia bancaria o efectivo en Espacio Eukaliptus, Sector La Florida.
+                  </div>
+                )}
+              </>
             )}
           </section>
 

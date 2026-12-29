@@ -54,6 +54,12 @@ export function getStudentBillingStatus(
   if (days !== null && days >= inactiveDays) {
     return { state: 'INACTIVE', daysWithoutPayment: days, referenceDate: lastPay };
   }
+  if (lastPay === null) {
+    const joinDays = daysSinceIso(student.joinDate);
+    if (student.ficha?.crossheroStatus === 'Inactivo' || (joinDays !== null && joinDays >= inactiveDays)) {
+      return { state: 'INACTIVE', daysWithoutPayment: joinDays, referenceDate: student.joinDate || null };
+    }
+  }
   return { state: 'PENDING', daysWithoutPayment: days, referenceDate: lastPay };
 }
 

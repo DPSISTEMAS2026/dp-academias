@@ -1,0 +1,422 @@
+.lse-head {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.lse-view-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.55rem 0.9rem;
+  border-radius: 10px;
+  border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.14));
+  background: var(--panel-surface, #f8fafc);
+  color: var(--text-main, #161616);
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.lse-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.lse-feedback {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border-radius: 12px;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.lse-feedback.is-ok {
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  color: #059669;
+}
+
+.lse-feedback.is-err {
+  background: rgba(199, 70, 70, 0.13);
+  border: 1px solid rgba(199, 70, 70, 0.28);
+  color: #dc2626;
+}
+
+.lse-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 1.6rem;
+}
+
+.lse-group-title {
+  margin: 0 0 0.85rem;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--logo-green, #c81e2b);
+}
+
+.lse-photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 1rem;
+}
+
+.lse-photo-card {
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.1));
+  background: var(--panel-surface, #fafaf8);
+  display: flex;
+  flex-direction: column;
+}
+
+.lse-photo-preview {
+  position: relative;
+  height: 168px;
+  background: #0d0d0f;
+  overflow: hidden;
+}
+
+.lse-photo-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.lse-photo-preview.is-portrait img {
+  object-position: center 24%;
+}
+
+.lse-photo-badge {
+  position: absolute;
+  top: 0.55rem;
+  left: 0.55rem;
+  padding: 0.22rem 0.58rem;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: rgba(16, 16, 18, 0.78);
+  color: #e5e5e0;
+  backdrop-filter: blur(6px);
+}
+
+.lse-photo-badge.is-custom {
+  background: rgba(166, 52, 56, 0.92);
+  color: #fff;
+}
+
+.lse-photo-info {
+  padding: 0.9rem 1rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  flex: 1;
+}
+
+.lse-photo-info strong {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--text-main, #161616);
+}
+
+.lse-photo-info p {
+  margin: 0 0 0.5rem;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--panel-muted, #64748b);
+  flex: 1;
+}
+
+.lse-photo-actions {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.lse-btn-primary,
+.lse-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.56rem 0.9rem;
+  border-radius: 10px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  font-family: inherit;
+  cursor: pointer;
+  border: none;
+  white-space: nowrap;
+}
+
+.lse-btn-primary {
+  background: var(--logo-green, #c81e2b);
+  color: #fff;
+}
+
+.lse-btn-primary.is-busy,
+.lse-btn-ghost.is-busy {
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.lse-btn-ghost {
+  background: transparent;
+  border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.16));
+  color: var(--text-main, #161616);
+}
+
+.lse-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.lse-field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.85rem;
+}
+
+.lse-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+}
+
+.lse-field.is-full,
+.lse-prod-upload.is-full {
+  grid-column: 1 / -1;
+}
+
+.lse-field span {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--panel-muted, #64748b);
+}
+
+.lse-field input,
+.lse-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.72rem 0.9rem;
+  border-radius: 12px;
+  border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.14));
+  background: var(--panel-surface, #fafaf8);
+  color: var(--text-main, #161616);
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  resize: vertical;
+}
+
+.lse-form-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.lse-card-box {
+  padding: 1.15rem;
+  border-radius: 16px;
+  border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.1));
+  background: var(--panel-surface, #fafaf8);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.lse-card-box-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.lse-card-box-head h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--text-main, #161616);
+}
+
+.lse-card-box-head p {
+  margin: 0.25rem 0 0;
+  font-size: 0.8rem;
+  color: var(--panel-muted, #64748b);
+  max-width: 560px;
+}
+
+.lse-empty {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--panel-muted, #64748b);
+}
+
+.lse-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.lse-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 0.75rem;
+}
+
+.lse-gallery-item {
+  position: relative;
+  height: 130px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0d0d0f;
+}
+
+.lse-gallery-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.lse-gallery-del {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.45rem;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: none;
+  background: rgba(12, 12, 14, 0.78);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.lse-prod-upload {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.lse-prod-thumb {
+  width: 52px;
+  height: 52px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.14));
+}
+
+.lse-prod-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+  gap: 0.85rem;
+}
+
+.lse-prod-card {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.1));
+  background: var(--panel-card, #fff);
+}
+
+.lse-prod-card img {
+  width: 100%;
+  height: 150px;
+  object-fit: cover;
+  display: block;
+}
+
+.lse-prod-body {
+  padding: 0.75rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.lse-prod-body strong {
+  font-size: 0.88rem;
+  color: var(--text-main, #161616);
+}
+
+.lse-prod-body em {
+  font-style: normal;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--logo-green, #c81e2b);
+}
+
+.lse-prod-body p {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--panel-muted, #64748b);
+}
+
+.dp-admin-dark .lse-view-link,
+.dp-admin-dark .lse-photo-card,
+.dp-admin-dark .lse-card-box,
+.dp-admin-dark .lse-prod-card,
+.dp-admin-dark .lse-btn-ghost {
+  background: linear-gradient(160deg, #212123 0%, #181819 100%) !important;
+  border-color: var(--panel-border) !important;
+  color: #f0efe9 !important;
+}
+
+.dp-admin-dark .lse-photo-info strong,
+.dp-admin-dark .lse-card-box-head h3,
+.dp-admin-dark .lse-prod-body strong {
+  color: #f0efe9 !important;
+}
+
+.dp-admin-dark .lse-photo-info p,
+.dp-admin-dark .lse-card-box-head p,
+.dp-admin-dark .lse-prod-body p,
+.dp-admin-dark .lse-empty,
+.dp-admin-dark .lse-field span {
+  color: #9c9b97 !important;
+}
+
+.dp-admin-dark .lse-field input,
+.dp-admin-dark .lse-field textarea {
+  background: #141415 !important;
+  border-color: var(--panel-border) !important;
+  color: #f0efe9 !important;
+}
+
+.dp-admin-dark.dp-red-accent .lse-btn-primary {
+  background: linear-gradient(180deg, #a63438 0%, #8b282c 100%) !important;
+  color: #f3f2ee !important;
+}
+
+.dp-admin-dark .lse-feedback.is-ok {
+  color: #82cfa9 !important;
+}
+
+.dp-admin-dark .lse-feedback.is-err {
+  color: #dc6c6c !important;
+}
+
+@media (max-width: 720px) {
+  .lse-field-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -4,6 +4,7 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 import { MercadoPagoConfig, Preference, Payment } from 'mercadopago';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import nodemailer from 'nodemailer';
@@ -24,7 +25,7 @@ import {
     requestHost,
     isDpMarketingHost,
 } from './tenantAuth.js';
-import { createPresignedPut, putAcademyFile, globalMaxBytes, maxFileBytes, r2Configured } from './r2.js';
+import { createPresignedPut, putAcademyFile, putAcademyStream, deleteAcademyObject, globalMaxBytes, maxFileBytes, maxVideoBytes, academyVideoMaxBytes, r2Configured } from './r2.js';
 import {
     getAcademyInstagramFeed,
     connectAcademyInstagram,
@@ -175,6 +176,19 @@ function parseBelts(raw, fallback) {
     return fallback && String(fallback).toUpperCase() !== 'ALL' ? [fallback] : [];
 }
 
+function parseStringArray(raw) {
+    if (Array.isArray(raw)) {
+        return raw.map((x) => String(x || '').trim()).filter(Boolean);
+    }
+    if (typeof raw === 'string' && raw.trim().startsWith('[')) {
+        try {
+            const arr = JSON.parse(raw);
+            if (Array.isArray(arr)) return arr.map((x) => String(x || '').trim()).filter(Boolean);
+        } catch {}
+    }
+    return [];
+}
+
 function mapVideo(v) {
     const belts = parseBelts(v.belts, v.beltlevel);
     return {
@@ -189,6 +203,10 @@ function mapVideo(v) {
         format: v.format || 'video',
         discipline: v.discipline || 'Jiu Jitsu',
         belts,
+        allowedPlans: parseStringArray(v.allowed_plans),
+        allowedStudents: parseStringArray(v.allowed_students),
+        unlockAfterVideoId: v.unlock_after_video_id ? String(v.unlock_after_video_id) : null,
+        sortOrder: Number.isFinite(Number(v.sort_order)) ? Number(v.sort_order) : 0,
         authorizedOnly: v.authorized_only !== false,
         duration: v.duration || '',
         targetAudience: 'BOTH',
@@ -721,6 +739,147 @@ app.post('/api/media/upload', express.raw({ type: 'image/*', limit: '2mb' }), as
     }
 });
 
+// Subida directa de video (MP4/MOV/WebM hasta 50 MB) con streaming a archivo temporal -> R2 (sin cargar RAM en Render ni bloqueos CORS)
+app.post('/api/media/upload-video', async (req, res) => {
+    let tmpPath = '';
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        if (await demoLockedFor(academiaId)) return demoForbidden(res, 'videos');
+        if (!r2Configured()) {
+            return res.status(503).json({ error: 'Falta configurar Cloudflare R2 para subir videos directos. Mientras tanto puedes pegar un enlace de YouTube.' });
+        }
+
+        const rawFilename = (() => {
+            try { return decodeURIComponent(String(req.headers['x-filename'] || 'video.mp4')); }
+            catch { return String(req.headers['x-filename'] || 'video.mp4'); }
+        })();
+        const rawExt = path.extname(rawFilename).toLowerCase();
+        const rawMime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+
+        const allowedExt = new Set(['.mp4', '.mov', '.webm', '.m4v']);
+        const extFromMime = {
+            'video/mp4': '.mp4',
+            'video/quicktime': '.mov',
+            'video/webm': '.webm',
+            'video/x-m4v': '.m4v',
+        };
+        const mimeFromExt = {
+            '.mp4': 'video/mp4',
+            '.mov': 'video/quicktime',
+            '.webm': 'video/webm',
+            '.m4v': 'video/x-m4v',
+        };
+
+        const ext = allowedExt.has(rawExt) ? rawExt : (extFromMime[rawMime] || '');
+        const contentType = rawMime.startsWith('video/') ? rawMime : (mimeFromExt[ext] || '');
+        if (!ext || !contentType) {
+            return res.status(400).json({ error: 'Formato de video no soportado. Usa MP4, MOV o WebM (o pega un enlace de YouTube).' });
+        }
+
+        const videoCap = maxVideoBytes();
+        const declaredLen = Number(req.headers['content-length'] || 0);
+        if (declaredLen > videoCap) {
+            const maxMb = Math.round(videoCap / (1024 * 1024));
+            return res.status(413).json({
+                error: `El video supera el máximo directo de ${maxMb} MB. Súbelo como "Oculto" a YouTube y pega el enlace.`,
+            });
+        }
+
+        const { data: mediaRows, error: mediaErr } = await supabase.from('academy_media').select('bytes, academia_id, kind');
+        if (mediaErr) throw mediaErr;
+        const usedGlobal = (mediaRows || []).reduce((sum, row) => sum + Number(row.bytes || 0), 0);
+        const usedAcademyVideos = (mediaRows || [])
+            .filter((row) => Number(row.academia_id) === Number(academiaId) && String(row.kind || '') === 'video')
+            .reduce((sum, row) => sum + Number(row.bytes || 0), 0);
+        const globalCap = globalMaxBytes();
+        const academyVidCap = academyVideoMaxBytes();
+        const expectedBytes = declaredLen > 0 ? declaredLen : 0;
+
+        if (usedGlobal + expectedBytes > globalCap) {
+            return res.status(403).json({
+                error: 'Tope global de almacenamiento alcanzado. Pega un enlace de YouTube para publicar este video.',
+            });
+        }
+        if (usedAcademyVideos + expectedBytes > academyVidCap) {
+            const capMb = Math.round(academyVidCap / (1024 * 1024));
+            return res.status(403).json({
+                error: `Alcanzaste el tope de ${capMb} MB en videos directos de tu academia. Elimina videos antiguos o pega un enlace de YouTube.`,
+            });
+        }
+
+        const id = crypto.randomUUID();
+        tmpPath = path.join(os.tmpdir(), `dp_vid_${id}${ext}`);
+        let received = 0;
+
+        await new Promise((resolve, reject) => {
+            const out = fs.createWriteStream(tmpPath);
+            let failed = false;
+            const fail = (err) => {
+                if (failed) return;
+                failed = true;
+                req.unpipe(out);
+                out.destroy();
+                reject(err);
+            };
+            req.on('data', (chunk) => {
+                received += chunk.length;
+                if (received > videoCap) {
+                    const maxMb = Math.round(videoCap / (1024 * 1024));
+                    const err = new Error(`El video supera el máximo directo de ${maxMb} MB. Súbelo como "Oculto" a YouTube y pega el enlace.`);
+                    err.statusCode = 413;
+                    fail(err);
+                }
+            });
+            req.on('aborted', () => fail(new Error('Subida cancelada por el navegador.')));
+            req.on('error', fail);
+            out.on('error', fail);
+            out.on('finish', () => {
+                if (!failed) resolve();
+            });
+            req.pipe(out);
+        });
+
+        if (!received) {
+            return res.status(400).json({ error: 'El archivo de video llegó vacío.' });
+        }
+        if (usedGlobal + received > globalCap || usedAcademyVideos + received > academyVidCap) {
+            return res.status(403).json({ error: 'Espacio insuficiente en almacenamiento directo. Pega un enlace de YouTube.' });
+        }
+
+        const uploaded = await putAcademyStream({
+            academiaId,
+            filename: `${id}${ext}`,
+            stream: fs.createReadStream(tmpPath),
+            contentLength: received,
+            contentType,
+            folder: 'videos',
+        });
+
+        const { error: insErr } = await supabase.from('academy_media').insert({
+            id,
+            academia_id: academiaId,
+            cf_id: uploaded.key,
+            url: uploaded.url,
+            kind: 'video',
+            bytes: uploaded.bytes,
+        });
+        if (insErr) throw insErr;
+
+        console.log('[R2] video directo', uploaded.key, `${(uploaded.bytes / (1024 * 1024)).toFixed(2)} MB →`, uploaded.url);
+        res.status(201).json({ id, key: uploaded.key, url: uploaded.url, bytes: uploaded.bytes });
+    } catch (error) {
+        console.error('[VIDEO-UPLOAD ERROR]', error.message);
+        if (!res.headersSent) {
+            res.status(error.statusCode || 500).json({ error: error.message });
+        }
+    } finally {
+        if (tmpPath) {
+            fs.promises.unlink(tmpPath).catch(() => {});
+        }
+    }
+});
+
 // Helpers to read/write JSON
 const readData = (file) => {
     if (!fs.existsSync(file)) {
@@ -886,7 +1045,12 @@ app.get('/api/videos', async (req, res) => {
         const academiaId = await publicAcademyId(req);
         if (!academiaId) return res.json([]);
         const targetSedeId = req.query.sedeId ? Number(req.query.sedeId) : null;
-        let query = supabase.from('videos').select('*').eq('academia_id', academiaId);
+        let query = supabase
+            .from('videos')
+            .select('*')
+            .eq('academia_id', academiaId)
+            .order('sort_order', { ascending: true })
+            .order('id', { ascending: true });
         if (targetSedeId) {
             query = query.or(`sede_id.eq.${targetSedeId},sede_id.is.null`);
         }
@@ -906,6 +1070,10 @@ app.post('/api/videos', async (req, res) => {
         const targetSedeId = req.query.sedeId ? Number(req.query.sedeId) : (req.body.sedeId ? Number(req.body.sedeId) : null);
         const newId = Date.now().toString();
         const belts = parseBelts(req.body.belts, req.body.beltLevel);
+        const allowedPlans = parseStringArray(req.body.allowedPlans);
+        const allowedStudents = parseStringArray(req.body.allowedStudents);
+        const unlockAfter = req.body.unlockAfterVideoId ? String(req.body.unlockAfterVideoId).trim() : null;
+        const sortOrder = Number.isFinite(Number(req.body.sortOrder)) ? Number(req.body.sortOrder) : 0;
         const newVideo = { 
             id: newId,
             title: req.body.title,
@@ -918,6 +1086,10 @@ app.post('/api/videos', async (req, res) => {
             format: req.body.format || 'video',
             discipline: req.body.discipline || 'Jiu Jitsu',
             belts,
+            allowed_plans: allowedPlans,
+            allowed_students: allowedStudents,
+            unlock_after_video_id: unlockAfter && unlockAfter !== newId ? unlockAfter : null,
+            sort_order: sortOrder,
             authorized_only: req.body.authorizedOnly !== false,
             academia_id: academiaId,
             duration: req.body.duration || ''
@@ -925,6 +1097,47 @@ app.post('/api/videos', async (req, res) => {
         const { error } = await supabase.from('videos').insert(newVideo);
         if (error) throw error;
         res.status(201).json(mapVideo({ ...newVideo, sede_id: targetSedeId }));
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+app.put('/api/videos/:id', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        if (await demoLockedFor(academiaId)) return demoForbidden(res, 'videos');
+        const { id } = req.params;
+        const patch = {};
+        if (req.body.title !== undefined) patch.title = String(req.body.title || '').trim();
+        if (req.body.description !== undefined) patch.description = String(req.body.description || '');
+        if (req.body.category !== undefined) patch.category = String(req.body.category || 'Técnicas');
+        if (req.body.discipline !== undefined) patch.discipline = String(req.body.discipline || '');
+        if (req.body.duration !== undefined) patch.duration = String(req.body.duration || '');
+        if (req.body.belts !== undefined) {
+            const belts = parseBelts(req.body.belts, req.body.beltLevel);
+            patch.belts = belts;
+            patch.beltlevel = belts[0] || 'WHITE';
+        }
+        if (req.body.allowedPlans !== undefined) patch.allowed_plans = parseStringArray(req.body.allowedPlans);
+        if (req.body.allowedStudents !== undefined) patch.allowed_students = parseStringArray(req.body.allowedStudents);
+        if (req.body.unlockAfterVideoId !== undefined) {
+            const u = req.body.unlockAfterVideoId ? String(req.body.unlockAfterVideoId).trim() : null;
+            patch.unlock_after_video_id = u && u !== id ? u : null;
+        }
+        if (req.body.sortOrder !== undefined) patch.sort_order = Number(req.body.sortOrder) || 0;
+        if (req.body.authorizedOnly !== undefined) patch.authorized_only = req.body.authorizedOnly !== false;
+
+        const { data, error } = await supabase
+            .from('videos')
+            .update(patch)
+            .eq('id', id)
+            .eq('academia_id', academiaId)
+            .select('*')
+            .maybeSingle();
+        if (error) throw error;
+        if (!data) return res.status(404).json({ error: 'Material no encontrado.' });
+        res.json(mapVideo(data));
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
@@ -953,14 +1166,22 @@ app.post('/api/material-progress', async (req, res) => {
         const studentId = String(req.body.studentId || '');
         const videoId = String(req.body.videoId || '');
         if (!studentId || !videoId) return res.status(400).json({ error: 'Faltan alumno o material.' });
+        const rowId = `${academiaId}-${studentId}-${videoId}`;
+        const { data: prev } = await supabase
+            .from('material_progress')
+            .select('progress, views, saved')
+            .eq('id', rowId)
+            .maybeSingle();
+        const incomingProgress = Math.max(0, Math.min(100, Number(req.body.progress) || 0));
+        const incomingViews = Math.max(0, Number(req.body.views) || 0);
         const row = {
-            id: `${academiaId}-${studentId}-${videoId}`,
+            id: rowId,
             academia_id: academiaId,
             student_id: studentId,
             video_id: videoId,
-            progress: Math.max(0, Math.min(100, Number(req.body.progress) || 0)),
-            views: Math.max(0, Number(req.body.views) || 0),
-            saved: !!req.body.saved,
+            progress: Math.max(Number(prev?.progress) || 0, incomingProgress),
+            views: Math.max(Number(prev?.views) || 0, incomingViews),
+            saved: req.body.saved !== undefined ? !!req.body.saved : !!prev?.saved,
             updated_at: new Date().toISOString(),
         };
         const { data, error } = await supabase.from('material_progress').upsert(row, { onConflict: 'id' }).select().single();
@@ -977,8 +1198,34 @@ app.delete('/api/videos/:id', async (req, res) => {
         if (!academiaId) return;
         if (await demoLockedFor(academiaId)) return demoForbidden(res, 'videos');
         const { id } = req.params;
+        const { data: existing } = await supabase
+            .from('videos')
+            .select('id, url')
+            .eq('id', id)
+            .eq('academia_id', academiaId)
+            .maybeSingle();
         const { error } = await supabase.from('videos').delete().eq('id', id).eq('academia_id', academiaId);
         if (error) throw error;
+
+        await supabase
+            .from('videos')
+            .update({ unlock_after_video_id: null })
+            .eq('academia_id', academiaId)
+            .eq('unlock_after_video_id', id);
+
+        if (existing?.url) {
+            const { data: mediaRow } = await supabase
+                .from('academy_media')
+                .select('id, cf_id')
+                .eq('academia_id', academiaId)
+                .eq('url', existing.url)
+                .eq('kind', 'video')
+                .maybeSingle();
+            if (mediaRow?.cf_id) {
+                await deleteAcademyObject(mediaRow.cf_id).catch((err) => console.warn('[R2] delete video warn:', err.message));
+                await supabase.from('academy_media').delete().eq('id', mediaRow.id);
+            }
+        }
         res.json({ success: true });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -1534,7 +1781,7 @@ app.post('/api/products', async (req, res) => {
     }
 });
 
-// Configuración general del sitio web por academia (slider, identidad, redes)
+// Configuración general del sitio web por academia (slider, identidad, redes, fotos personalizadas)
 app.get('/api/site-config', async (req, res) => {
     try {
         const academiaId = await publicAcademyId(req);
@@ -1551,11 +1798,26 @@ app.get('/api/site-config', async (req, res) => {
                 const heroSlides = Array.isArray(parsed?.heroSlides)
                     ? parsed.heroSlides.map((s) => ({ ...s, bg: slimMedia(s.bg) }))
                     : [];
+                const rawPhotos = (parsed?.photos && typeof parsed.photos === 'object' && !Array.isArray(parsed.photos))
+                    ? parsed.photos
+                    : {};
+                const photos = {};
+                for (const [k, v] of Object.entries(rawPhotos)) {
+                    const clean = slimMedia(String(v || '').trim());
+                    if (clean) photos[k] = clean;
+                }
                 return sendPublicJson(req, res, {
                     instagram: String(parsed?.instagram || ''),
                     motto: String(parsed?.motto || ''),
                     aboutTitle: String(parsed?.aboutTitle || ''),
                     aboutBody: String(parsed?.aboutBody || ''),
+                    whatsapp: String(parsed?.whatsapp || ''),
+                    address: String(parsed?.address || ''),
+                    heroSubtitle: String(parsed?.heroSubtitle || ''),
+                    founderBio1: String(parsed?.founderBio1 || ''),
+                    founderBio2: String(parsed?.founderBio2 || ''),
+                    founderQuote: String(parsed?.founderQuote || ''),
+                    photos,
                     heroSlides,
                 });
             } catch { /* fallback */ }
@@ -1574,11 +1836,27 @@ app.post('/api/site-config', async (req, res) => {
         if (!sedeId) return res.status(403).json({ error: 'Sede no pertenece a esta academia.' });
         const payload = req.body && typeof req.body === 'object' ? req.body : {};
         const rawSlides = Array.isArray(payload.heroSlides) ? payload.heroSlides : [];
+        const rawPhotos = (payload.photos && typeof payload.photos === 'object' && !Array.isArray(payload.photos))
+            ? payload.photos
+            : {};
+        const sanitizedPhotos = {};
+        for (const [k, v] of Object.entries(rawPhotos)) {
+            const safeKey = String(k || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+            const cleanUrl = persistMedia(String(v || '').trim());
+            if (safeKey && cleanUrl) sanitizedPhotos[safeKey] = cleanUrl;
+        }
         const sanitized = {
             instagram: String(payload.instagram || '').trim(),
             motto: String(payload.motto || '').trim(),
             aboutTitle: String(payload.aboutTitle || '').trim(),
             aboutBody: String(payload.aboutBody || '').trim(),
+            whatsapp: String(payload.whatsapp || '').trim(),
+            address: String(payload.address || '').trim(),
+            heroSubtitle: String(payload.heroSubtitle || '').trim(),
+            founderBio1: String(payload.founderBio1 || '').trim(),
+            founderBio2: String(payload.founderBio2 || '').trim(),
+            founderQuote: String(payload.founderQuote || '').trim(),
+            photos: sanitizedPhotos,
             heroSlides: rawSlides.map((s, idx) => ({
                 id: String(s?.id || `slide-${Date.now()}-${idx}`),
                 tabTitle: String(s?.tabTitle || `Slide ${idx + 1}`).trim(),
@@ -1592,8 +1870,14 @@ app.post('/api/site-config', async (req, res) => {
             })),
         };
         await saveSystemNews('SYSTEM_SITE_CONFIG', academiaId, sedeId, sanitized);
+        const publicPhotos = {};
+        for (const [k, v] of Object.entries(sanitizedPhotos)) {
+            const clean = slimMedia(v);
+            if (clean) publicPhotos[k] = clean;
+        }
         res.status(200).json({
             ...sanitized,
+            photos: publicPhotos,
             heroSlides: sanitized.heroSlides.map((s) => ({ ...s, bg: slimMedia(s.bg) })),
         });
     } catch (e) {
@@ -2257,9 +2541,14 @@ function latestCompletedPaymentDate(history) {
 }
 
 function validDaysForStudent(acSlug, plan) {
-    const isKodomo = isKodomoAcademySlug(acSlug);
+    const slugLower = String(acSlug || '').trim().toLowerCase();
+    const isKodomo = isKodomoAcademySlug(slugLower);
     const planLower = String(plan || '').trim().toLowerCase();
     if (planLower === 'verano') return 60;
+    if (slugLower === 'escueladeboxeolaserena') {
+        if (planLower.includes('diario') || planLower === '1') return 1;
+        return 30;
+    }
     if (isKodomo && !isCohortPlan(planLower)) return 7;
     if (isKodomo) return 30;
     return 28;
@@ -2302,9 +2591,30 @@ async function findStudentsForMpPayment({ externalRef, payerEmail, description, 
         matched.push(st);
     };
 
-    // 1. Cruce por external_reference (incluye compatibilidad con IDs numéricos legacy ej. "17" -> "ranas_17" dentro de la misma academia)
+    // 1. Cruce por external_reference (incluye suscripciones pat:<academiaId>:<sedeId>:<studentId> e IDs legacy)
     const refStr = String(externalRef || '').trim();
-    if (refStr && !refStr.startsWith('money_transfer') && !refStr.startsWith('event:') && !refStr.includes('-')) {
+    if (refStr.startsWith('pat:')) {
+        const patParts = refStr.split(':');
+        const patAcademyId = Number(patParts[1] || 0);
+        const patStudentId = patParts.slice(3).join(':').trim();
+        if (patStudentId && patStudentId !== 'general' && (!patAcademyId || patAcademyId === Number(academiaId))) {
+            const cands = candidateLegacyStudentIds(patStudentId, academiaId, acSlug);
+            if (studentsList) {
+                const hit = studentsList.find((s) => cands.includes(String(s.id)));
+                if (hit) addStudent(hit);
+            } else {
+                const { data: rows } = await supabase
+                    .from('students')
+                    .select(STUDENT_LIST_COLS)
+                    .in('id', cands)
+                    .eq('academia_id', Number(academiaId));
+                if (rows && rows.length > 0) {
+                    const orderedHit = cands.map((c) => rows.find((r) => String(r.id) === c)).find(Boolean);
+                    if (orderedHit) addStudent(orderedHit);
+                }
+            }
+        }
+    } else if (refStr && !refStr.startsWith('money_transfer') && !refStr.startsWith('event:') && !refStr.includes('-')) {
         const rawIds = refStr.split(',').map((s) => s.trim()).filter(Boolean);
         for (const rawId of rawIds) {
             const cands = candidateLegacyStudentIds(rawId, academiaId, acSlug);
@@ -2378,6 +2688,9 @@ async function applyConfirmedMpPaymentToStudent({ student, academiaId, acSlug = 
     const nextFicha = student.ficha && typeof student.ficha === 'object'
         ? { ...student.ficha, enrollmentPaid: true }
         : { enrollmentPaid: true };
+    if (nextFicha.validUntil && cleanPayDate >= String(nextFicha.validUntil).slice(0, 10)) {
+        delete nextFicha.validUntil;
+    }
 
     const paidExtra = await buildKodomoPaidFields(academiaId, { ...student, ficha: nextFicha }, cleanPayDate);
     const latestDate = latestCompletedPaymentDate(history) || cleanPayDate;
@@ -2607,6 +2920,579 @@ app.post('/api/checkout', async (req, res) => {
     } catch (error) {
         console.error('MP Preference Error:', error);
         res.status(500).json({ error: 'Failed to create payment link' });
+    }
+});
+
+function isStaffAuth(req) {
+    return ['admin', 'admin_sede', 'superadmin'].includes(String(req.auth?.role || ''));
+}
+
+function studentMatchesAuth(req, student) {
+    if (!student) return false;
+    const authUid = req.auth?.user_id ? String(req.auth.user_id) : '';
+    const authEmail = String(req.auth?.email || '').trim().toLowerCase();
+    return (
+        (authUid && String(student.id) === authUid)
+        || (authEmail && String(student.email || '').trim().toLowerCase() === authEmail)
+    );
+}
+
+function normalizeMpPreapprovalStatus(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (s === 'authorized' || s === 'active') return 'authorized';
+    if (s === 'paused') return 'paused';
+    if (s === 'cancelled' || s === 'canceled') return 'cancelled';
+    return 'pending';
+}
+
+async function resolveSedeByQueryOrMpUser(req) {
+    const querySedeId = req.query?.sede_id ? Number(req.query.sede_id) : null;
+    if (querySedeId && Number.isFinite(querySedeId)) {
+        const { data: sede } = await supabase
+            .from('sedes')
+            .select('id, academia_id, mp_access_token, mp_user_id')
+            .eq('id', querySedeId)
+            .maybeSingle();
+        if (sede?.academia_id) return sede;
+    }
+    const mpUserId = req.body?.user_id ? String(req.body.user_id).trim() : '';
+    if (mpUserId) {
+        const { data: rows } = await supabase
+            .from('sedes')
+            .select('id, academia_id, mp_access_token, mp_user_id')
+            .eq('mp_user_id', mpUserId);
+        if (Array.isArray(rows) && rows.length === 1 && rows[0]?.academia_id) {
+            return rows[0];
+        }
+    }
+    return null;
+}
+
+async function syncSubscriptionWithMp({ subRow, accessToken, academiaId }) {
+    if (!subRow?.mp_preapproval_id || !accessToken) {
+        return { subscription: subRow, appliedPayments: 0 };
+    }
+    const mpHeaders = {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/json',
+        ...(MP_INTEGRATOR_ID ? { 'x-integrator-id': MP_INTEGRATOR_ID } : {}),
+    };
+    const mpRes = await fetch(
+        `https://api.mercadopago.com/preapproval/${encodeURIComponent(subRow.mp_preapproval_id)}`,
+        { headers: mpHeaders }
+    );
+    const mpData = await mpRes.json().catch(() => ({}));
+    if (!mpRes.ok) {
+        throw new Error(mpData?.message || mpData?.error || `HTTP ${mpRes.status}`);
+    }
+
+    const nextStatus = normalizeMpPreapprovalStatus(mpData.status);
+    const nextPaymentDate = mpData.next_payment_date || subRow.next_payment_date || null;
+    const nowIso = new Date().toISOString();
+    let lastPaymentId = subRow.last_payment_id || null;
+    let lastPaymentDate = subRow.last_payment_date || null;
+    let appliedPayments = 0;
+
+    if (nextStatus === 'authorized' && subRow.student_id && subRow.student_id !== 'general') {
+        const candidatePayments = [];
+        try {
+            const authPayRes = await fetch(
+                `https://api.mercadopago.com/authorized_payments/search?preapproval_id=${encodeURIComponent(subRow.mp_preapproval_id)}&sort=date_created&criteria=desc&limit=6`,
+                { headers: mpHeaders }
+            );
+            if (authPayRes.ok) {
+                const authPayJson = await authPayRes.json().catch(() => ({}));
+                const list = Array.isArray(authPayJson?.results) ? authPayJson.results : [];
+                for (const item of list) {
+                    const p = item?.payment || {};
+                    const st = String(p.status || item?.status || '').toLowerCase();
+                    const pid = p.id || item?.id;
+                    if (st === 'approved' && pid) {
+                        candidatePayments.push({
+                            id: String(pid),
+                            amount: Number(item?.transaction_amount || p.transaction_amount || subRow.base_amount || subRow.charge_amount || 0),
+                            date: item?.date_created || p.date_approved || p.date_created || nowIso,
+                        });
+                    }
+                }
+            }
+        } catch (err) {
+            console.warn('[MP-PAT-SYNC] authorized_payments lookup skipped:', err.message);
+        }
+
+        if (candidatePayments.length === 0) {
+            try {
+                const extRef = `pat:${subRow.academia_id}:${subRow.sede_id}:${subRow.student_id}`;
+                const payRes = await fetch(
+                    `https://api.mercadopago.com/v1/payments/search?external_reference=${encodeURIComponent(extRef)}&status=approved&sort=date_created&criteria=desc&limit=6`,
+                    { headers: mpHeaders }
+                );
+                if (payRes.ok) {
+                    const payJson = await payRes.json().catch(() => ({}));
+                    const list = Array.isArray(payJson?.results) ? payJson.results : [];
+                    for (const p of list) {
+                        if (String(p.status || '').toLowerCase() === 'approved' && p.id) {
+                            candidatePayments.push({
+                                id: String(p.id),
+                                amount: Number(p.transaction_amount || subRow.base_amount || subRow.charge_amount || 0),
+                                date: p.date_approved || p.date_created || nowIso,
+                            });
+                        }
+                    }
+                }
+            } catch (err) {
+                console.warn('[MP-PAT-SYNC] payments/search fallback skipped:', err.message);
+            }
+        }
+
+        if (candidatePayments.length > 0) {
+            const { data: student } = await supabase
+                .from('students')
+                .select(STUDENT_LIST_COLS)
+                .eq('id', String(subRow.student_id))
+                .eq('academia_id', Number(academiaId))
+                .maybeSingle();
+
+            if (student) {
+                let currentStudent = student;
+                for (const cp of candidatePayments.reverse()) {
+                    const payDateStr = toChileDateString(cp.date);
+                    const applied = await applyConfirmedMpPaymentToStudent({
+                        student: currentStudent,
+                        academiaId: Number(academiaId),
+                        payDate: payDateStr,
+                        amount: cp.amount,
+                        method: 'Mercado Pago (Suscripción)',
+                        txId: cp.id,
+                    });
+                    if (applied.student) currentStudent = applied.student;
+                    if (applied.addedTx) appliedPayments += 1;
+                    if (!lastPaymentDate || payDateStr >= lastPaymentDate) {
+                        lastPaymentDate = payDateStr;
+                        lastPaymentId = cp.id;
+                    }
+                }
+            }
+        }
+    }
+
+    const patch = {
+        status: nextStatus,
+        next_payment_date: nextPaymentDate,
+        payer_email: mpData.payer_email || subRow.payer_email || null,
+        init_point: mpData.init_point || subRow.init_point || null,
+        last_payment_id: lastPaymentId,
+        last_payment_date: lastPaymentDate,
+        last_synced_at: nowIso,
+        updated_at: nowIso,
+    };
+
+    const { data: updated } = await supabase
+        .from('student_subscriptions')
+        .update(patch)
+        .eq('id', subRow.id)
+        .eq('academia_id', Number(academiaId))
+        .select('*')
+        .maybeSingle();
+
+    return { subscription: updated || { ...subRow, ...patch }, appliedPayments };
+}
+
+// Mercado Pago: Suscripción recurrente (PAT / Preapproval) aislada por academia y sede
+app.post('/api/mp/create-subscription', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const { studentId, planLabel, amount, payerEmail, sedeId, withSurcharge } = req.body || {};
+        const numericAmount = Math.round(Number(amount || 0));
+        if (!numericAmount || numericAmount < 1000) {
+            return res.status(400).json({ error: 'Monto mensual inválido para suscripción PAT.' });
+        }
+
+        const isStaff = isStaffAuth(req);
+        if (!isStaff && req.auth?.role !== 'student') {
+            return res.status(403).json({ error: 'No autorizado para crear suscripciones.' });
+        }
+
+        let student = null;
+        if (studentId) {
+            const { data } = await supabase
+                .from('students')
+                .select('id, name, email, sede_id, academia_id, plan, monthlyfee')
+                .eq('id', String(studentId))
+                .eq('academia_id', academiaId)
+                .maybeSingle();
+            student = data || null;
+        }
+
+        if (!isStaff) {
+            if (!student || !studentMatchesAuth(req, student)) {
+                return res.status(403).json({ error: 'Solo puedes activar la suscripción de tu propia cuenta.' });
+            }
+        }
+
+        if (student) {
+            const { data: activeExisting } = await supabase
+                .from('student_subscriptions')
+                .select('id, mp_preapproval_id, status')
+                .eq('academia_id', academiaId)
+                .eq('student_id', String(student.id))
+                .eq('status', 'authorized')
+                .limit(1);
+            if (Array.isArray(activeExisting) && activeExisting.length > 0) {
+                return res.status(409).json({
+                    error: 'Este alumno ya tiene una suscripción mensual activa. Páusala o cancélala antes de crear otra.',
+                });
+            }
+        }
+
+        const requestedSede = sedeId || student?.sede_id;
+        const targetSedeId = requestedSede
+            ? (await supabase.from('sedes').select('id').eq('id', Number(requestedSede)).eq('academia_id', academiaId).maybeSingle()).data?.id
+            : await resolveSedeForAcademy(req, academiaId);
+        if (!targetSedeId) return res.status(403).json({ error: 'Sede no pertenece a esta academia.' });
+
+        const [{ data: sedeRow }, { data: acRow }] = await Promise.all([
+            supabase
+                .from('sedes')
+                .select('id, academia_id, mp_access_token')
+                .eq('id', Number(targetSedeId))
+                .eq('academia_id', academiaId)
+                .maybeSingle(),
+            supabase
+                .from('academias')
+                .select('mp_pass_fee')
+                .eq('id', academiaId)
+                .maybeSingle(),
+        ]);
+
+        const accessToken = String(sedeRow?.mp_access_token || '').trim();
+        if (!accessToken) {
+            return res.status(400).json({ error: 'Mercado Pago no está conectado en esta sede aún.' });
+        }
+
+        const applySurcharge = Boolean(withSurcharge) && (acRow?.mp_pass_fee !== false);
+        const chargeAmount = applySurcharge ? calculateSurcharge(numericAmount).chargeAmount : numericAmount;
+
+        const brand = await getAcademyBrand(academiaId, req);
+        const returnOrigin = getReturnSiteUrl(req, brand);
+        const emailToUse = String(payerEmail || student?.email || '').trim().toLowerCase();
+        const resolvedPlanLabel = String(planLabel || student?.plan || 'Suscripción Mensual PAT').trim();
+        const reason = `${brand.name} · ${resolvedPlanLabel}${student?.name ? ` (${student.name})` : ''}`.slice(0, 240);
+
+        const payload = {
+            reason,
+            external_reference: `pat:${academiaId}:${targetSedeId}:${student?.id || 'general'}`,
+            auto_recurring: {
+                frequency: 1,
+                frequency_type: 'months',
+                transaction_amount: chargeAmount,
+                currency_id: 'CLP',
+            },
+            back_url: `${returnOrigin}/acceso?pat=ok${student?.id ? `&sid=${encodeURIComponent(String(student.id))}` : ''}`,
+            status: 'pending',
+            ...(emailToUse && emailToUse.includes('@') ? { payer_email: emailToUse } : {}),
+        };
+
+        const mpRes = await fetch('https://api.mercadopago.com/preapproval', {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                ...(MP_INTEGRATOR_ID ? { 'x-integrator-id': MP_INTEGRATOR_ID } : {}),
+            },
+            body: JSON.stringify(payload),
+        });
+        const data = await mpRes.json().catch(() => ({}));
+        if (!mpRes.ok || !data?.init_point) {
+            const detail = data?.message || data?.error || `HTTP ${mpRes.status}`;
+            console.error('[MP-PAT] Error creating preapproval:', detail, data);
+            return res.status(400).json({ error: `Mercado Pago PAT: ${detail}` });
+        }
+
+        const initialStatus = normalizeMpPreapprovalStatus(data.status);
+        const { data: savedSub, error: saveErr } = await supabase
+            .from('student_subscriptions')
+            .insert({
+                academia_id: academiaId,
+                sede_id: Number(targetSedeId),
+                student_id: String(student?.id || 'general'),
+                mp_preapproval_id: String(data.id),
+                plan_label: resolvedPlanLabel,
+                base_amount: numericAmount,
+                charge_amount: chargeAmount,
+                surcharge_applied: applySurcharge,
+                payer_email: emailToUse || null,
+                init_point: data.init_point,
+                status: initialStatus,
+                next_payment_date: data.next_payment_date || null,
+                last_synced_at: new Date().toISOString(),
+            })
+            .select('*')
+            .maybeSingle();
+
+        if (saveErr) {
+            console.error('[MP-PAT] DB insert warning:', saveErr.message);
+        }
+
+        console.log(`[MP-PAT] Created preapproval ${data.id} for Academia ${academiaId} Sede ${targetSedeId} ($${chargeAmount} CLP, base $${numericAmount})`);
+        res.json({
+            init_point: data.init_point,
+            preapproval_id: data.id,
+            status: initialStatus,
+            amount: chargeAmount,
+            base_amount: numericAmount,
+            surcharge_applied: applySurcharge,
+            subscription: savedSub || null,
+        });
+    } catch (error) {
+        console.error('[MP-PAT] Exception:', error);
+        res.status(500).json({ error: 'No se pudo generar la suscripción PAT en Mercado Pago.' });
+    }
+});
+
+// Listar suscripciones PAT de la academia (admin: toda la sede/academia; alumno: solo las propias)
+app.get('/api/mp/subscriptions', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+
+        const isStaff = isStaffAuth(req);
+        if (!isStaff && req.auth?.role !== 'student') {
+            return res.status(403).json({ error: 'No autorizado.' });
+        }
+
+        let query = supabase
+            .from('student_subscriptions')
+            .select('*')
+            .eq('academia_id', academiaId)
+            .order('created_at', { ascending: false })
+            .limit(300);
+
+        if (isStaff) {
+            if (req.query.sedeId) query = query.eq('sede_id', Number(req.query.sedeId));
+            if (req.query.studentId) query = query.eq('student_id', String(req.query.studentId));
+        } else {
+            const authEmail = String(req.auth?.email || '').trim().toLowerCase();
+            const authUid = req.auth?.user_id ? String(req.auth.user_id) : '';
+            const myIds = new Set();
+            if (authUid) myIds.add(authUid);
+            if (authEmail) {
+                const { data: myStudents } = await supabase
+                    .from('students')
+                    .select('id')
+                    .eq('academia_id', academiaId)
+                    .ilike('email', authEmail);
+                (myStudents || []).forEach((s) => myIds.add(String(s.id)));
+            }
+            const idList = Array.from(myIds);
+            if (idList.length === 0) return res.json({ subscriptions: [] });
+            query = query.in('student_id', idList);
+        }
+
+        const { data, error } = await query;
+        if (error) throw error;
+        res.json({ subscriptions: data || [] });
+    } catch (error) {
+        console.error('[MP-PAT] List error:', error);
+        res.status(500).json({ error: 'No se pudieron cargar las suscripciones.' });
+    }
+});
+
+// Sincronizar estado y cobros de una suscripción directo con Mercado Pago
+app.post('/api/mp/subscriptions/:preapprovalId/sync', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const preapprovalId = String(req.params.preapprovalId || '').trim();
+        if (!preapprovalId) return res.status(400).json({ error: 'ID de suscripción inválido.' });
+
+        const { data: subRow } = await supabase
+            .from('student_subscriptions')
+            .select('*')
+            .eq('mp_preapproval_id', preapprovalId)
+            .eq('academia_id', academiaId)
+            .maybeSingle();
+        if (!subRow) return res.status(404).json({ error: 'Suscripción no encontrada.' });
+
+        if (!isStaffAuth(req)) {
+            if (req.auth?.role !== 'student') return res.status(403).json({ error: 'No autorizado.' });
+            const { data: st } = await supabase
+                .from('students')
+                .select('id, email')
+                .eq('id', subRow.student_id)
+                .eq('academia_id', academiaId)
+                .maybeSingle();
+            if (!studentMatchesAuth(req, st)) return res.status(403).json({ error: 'No autorizado.' });
+        }
+
+        const { data: sedeRow } = await supabase
+            .from('sedes')
+            .select('mp_access_token')
+            .eq('id', subRow.sede_id)
+            .eq('academia_id', academiaId)
+            .maybeSingle();
+        const accessToken = String(sedeRow?.mp_access_token || '').trim();
+        if (!accessToken) return res.status(400).json({ error: 'Mercado Pago no está conectado en esta sede.' });
+
+        const result = await syncSubscriptionWithMp({ subRow, accessToken, academiaId });
+        res.json(result);
+    } catch (error) {
+        console.error('[MP-PAT] Sync error:', error);
+        res.status(500).json({ error: `No se pudo sincronizar con Mercado Pago: ${error.message}` });
+    }
+});
+
+// Pausar, reactivar o cancelar una suscripción en Mercado Pago
+app.patch('/api/mp/subscriptions/:preapprovalId', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const preapprovalId = String(req.params.preapprovalId || '').trim();
+        const action = String(req.body?.action || '').trim().toLowerCase();
+        const statusMap = { pause: 'paused', resume: 'authorized', cancel: 'cancelled' };
+        const mpTargetStatus = statusMap[action];
+        if (!mpTargetStatus) {
+            return res.status(400).json({ error: 'Acción inválida. Usa pause, resume o cancel.' });
+        }
+
+        const { data: subRow } = await supabase
+            .from('student_subscriptions')
+            .select('*')
+            .eq('mp_preapproval_id', preapprovalId)
+            .eq('academia_id', academiaId)
+            .maybeSingle();
+        if (!subRow) return res.status(404).json({ error: 'Suscripción no encontrada.' });
+
+        const isStaff = isStaffAuth(req);
+        if (!isStaff) {
+            if (req.auth?.role !== 'student') return res.status(403).json({ error: 'No autorizado.' });
+            const { data: st } = await supabase
+                .from('students')
+                .select('id, email')
+                .eq('id', subRow.student_id)
+                .eq('academia_id', academiaId)
+                .maybeSingle();
+            if (!studentMatchesAuth(req, st)) return res.status(403).json({ error: 'No autorizado.' });
+        }
+
+        const { data: sedeRow } = await supabase
+            .from('sedes')
+            .select('mp_access_token')
+            .eq('id', subRow.sede_id)
+            .eq('academia_id', academiaId)
+            .maybeSingle();
+        const accessToken = String(sedeRow?.mp_access_token || '').trim();
+        if (!accessToken) return res.status(400).json({ error: 'Mercado Pago no está conectado en esta sede.' });
+
+        const mpRes = await fetch(
+            `https://api.mercadopago.com/preapproval/${encodeURIComponent(preapprovalId)}`,
+            {
+                method: 'PUT',
+                headers: {
+                    Authorization: `Bearer ${accessToken}`,
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    ...(MP_INTEGRATOR_ID ? { 'x-integrator-id': MP_INTEGRATOR_ID } : {}),
+                },
+                body: JSON.stringify({ status: mpTargetStatus }),
+            }
+        );
+        const mpData = await mpRes.json().catch(() => ({}));
+        if (!mpRes.ok) {
+            const detail = mpData?.message || mpData?.error || `HTTP ${mpRes.status}`;
+            return res.status(400).json({ error: `Mercado Pago PAT: ${detail}` });
+        }
+
+        const nowIso = new Date().toISOString();
+        const finalStatus = normalizeMpPreapprovalStatus(mpData.status || mpTargetStatus);
+        const { data: updated } = await supabase
+            .from('student_subscriptions')
+            .update({
+                status: finalStatus,
+                next_payment_date: mpData.next_payment_date || subRow.next_payment_date || null,
+                last_synced_at: nowIso,
+                updated_at: nowIso,
+            })
+            .eq('id', subRow.id)
+            .eq('academia_id', academiaId)
+            .select('*')
+            .maybeSingle();
+
+        console.log(`[MP-PAT] Subscription ${preapprovalId} updated -> ${finalStatus} by ${req.auth?.email || req.auth?.role}`);
+        res.json({ subscription: updated || { ...subRow, status: finalStatus } });
+    } catch (error) {
+        console.error('[MP-PAT] Patch error:', error);
+        res.status(500).json({ error: 'No se pudo actualizar el estado de la suscripción.' });
+    }
+});
+
+// Mercado Pago: Link rápido de Punto de Venta (POS Recepción) aislado por academia y sede
+app.post('/api/mp/pos-checkout', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        const { items: rawItems, studentId, customerName, payerEmail, sedeId } = req.body || {};
+        if (!Array.isArray(rawItems) || rawItems.length === 0) {
+            return res.status(400).json({ error: 'Agrega al menos un ítem para cobrar.' });
+        }
+
+        const mpItems = rawItems
+            .map((it) => ({
+                title: String(it?.title || 'Venta Mesón').slice(0, 180),
+                quantity: Math.max(1, Math.round(Number(it?.quantity || 1))),
+                currency_id: 'CLP',
+                unit_price: Math.max(100, Math.round(Number(it?.unit_price || 0))),
+            }))
+            .filter((it) => it.unit_price >= 100);
+        if (mpItems.length === 0) {
+            return res.status(400).json({ error: 'Los montos de los ítems deben ser mayores a $100 CLP.' });
+        }
+
+        const requestedSede = sedeId ? Number(sedeId) : null;
+        const targetSedeId = requestedSede
+            ? (await supabase.from('sedes').select('id').eq('id', requestedSede).eq('academia_id', academiaId).maybeSingle()).data?.id
+            : await resolveSedeForAcademy(req, academiaId);
+        if (!targetSedeId) return res.status(403).json({ error: 'Sede no pertenece a esta academia.' });
+
+        const mpClient = await getMPClientForSede(targetSedeId, academiaId);
+        if (!mpClient) {
+            return res.status(400).json({ error: 'Mercado Pago no está conectado en esta sede.' });
+        }
+
+        const brand = await getAcademyBrand(academiaId, req);
+        const returnOrigin = getReturnSiteUrl(req, brand);
+        const webhookUrl = `${getBackendPublicUrl(req)}/api/webhooks?sede_id=${targetSedeId}`;
+        const total = mpItems.reduce((sum, it) => sum + it.unit_price * it.quantity, 0);
+
+        const preference = new Preference(mpClient);
+        const result = await preference.create({
+            body: {
+                items: mpItems,
+                ...(payerEmail && String(payerEmail).includes('@') ? { payer: { email: String(payerEmail).trim() } } : {}),
+                external_reference: studentId ? String(studentId) : `pos:${academiaId}:${targetSedeId}:${Date.now()}`,
+                metadata: {
+                    academia_id: academiaId,
+                    sede_id: targetSedeId,
+                    source: 'pos_reception',
+                    customer_name: String(customerName || '').slice(0, 80),
+                },
+                back_urls: {
+                    success: `${returnOrigin}/acceso?payment=success`,
+                    failure: `${returnOrigin}/acceso?payment=failure`,
+                    pending: `${returnOrigin}/acceso?payment=pending`,
+                },
+                auto_return: 'approved',
+                notification_url: webhookUrl,
+            },
+        });
+
+        console.log(`[MP-POS] Created checkout ${result.id} for Academia ${academiaId} Sede ${targetSedeId} ($${total} CLP)`);
+        res.json({ init_point: result.init_point, preference_id: result.id, total });
+    } catch (error) {
+        console.error('[MP-POS] Error:', error);
+        res.status(500).json({ error: 'No se pudo generar el cobro POS en Mercado Pago.' });
     }
 });
 
@@ -2957,7 +3843,7 @@ app.get('/health', async (req, res) => {
     });
 });
 
-// Mercado Pago: Webhook
+// Mercado Pago: Webhook (pagos únicos, suscripciones preapproval y cobros automáticos)
 app.post('/api/webhooks', async (req, res) => {
     console.log('--- WEBHOOK RECEIVED ---', JSON.stringify(req.body), JSON.stringify(req.query));
 
@@ -2965,29 +3851,133 @@ app.post('/api/webhooks', async (req, res) => {
     res.sendStatus(200);
 
     // Mercado Pago manda el ID en body (webhook v1/v2) o en query params (IPN)
-    const paymentId = req.body?.data?.id || req.body?.id || req.query?.['data.id'] || req.query?.id;
-    const action = String(req.body?.action || req.body?.type || req.query?.topic || req.query?.type || '').toLowerCase();
+    const dataId = req.body?.data?.id || req.body?.id || req.query?.['data.id'] || req.query?.id;
+    const rawType = String(req.body?.type || req.query?.topic || req.query?.type || '').toLowerCase();
+    const action = String(req.body?.action || rawType || '').toLowerCase();
 
-    if (!paymentId) {
-        console.log('No payment ID found in webhook body/query');
-        return;
-    }
-    if (action && !action.includes('payment')) {
-        console.log(`Webhook ignored non-payment topic/action: ${action}`);
+    if (!dataId) {
+        console.log('No resource ID found in webhook body/query');
         return;
     }
 
     try {
-        const sedeId = req.query.sede_id ? Number(req.query.sede_id) : null;
-        if (!sedeId) {
-            console.error('[WEBHOOK ERROR] Falta sede_id en la notificación.');
+        // 1. Webhook de cambio de estado en suscripción (subscription_preapproval)
+        if (rawType.includes('preapproval') || action.includes('preapproval')) {
+            const { data: subRow } = await supabase
+                .from('student_subscriptions')
+                .select('*')
+                .eq('mp_preapproval_id', String(dataId))
+                .maybeSingle();
+            if (!subRow) {
+                console.log(`[WEBHOOK PAT] Preapproval ${dataId} no está registrado en student_subscriptions.`);
+                return;
+            }
+            const { data: sedeRow } = await supabase
+                .from('sedes')
+                .select('mp_access_token')
+                .eq('id', subRow.sede_id)
+                .eq('academia_id', subRow.academia_id)
+                .maybeSingle();
+            const accessToken = String(sedeRow?.mp_access_token || '').trim();
+            if (!accessToken) {
+                console.error(`[WEBHOOK PAT] Sede ${subRow.sede_id} sin token MP.`);
+                return;
+            }
+            const synced = await syncSubscriptionWithMp({
+                subRow,
+                accessToken,
+                academiaId: Number(subRow.academia_id),
+            });
+            console.log(`[WEBHOOK PAT] Preapproval ${dataId} synced -> ${synced.subscription?.status} (pagos aplicados: ${synced.appliedPayments})`);
             return;
         }
-        const { data: sede } = await supabase.from('sedes').select('id, academia_id').eq('id', sedeId).maybeSingle();
+
+        // 2. Webhook de cobro recurrente autorizado (subscription_authorized_payment)
+        if (rawType.includes('authorized_payment') || action.includes('authorized_payment')) {
+            const sede = await resolveSedeByQueryOrMpUser(req);
+            const accessToken = String(sede?.mp_access_token || '').trim();
+            if (!sede || !accessToken) {
+                console.error('[WEBHOOK PAT] No se pudo resolver la sede/token MP para authorized_payment:', dataId);
+                return;
+            }
+            const mpRes = await fetch(
+                `https://api.mercadopago.com/authorized_payments/${encodeURIComponent(String(dataId))}`,
+                {
+                    headers: {
+                        Authorization: `Bearer ${accessToken}`,
+                        Accept: 'application/json',
+                        ...(MP_INTEGRATOR_ID ? { 'x-integrator-id': MP_INTEGRATOR_ID } : {}),
+                    },
+                }
+            );
+            const authPay = await mpRes.json().catch(() => ({}));
+            if (!mpRes.ok) {
+                console.error('[WEBHOOK PAT] Error leyendo authorized_payment:', dataId, authPay?.message || mpRes.status);
+                return;
+            }
+            const preapprovalId = String(authPay?.preapproval_id || '').trim();
+            const paymentInfo = authPay?.payment || {};
+            const payStatus = String(paymentInfo.status || authPay?.status || '').toLowerCase();
+            const payId = String(paymentInfo.id || authPay?.id || dataId);
+            const payAmount = Number(authPay?.transaction_amount || paymentInfo.transaction_amount || 0);
+            const payDate = toChileDateString(authPay?.date_created || paymentInfo.date_approved || paymentInfo.date_created);
+
+            const { data: subRow } = preapprovalId
+                ? await supabase
+                    .from('student_subscriptions')
+                    .select('*')
+                    .eq('mp_preapproval_id', preapprovalId)
+                    .eq('academia_id', Number(sede.academia_id))
+                    .maybeSingle()
+                : { data: null };
+
+            if (payStatus === 'approved' && subRow && subRow.student_id && subRow.student_id !== 'general') {
+                const { data: student } = await supabase
+                    .from('students')
+                    .select(STUDENT_LIST_COLS)
+                    .eq('id', String(subRow.student_id))
+                    .eq('academia_id', Number(sede.academia_id))
+                    .maybeSingle();
+                if (student) {
+                    const applied = await applyConfirmedMpPaymentToStudent({
+                        student,
+                        academiaId: Number(sede.academia_id),
+                        payDate,
+                        amount: payAmount || subRow.base_amount || subRow.charge_amount,
+                        method: 'Mercado Pago (Suscripción)',
+                        txId: payId,
+                    });
+                    await supabase
+                        .from('student_subscriptions')
+                        .update({
+                            status: 'authorized',
+                            last_payment_id: payId,
+                            last_payment_date: payDate,
+                            last_synced_at: new Date().toISOString(),
+                            updated_at: new Date().toISOString(),
+                        })
+                        .eq('id', subRow.id);
+                    console.log(`[WEBHOOK PAT] Cobro recurrente ${payId} aplicado a ${student.name} (updated=${applied.updated})`);
+                }
+            } else if (subRow) {
+                await syncSubscriptionWithMp({ subRow, accessToken, academiaId: Number(sede.academia_id) });
+            }
+            return;
+        }
+
+        // 3. Webhook estándar de pago (payment)
+        if (action && !action.includes('payment')) {
+            console.log(`Webhook ignored non-payment topic/action: ${action}`);
+            return;
+        }
+
+        const paymentId = dataId;
+        const sede = await resolveSedeByQueryOrMpUser(req);
         if (!sede?.academia_id) {
-            console.error(`[WEBHOOK ERROR] Sede ${sedeId} no existe.`);
+            console.error('[WEBHOOK ERROR] Falta sede_id o no se pudo identificar la sede en la notificación.');
             return;
         }
+        const sedeId = Number(sede.id);
         const academiaId = Number(sede.academia_id);
         const mpClient = await getMPClientForSede(sedeId, academiaId);
         if (!mpClient) {
@@ -3065,9 +4055,12 @@ app.post('/api/webhooks', async (req, res) => {
 
             if (matchedStudents.length > 0) {
                 const historyAmount = matchedStudents.length > 1 ? Math.round(amount / matchedStudents.length) : amount;
-                const payMethod = payDetails.operation_type === 'money_transfer'
-                    ? 'Transferencia MP'
-                    : (matchedStudents.length > 1 ? 'Mercado Pago (Familiar)' : 'Mercado Pago');
+                const isPatPayment = externalRef.startsWith('pat:') || payDetails.operation_type === 'recurring_payment';
+                const payMethod = isPatPayment
+                    ? 'Mercado Pago (Suscripción)'
+                    : payDetails.operation_type === 'money_transfer'
+                        ? 'Transferencia MP'
+                        : (matchedStudents.length > 1 ? 'Mercado Pago (Familiar)' : 'Mercado Pago');
 
                 for (const student of matchedStudents) {
                     const applied = await applyConfirmedMpPaymentToStudent({
@@ -3083,6 +4076,20 @@ app.post('/api/webhooks', async (req, res) => {
                         console.log(`Student ${student.name} (${student.id}) updated successfully via Webhook (${paymentId}).`);
                     } else {
                         console.log(`Payment ${paymentId} already applied for ${student.name} (${student.id}).`);
+                    }
+                    if (isPatPayment) {
+                        await supabase
+                            .from('student_subscriptions')
+                            .update({
+                                status: 'authorized',
+                                last_payment_id: String(paymentId),
+                                last_payment_date: payDate,
+                                last_synced_at: new Date().toISOString(),
+                                updated_at: new Date().toISOString(),
+                            })
+                            .eq('academia_id', academiaId)
+                            .eq('student_id', String(student.id))
+                            .in('status', ['pending', 'authorized']);
                     }
                 }
             } else {
@@ -3648,7 +4655,7 @@ async function expireOldPayments() {
     console.log('[EXPIRATION] Verificando vencimientos de mensualidades y ciclos...');
     try {
         const [{ data: students, error }, { data: academies }] = await Promise.all([
-            supabase.from('students').select('id, academia_id, ispaid, plan, monthlyfee, lastpaymentdate, lastpaymentmonth, history, name').eq('ispaid', true),
+            supabase.from('students').select('id, academia_id, ispaid, plan, monthlyfee, lastpaymentdate, lastpaymentmonth, history, name, ficha').eq('ispaid', true),
             supabase.from('academias').select('id, slug'),
         ]);
         if (error) throw error;
@@ -3680,6 +4687,23 @@ async function expireOldPayments() {
                 const nextMonth = effectiveDate.slice(0, 7);
                 const bestMonth = (!s.lastpaymentmonth || nextMonth >= s.lastpaymentmonth) ? nextMonth : s.lastpaymentmonth;
                 await supabase.from('students').update({ lastpaymentdate: effectiveDate, lastpaymentmonth: bestMonth }).eq('id', s.id);
+            }
+
+            // Si el alumno tiene una fecha de vigencia exacta (ej. Promo 3x2 o migración CrossHero), respetarla primero
+            const rawValidUntil = s.ficha && typeof s.ficha === 'object' && typeof s.ficha.validUntil === 'string'
+                ? s.ficha.validUntil.slice(0, 10)
+                : null;
+            if (rawValidUntil && /^\d{4}-\d{2}-\d{2}$/.test(rawValidUntil)) {
+                const untilDt = DateTime.fromISO(rawValidUntil, { zone: 'America/Santiago' }).startOf('day');
+                if (untilDt.isValid) {
+                    if (nowChile > untilDt) {
+                        console.log(`[EXPIRATION] 🔴 Expirando vigencia exacta de ${s.name} (ID: ${s.id}, hasta ${rawValidUntil}).`);
+                        const expPatch = isKodomo ? { ispaid: false, scheduledclasses: [] } : { ispaid: false };
+                        await supabase.from('students').update(expPatch).eq('id', s.id);
+                        expiredCount++;
+                    }
+                    continue;
+                }
             }
 
             // Si el alumno tiene pagos adelantados (lastpaymentmonth > mes actual) y NO es Kodomo, NO expirar
@@ -3749,8 +4773,12 @@ cron.schedule('0 9 * * *', async () => {
         const dd = String(chileTime.day).padStart(2, '0');
         const searchDate = `-${mm}-${dd}`;
 
-        const { data: sedes } = await supabase.from('sedes').select('id, academia_id');
+        const [{ data: sedes }, { data: academies }] = await Promise.all([
+            supabase.from('sedes').select('id, academia_id'),
+            supabase.from('academias').select('id, slug'),
+        ]);
         const sedeList = sedes && sedes.length ? sedes : [];
+        const slugByAcademy = new Map((academies || []).map((a) => [Number(a.id), String(a.slug || '').toLowerCase()]));
 
         for (const sede of sedeList) {
             const sId = sede.id;
@@ -3761,7 +4789,11 @@ cron.schedule('0 9 * * *', async () => {
             if (birthdayStudents.length > 0) {
                 const names = birthdayStudents.map(s => s.name.split(' ')[0]).join(', ');
                 const subject = '🎂 ¡Felices Cumpleaños de Hoy!';
-                const message = `Hoy saludamos especialmente a **${names}** en su día. ¡Que tengas un excelente cumpleaños y nos vemos pronto en el Dojo! `;
+                const acSlug = slugByAcademy.get(Number(sede.academia_id)) || '';
+                const placeLabel = (acSlug === 'escueladeboxeolaserena' || acSlug === 'boxingclubnavarrete')
+                    ? 'entrenando'
+                    : 'en el Dojo';
+                const message = `Hoy saludamos especialmente a **${names}** en su día. ¡Que tengas un excelente cumpleaños y nos vemos pronto ${placeLabel}! `;
                 
                 await supabase.from('news').upsert({
                     id: noticeId,
@@ -3826,6 +4858,29 @@ app.get('/api/fees', async (req, res) => {
     }
 });
 
+function isInviteOnlySignupAcademy(slug) {
+    const s = String(slug || '').trim().toLowerCase();
+    return s === 'escueladeboxeolaserena';
+}
+
+async function lookupSignupInvite(token, academiaId) {
+    const clean = String(token || '').trim();
+    if (!clean) return { valid: false, status: 'missing', row: null };
+    const { data, error } = await supabase
+        .from('student_signup_invites')
+        .select('id, token, academia_id, sede_id, invitee_name, invitee_email, invitee_phone, plan_name, expires_at, used_at, used_by_student_id, revoked_at, created_at')
+        .eq('token', clean)
+        .eq('academia_id', Number(academiaId))
+        .maybeSingle();
+    if (error || !data) return { valid: false, status: 'invalid', row: null };
+    if (data.revoked_at) return { valid: false, status: 'revoked', row: data };
+    if (data.used_at) return { valid: false, status: 'used', row: data };
+    if (data.expires_at && new Date(data.expires_at).getTime() < Date.now()) {
+        return { valid: false, status: 'expired', row: data };
+    }
+    return { valid: true, status: 'valid', row: data };
+}
+
 // Datos públicos para auto-registro de alumnos (/registro)
 app.get('/api/public/enrollment-info', async (req, res) => {
     try {
@@ -3844,12 +4899,175 @@ app.get('/api/public/enrollment-info', async (req, res) => {
         const groupQuotas = isKodomoAcademySlug(academy.slug)
             ? await computeKodomoGroupQuotas(academy.id)
             : undefined;
-        sendPublicJson(req, res, {
+        const inviteOnly = isInviteOnlySignupAcademy(academy.slug);
+        const rawInvite = String(req.query.invite || '').trim();
+        let invite = undefined;
+        if (inviteOnly || rawInvite) {
+            const check = await lookupSignupInvite(rawInvite, academy.id);
+            invite = {
+                valid: check.valid,
+                status: check.status,
+                inviteeName: check.valid ? (check.row?.invitee_name || '') : '',
+                inviteeEmail: check.valid ? (check.row?.invitee_email || '') : '',
+                inviteePhone: check.valid ? (check.row?.invitee_phone || '') : '',
+                planName: check.valid ? (check.row?.plan_name || '') : '',
+                expiresAt: check.row?.expires_at || null,
+            };
+        }
+        const payload = {
             academy: publicAcademyPayload(academy),
             sedes: sedes || [],
             fees,
+            inviteOnly,
+            ...(invite ? { invite } : {}),
             ...(groupQuotas ? { groupQuotas } : {}),
+        };
+        if (inviteOnly || rawInvite) {
+            return res.set('Cache-Control', 'no-store').json(payload);
+        }
+        sendPublicJson(req, res, payload);
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// Invitaciones individuales de registro (solo administradores de la academia)
+app.get('/api/admin/signup-invites', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        if (req.auth?.role !== 'admin') {
+            return res.status(403).json({ error: 'Solo administradores pueden gestionar invitaciones.' });
+        }
+        const { data, error } = await supabase
+            .from('student_signup_invites')
+            .select('id, token, sede_id, invitee_name, invitee_email, invitee_phone, plan_name, created_by, expires_at, used_at, used_by_student_id, revoked_at, created_at')
+            .eq('academia_id', academiaId)
+            .order('created_at', { ascending: false })
+            .limit(40);
+        if (error) throw error;
+        res.json({ invites: data || [] });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/admin/signup-invites', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        if (req.auth?.role !== 'admin') {
+            return res.status(403).json({ error: 'Solo administradores pueden crear invitaciones.' });
+        }
+        const b = req.body || {};
+        const inviteeName = String(b.inviteeName || '').trim().slice(0, 120);
+        const inviteeEmail = String(b.inviteeEmail || '').trim().toLowerCase().slice(0, 140);
+        const inviteePhone = String(b.inviteePhone || '').trim().slice(0, 40);
+        const planName = String(b.planName || '').trim().slice(0, 80);
+        const sendEmail = b.sendEmail !== false && Boolean(inviteeEmail && inviteeEmail.includes('@'));
+        const expiresDays = Math.min(30, Math.max(1, Number(b.expiresDays) || 7));
+        const sedeId = await resolveSedeForAcademy(req, academiaId);
+
+        const token = crypto.randomBytes(12).toString('hex');
+        const expiresAt = new Date(Date.now() + expiresDays * 24 * 60 * 60 * 1000).toISOString();
+
+        const { data: inserted, error } = await supabase
+            .from('student_signup_invites')
+            .insert({
+                token,
+                academia_id: academiaId,
+                sede_id: sedeId || null,
+                invitee_name: inviteeName || null,
+                invitee_email: inviteeEmail || null,
+                invitee_phone: inviteePhone || null,
+                plan_name: planName || null,
+                created_by: req.auth?.email || 'admin',
+                expires_at: expiresAt,
+            })
+            .select('id, token, sede_id, invitee_name, invitee_email, invitee_phone, plan_name, created_by, expires_at, used_at, used_by_student_id, revoked_at, created_at')
+            .single();
+        if (error) throw error;
+
+        const brand = await getAcademyBrand(academiaId, req);
+        const { data: acRow } = await supabase
+            .from('academias')
+            .select('slug, custom_domain')
+            .eq('id', academiaId)
+            .maybeSingle();
+        const originBase = acRow?.custom_domain
+            ? `https://${String(acRow.custom_domain).replace(/^https?:\/\//i, '').replace(/\/+$/, '')}`
+            : (brand.siteUrl || 'https://academias.dpsistemas.cl').replace(/\/+$/, '');
+        const inviteUrl = acRow?.custom_domain
+            ? `${originBase}/registro?invite=${encodeURIComponent(token)}`
+            : `${originBase}/registro?slug=${encodeURIComponent(acRow?.slug || '')}&invite=${encodeURIComponent(token)}`;
+
+        let emailSent = false;
+        if (sendEmail && inviteeEmail) {
+            try {
+                const mailer = await getMailerForAcademy(academiaId);
+                if (mailer) {
+                    const { transporter, fromAddress } = mailer;
+                    const greeting = inviteeName ? `¡Hola ${inviteeName}!` : '¡Hola!';
+                    const html = `
+                        <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 560px; margin: 0 auto; color: #0f172a; background: #ffffff; padding: 2rem; border-radius: 16px; border: 1px solid #e2e8f0;">
+                            <h2 style="color: ${brand.color || '#C81E2B'}; margin: 0 0 0.75rem;">${greeting}</h2>
+                            <p style="font-size: 0.98rem; line-height: 1.6; color: #334155;">
+                                Te invitamos a completar tu ficha oficial de alumno en <strong>${brand.name}</strong>.
+                                ${planName ? `<br/>Plan asignado: <strong>${planName}</strong>.` : ''}
+                            </p>
+                            <a href="${inviteUrl}" style="display: inline-block; margin: 1.25rem 0; background: ${brand.color || '#C81E2B'}; color: #ffffff; padding: 0.9rem 1.5rem; border-radius: 10px; text-decoration: none; font-weight: 800;">
+                                Completar mi ficha de alumno
+                            </a>
+                            <p style="font-size: 0.82rem; color: #64748b; line-height: 1.5;">
+                                Este enlace es personal, de un solo uso y tiene vigencia de ${expiresDays} días.<br/>
+                                Si el botón no funciona, copia este enlace:<br/>
+                                <a href="${inviteUrl}" style="color: ${brand.color || '#C81E2B'};">${inviteUrl}</a>
+                            </p>
+                        </div>
+                    `;
+                    await transporter.sendMail({
+                        from: `"${brand.name}" <${fromAddress}>`,
+                        replyTo: brand.contactEmail || undefined,
+                        to: inviteeEmail,
+                        subject: `Invitación de registro · ${brand.name}`,
+                        html,
+                    });
+                    emailSent = true;
+                }
+            } catch (mailErr) {
+                console.error('❌ Signup invite mail error:', mailErr.message);
+            }
+        }
+
+        res.status(201).json({
+            invite: inserted,
+            inviteUrl,
+            emailSent,
         });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.delete('/api/admin/signup-invites/:id', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        if (req.auth?.role !== 'admin') {
+            return res.status(403).json({ error: 'Solo administradores pueden revocar invitaciones.' });
+        }
+        const idNum = Number(req.params.id);
+        if (!Number.isFinite(idNum)) {
+            return res.status(400).json({ error: 'ID de invitación inválido.' });
+        }
+        const { error } = await supabase
+            .from('student_signup_invites')
+            .update({ revoked_at: new Date().toISOString() })
+            .eq('id', idNum)
+            .eq('academia_id', academiaId)
+            .is('used_at', null);
+        if (error) throw error;
+        res.json({ success: true });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
@@ -3868,6 +5086,22 @@ app.post('/api/public/students/register', async (req, res) => {
         }
         const academiaId = Number(academy.id);
         const b = req.body || {};
+
+        let consumedInviteId = null;
+        if (isInviteOnlySignupAcademy(academy.slug) || String(b.inviteToken || '').trim()) {
+            const inviteCheck = await lookupSignupInvite(b.inviteToken, academiaId);
+            if (isInviteOnlySignupAcademy(academy.slug) && !inviteCheck.valid) {
+                const msg = inviteCheck.status === 'used'
+                    ? 'Esta invitación ya fue utilizada. Si ya creaste tu perfil, ingresa al portal.'
+                    : inviteCheck.status === 'expired'
+                        ? 'Esta invitación expiró. Solicita una nueva invitación a la entrenadora.'
+                        : 'El registro en esta academia requiere una invitación individual enviada por la administración.';
+                return res.status(403).json({ error: msg });
+            }
+            if (inviteCheck.valid && inviteCheck.row?.id) {
+                consumedInviteId = inviteCheck.row.id;
+            }
+        }
 
         const name = String(b.name || '').trim().slice(0, 120);
         const email = String(b.email || '').trim().toLowerCase().slice(0, 140);
@@ -4068,6 +5302,15 @@ app.post('/api/public/students/register', async (req, res) => {
             .select(STUDENT_LIST_COLS)
             .single();
         if (insErr) throw insErr;
+
+        if (consumedInviteId) {
+            await supabase
+                .from('student_signup_invites')
+                .update({ used_at: new Date().toISOString(), used_by_student_id: newId })
+                .eq('id', consumedInviteId)
+                .eq('academia_id', academiaId)
+                .is('used_at', null);
+        }
 
         const createdStudents = [formatStudent(inserted || newStudent)];
 

@@ -26,7 +26,8 @@ import {
   Link2,
   MessageCircle,
   Moon,
-  Sun
+  Sun,
+  ShoppingBag
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Browser } from '@capacitor/browser';
@@ -46,6 +47,12 @@ import type {
 import { BRAND, avatarSrc, academyLogoSrc, appPath, studentWhatsappHref } from './brand';
 import { BELT_LABELS, beltOrderForAcademy } from './data/grades';
 import { getStudentBillingStatus, INACTIVE_DAYS_THRESHOLD } from './data/studentStatus';
+import {
+  evaluateBookingWindow,
+  getBookingWindowRule,
+  isUpcomingBooking,
+  matchesClassBooking,
+} from './data/bookingWindow';
 import { fetchPublicAcademy, isTenantAcademy, readCachedHostAcademy, readSavedMobileAcademy, saveMobileAcademy, type PublicAcademy } from './tenant';
 import AcademyLanding from './AcademyLanding';
 import AcademyComingSoon from './AcademyComingSoon';
@@ -53,8 +60,12 @@ import { getCustomAcademySite } from './academies';
 import { isAllianceSlug } from './academies/allianceprovidencia/alliancePlans';
 
 const AllianceAutoPayPanel = React.lazy(() => import('./academies/allianceprovidencia/AllianceAutoPayPanel'));
+const AlliancePosPanel = React.lazy(() => import('./academies/allianceprovidencia/AlliancePosPanel'));
 const AllianceStudentBillingModal = React.lazy(() => import('./academies/allianceprovidencia/AllianceStudentBillingModal'));
+const LaSerenaInviteModal = React.lazy(() => import('./academies/escueladeboxeolaserena/LaSerenaInviteModal'));
+const LaSerenaSiteEditor = React.lazy(() => import('./academies/escueladeboxeolaserena/LaSerenaSiteEditor'));
 import { saveAuthToken } from './authFetch';
+import { extractYouTubeId, isDirectVideoUrl } from './videoMedia';
 import { PHOTO_LOCK_MESSAGE, PHOTO_UPLOADS_ALLOWED, uploadAcademyDataUrl, uploadAcademyFile } from './uploadAcademyImage';
 import { studentSoftCap } from './founderPlan';
 import { clearPublicCache, readPublicCache } from './publicCache';
@@ -148,6 +159,7 @@ import { DEFAULT_SLOTS, defaultCapacity, groupByDay, isOpenMat, timesOverlap } f
 import { planLabel, planWeeklyMax } from './data/plans';
 import { currentRankLabel, formatShortDate, withProgress } from './data/grades';
 import { calculateIBJJFCategory } from './data/ibjjf';
+import { getAcademyDiscipline } from './data/academyDiscipline';
 import BeltPath from './BeltPath';
 import { DEMO_LOCK, demoAlert } from './demo';
 import ModuleBoundary from './ModuleBoundary';
@@ -249,6 +261,17 @@ function readLocalPreviewAcademy(): PublicAcademy | null {
       color: '#D99B26',
       siteMode: 'custom',
       tagline: 'Club Deportivo Kazoku Ryu Tomé · Judo 1882',
+    };
+  }
+  if (slug.includes('laserena') || slug.includes('boxeolaserena')) {
+    return {
+      id: 9,
+      slug: 'escueladeboxeolaserena',
+      name: 'Escuela de Boxeo La Serena',
+      logoUrl: '/academies/escueladeboxeolaserena/logo.png',
+      color: '#C81E2B',
+      siteMode: 'custom',
+      tagline: 'Técnica, disciplina y excelencia · Espacio Eukaliptus, La Serena',
     };
   }
   return null;
@@ -389,7 +412,7 @@ const App: React.FC = () => {
   const lastPanelAt = useRef(0);
   const lastPanelKey = useRef('');
   const PANEL_TTL_MS = 10 * 60 * 1000;
-  const [classSlots, setClassSlots] = useState<ClassSlot[]>(DEFAULT_SLOTS);
+  const [classSlots, setClassSlots] = useState<ClassSlot[]>([]);
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [currentUser, setCurrentUser] = useState<Student | null>(() => {
     try {
@@ -555,35 +578,47 @@ const App: React.FC = () => {
   };
 
 
-  const getYouTubeID = (url: string) => {
-    if (!url) return null;
-    const str = url.trim();
-    // Intento primario preciso (Añadido soporte para youtube.com/live/)
-    const match = str.match(/(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?|shorts|live)\/|.*[?&]v=)|youtu\.be\/)([^\"&?\/\s]{11})/);
-    if (match && match[1]) return match[1];
-    
-    // Fallback Agresivo: Busca cualquier cadena de 11 caracteres típica de YouTube (alfanuméricos + - y _)
-    const looseMatch = str.match(/(?:\/|v=)([a-zA-Z0-9_-]{11})(?:[?&#]|$)/);
-    if (looseMatch && str.includes('youtu')) return looseMatch[1];
-    
-    return null;
-  };
+  const getYouTubeID = (url: string) => extractYouTubeId(url);
 
   const handleBookClass = (day: string, time: string, name: string) => {
     if (!currentUser) return;
-    const currentWeekStart = getWeekStart(new Date());
+    const now = new Date();
+    const currentWeekStart = getWeekStart(now);
+    const bookingRule = getBookingWindowRule(publicAcademy?.slug);
+    const win = evaluateBookingWindow(day, time, bookingRule, now);
+    const classDate = win?.classDate;
     const scheduled = currentUser.scheduledClasses || [];
     const slot = classSlots.find((s) => s.day === day && s.startTime === time && s.name === name);
     const openMat = isOpenMat(name);
-    
-    const isBooked = scheduled.some(c => c.day === day && c.time === time && c.timestamp >= currentWeekStart);
-    
+
+    const isBooked = scheduled.some((c) => matchesClassBooking(c, day, time, currentWeekStart, classDate));
+
     let newScheduled = [];
     if (isBooked) {
-      newScheduled = scheduled.filter(c => !(c.day === day && c.time === time && c.timestamp >= currentWeekStart));
+      if (bookingRule.enabled && win && !win.canCancel) {
+        alert(`Las reservas solo se pueden cancelar hasta ${bookingRule.closeMinutesBefore} minutos antes del inicio de la clase.`);
+        return;
+      }
+      if (bookingRule.enabled) {
+        const dateNote = win?.shortDate ? ` (${win.shortDate})` : '';
+        const confirmed = window.confirm(`¿Cancelar tu reserva de ${name} · ${day} ${time}${dateNote} y liberar el cupo?`);
+        if (!confirmed) return;
+      }
+      newScheduled = scheduled.filter((c) => !matchesClassBooking(c, day, time, currentWeekStart, classDate));
     } else {
+      if (bookingRule.enabled && win) {
+        if (win.state === 'too_early') {
+          alert(`Las reservas abren 3 días antes de cada clase (${win.label}).`);
+          return;
+        }
+        if (win.state === 'closed') {
+          alert(`La reserva cierra ${bookingRule.closeMinutesBefore} minutos antes del inicio de la clase.`);
+          return;
+        }
+      }
+
       const enrolled = students.filter((st) =>
-        (st.scheduledClasses || []).some((sc) => sc.timestamp >= currentWeekStart && sc.day === day && sc.time === time)
+        (st.scheduledClasses || []).some((sc) => matchesClassBooking(sc, day, time, currentWeekStart, classDate))
       ).length;
       const cap = slot?.capacity ?? null;
       if (cap && cap > 0 && enrolled >= cap) {
@@ -593,7 +628,10 @@ const App: React.FC = () => {
 
       if (slot) {
         const overlapsOwn = scheduled.some((c) => {
-          if (c.timestamp < currentWeekStart || c.day !== day) return false;
+          const sameOccurrenceDay = classDate && c.classDate
+            ? c.classDate === classDate
+            : (c.timestamp >= currentWeekStart && c.day === day);
+          if (!sameOccurrenceDay) return false;
           const other = classSlots.find((s) => s.day === c.day && s.startTime === c.time);
           if (!other) return c.time === time;
           return timesOverlap(slot.startTime, slot.endTime, other.startTime, other.endTime);
@@ -606,14 +644,30 @@ const App: React.FC = () => {
 
       let planMax = planWeeklyMax(currentUser.plan);
 
-      const thisWeekPlan = scheduled.filter((c) => c.timestamp >= currentWeekStart && !isOpenMat(c.name));
+      const thisWeekPlan = scheduled.filter((c) => {
+        if (isOpenMat(c.name)) return false;
+        if (bookingRule.enabled) return isUpcomingBooking(c, currentWeekStart, now);
+        return c.timestamp >= currentWeekStart;
+      });
 
-      if (!openMat && thisWeekPlan.length >= planMax) {
-        alert(`Tu plan permite ${planMax} clases por semana. El Open Mat no gasta ese cupo.`);
+      if (!openMat && planMax < 99 && thisWeekPlan.length >= planMax) {
+        const openMatHint = getAcademyDiscipline(publicAcademy?.slug).usesBelts
+          ? ' El Open Mat no gasta ese cupo.'
+          : '';
+        alert(`Tu plan permite ${planMax} clases por semana.${openMatHint}`);
         return;
       }
 
-      newScheduled = [...scheduled, { timestamp: new Date().getTime(), day, time, name }];
+      newScheduled = [
+        ...scheduled,
+        {
+          timestamp: now.getTime(),
+          day,
+          time,
+          name,
+          ...(classDate ? { classDate } : {}),
+        },
+      ];
     }
     handleUpdateStudent({ ...currentUser, scheduledClasses: newScheduled as any[] });
   };
@@ -653,7 +707,7 @@ const App: React.FC = () => {
     setStudents([]);
     setSedes([]);
     setVideos([]);
-    setClassSlots(DEFAULT_SLOTS);
+    setClassSlots([]);
     setLiveNews([]);
     setLiveGallery([]);
     setSelectedStudent(null);
@@ -740,6 +794,29 @@ const App: React.FC = () => {
     }
   }, []);
 
+  // Retorno desde suscripción Mercado Pago (?pat=ok&preapproval_id=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('pat') !== 'ok') return;
+    const preapprovalId = params.get('preapproval_id') || '';
+    const token = localStorage.getItem('authToken');
+    window.history.replaceState({}, '', _isHubHost ? appPath('/acceso') : (window.location.pathname || '/'));
+    if (token && preapprovalId) {
+      fetch(`${API_URL}/api/mp/subscriptions/${encodeURIComponent(preapprovalId)}/sync`, {
+        method: 'POST',
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.subscription) {
+            setMyLaSerenaSub(data.subscription);
+          }
+          fetchDataForSede(activeSedeId ? Number(activeSedeId) : null, true);
+        })
+        .catch(() => {});
+    }
+  }, []);
+
   useEffect(() => {
     const onPop = () => {
       if (_isAppMode) {
@@ -767,7 +844,31 @@ const App: React.FC = () => {
   }, [viewMode, appAuthStep]);
   const [, setActiveNews] = useState(0);
   const [playingVideo, setPlayingVideo] = useState<Video | null>(null);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'attendance' | 'students' | 'payments' | 'settings' | 'videos' | 'website' | 'communications' | 'schedule' | 'grades' | 'events'>(() => localStorage.getItem('activeTab') as any || 'dashboard');
+  const [libraryProgressTick, setLibraryProgressTick] = useState(0);
+  const [completedInModal, setCompletedInModal] = useState<Record<string, boolean>>({});
+  const reportStudentVideoProgress = async (videoId: string, progress: number) => {
+    if (role !== 'student' || !currentUser?.id) return;
+    if (progress >= 100) {
+      setCompletedInModal((prev) => ({ ...prev, [videoId]: true }));
+    }
+    await fetch(`${API_URL}/api/material-progress`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ studentId: currentUser.id, videoId, progress, views: 1, saved: false }),
+    }).catch(() => {});
+    setLibraryProgressTick((t) => t + 1);
+  };
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'attendance' | 'students' | 'payments' | 'pos' | 'settings' | 'videos' | 'website' | 'communications' | 'schedule' | 'grades' | 'events'>(() => localStorage.getItem('activeTab') as any || 'dashboard');
+
+  // Aislar módulos exclusivamente para Alliance Providencia (solo gestión, finanzas, PAT y POS recepción)
+  useEffect(() => {
+    const isAlliance = isAllianceSlug(publicAcademy?.slug);
+    if (isAlliance && ['events', 'videos', 'communications', 'website'].includes(activeTab)) {
+      setActiveTab('dashboard');
+    } else if (!isAlliance && activeTab === 'pos') {
+      setActiveTab('dashboard');
+    }
+  }, [publicAcademy?.slug, activeTab]);
 
   useEffect(() => {
     localStorage.setItem('viewMode', viewMode);
@@ -784,7 +885,7 @@ const App: React.FC = () => {
       localStorage.removeItem('currentUser');
     }
   }, [viewMode, role, currentUser, activeTab, activeSedeId]);
-  const [liveNews, setLiveNews] = useState(newsItems);
+  const [liveNews, setLiveNews] = useState<typeof newsItems>([]);
   const [liveHeroVideos, setLiveHeroVideos] = useState<string[]>([]);
   const [liveProducts, setLiveProducts] = useState<{
     enabled: boolean;
@@ -800,6 +901,13 @@ const App: React.FC = () => {
     motto: string;
     aboutTitle: string;
     aboutBody: string;
+    whatsapp?: string;
+    address?: string;
+    heroSubtitle?: string;
+    founderBio1?: string;
+    founderBio2?: string;
+    founderQuote?: string;
+    photos?: Record<string, string>;
     heroSlides: Array<{
       id: string;
       tabTitle: string;
@@ -811,7 +919,7 @@ const App: React.FC = () => {
       igUrl: string;
       igLabel: string;
     }>;
-  }>({ instagram: '', motto: '', aboutTitle: '', aboutBody: '', heroSlides: [] });
+  }>({ instagram: '', motto: '', aboutTitle: '', aboutBody: '', photos: {}, heroSlides: [] });
   const [newSlideDraft, setNewSlideDraft] = useState({
     tabTitle: '',
     kicker: '',
@@ -1090,6 +1198,37 @@ const App: React.FC = () => {
 
   // Password recovery state
   const [showRecoveryModal, setShowRecoveryModal] = useState(false);
+  const [showLaSerenaInviteModal, setShowLaSerenaInviteModal] = useState(false);
+  const [myLaSerenaSub, setMyLaSerenaSub] = useState<{
+    mp_preapproval_id: string;
+    status: string;
+    plan_label: string;
+    charge_amount: number;
+    next_payment_date?: string | null;
+    init_point?: string | null;
+  } | null>(null);
+  const [isGeneratingSub, setIsGeneratingSub] = useState(false);
+
+  useEffect(() => {
+    if (role !== 'student' || !currentUser?.id || publicAcademy?.slug !== 'escueladeboxeolaserena') {
+      setMyLaSerenaSub(null);
+      return;
+    }
+    let cancelled = false;
+    fetch(`${API_URL}/api/mp/subscriptions`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data || !Array.isArray(data.subscriptions)) return;
+        const mine = data.subscriptions.filter((s: any) => String(s.student_id) === String(currentUser.id));
+        const best = mine.find((s: any) => s.status === 'authorized')
+          || mine.find((s: any) => s.status === 'pending')
+          || mine[0]
+          || null;
+        setMyLaSerenaSub(best);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [role, currentUser?.id, publicAcademy?.slug]);
   const [recoveryEmail, setRecoveryEmail] = useState('');
   const [recoveryStatus, setRecoveryStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [recoveryMessage, setRecoveryMessage] = useState('');
@@ -1136,7 +1275,9 @@ const App: React.FC = () => {
           })));
         }
       })
-      .catch(() => setClassSlots(DEFAULT_SLOTS));
+      .catch(() => {
+        if (publicAcademy?.slug === 'dpdemo') setClassSlots(DEFAULT_SLOTS);
+      });
 
     // Carga independiente de notificaciones
     fetch(`${API_URL}/api/global-notice${queryParams}`)
@@ -1216,6 +1357,13 @@ const App: React.FC = () => {
           motto: siteConfigData.motto || '',
           aboutTitle: siteConfigData.aboutTitle || '',
           aboutBody: siteConfigData.aboutBody || '',
+          whatsapp: siteConfigData.whatsapp || '',
+          address: siteConfigData.address || '',
+          heroSubtitle: siteConfigData.heroSubtitle || '',
+          founderBio1: siteConfigData.founderBio1 || '',
+          founderBio2: siteConfigData.founderBio2 || '',
+          founderQuote: siteConfigData.founderQuote || '',
+          photos: (siteConfigData.photos && typeof siteConfigData.photos === 'object') ? siteConfigData.photos : {},
           heroSlides: Array.isArray(siteConfigData.heroSlides) ? siteConfigData.heroSlides : [],
         });
       }
@@ -1543,6 +1691,45 @@ const App: React.FC = () => {
     }
   };
 
+  const handleCreateStudentSubscription = async (student: Student) => {
+    if (!student || isGeneratingSub) return;
+    const baseFee = Number(student.monthlyFee || 0);
+    if (baseFee < 1000) {
+      alert("⚠️ Tu plan actual no tiene un monto mensual válido para suscripción.");
+      return;
+    }
+    setIsGeneratingSub(true);
+    try {
+      const response = await fetch(`${API_URL}/api/mp/create-subscription`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentId: student.id,
+          planLabel: student.plan || 'Plan Mensual Full',
+          amount: baseFee,
+          payerEmail: student.email || undefined,
+          sedeId: student.sedeId || student.sede_id || activeSedeId || undefined,
+          withSurcharge: passFeeToStudent,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data.init_point) {
+        if (_isCapacitor) {
+          await Browser.open({ url: data.init_point, presentationStyle: 'popover' });
+        } else {
+          window.location.href = data.init_point;
+        }
+        setShowPaymentModal(false);
+      } else {
+        alert(`⚠️ ${data.error || 'No se pudo generar la suscripción mensual en Mercado Pago.'}`);
+      }
+    } catch {
+      alert("❌ Error de red: No se pudo contactar al servidor de suscripciones.");
+    } finally {
+      setIsGeneratingSub(false);
+    }
+  };
+
   const openPaymentModal = (target: Student | Student[]) => {
     setPaymentModalTarget(target);
     setShowPaymentModal(true);
@@ -1646,6 +1833,9 @@ const App: React.FC = () => {
   const handleOpenAddStudent = () => {
     const isNs = publicAcademy?.slug === 'northsidefightclub';
     const isRanas = publicAcademy?.slug === 'ranasjiujitsu';
+    const isLaSerena = publicAcademy?.slug === 'escueladeboxeolaserena';
+    const isNavarrete = publicAcademy?.slug === 'boxingclubnavarrete';
+    const isKodomo = String(publicAcademy?.slug || '').toLowerCase().includes('kodomo');
     const isAlliance = isAllianceSlug(publicAcademy?.slug);
     setNewStudentData({
       name: '',
@@ -1654,8 +1844,28 @@ const App: React.FC = () => {
       birthDate: '',
       documentId: '',
       belt: 'WHITE' as Belt,
-      plan: isAlliance ? 'alliance_adult_auto_annual' : (isNs ? 'BJJ' : (isRanas ? '2' : '3')),
-      monthlyFee: isAlliance ? 70000 : (isNs ? 40000 : (isRanas ? (fees.adults['2'] || 35000) : (fees.adults['3'] || 40000))),
+      plan: isAlliance
+        ? 'alliance_adult_auto_annual'
+        : isNs
+          ? 'BJJ'
+          : isLaSerena
+            ? 'Plan Mensual Full'
+            : isNavarrete
+              ? 'Boxeo'
+              : (isRanas || isKodomo)
+                ? '2'
+                : '3',
+      monthlyFee: isAlliance
+        ? 70000
+        : isNs
+          ? 40000
+          : isLaSerena
+            ? (fees.adults['Plan Mensual Full'] || 42000)
+            : isNavarrete
+              ? (fees.adults['Boxeo'] || 15000)
+              : (isRanas || isKodomo)
+                ? (fees.adults['2'] || 35000)
+                : (fees.adults['3'] || 40000),
       discountCategory: '',
       discountPercentage: 0,
       sedeId: activeSedeId ? activeSedeId.toString() : '',
@@ -1966,7 +2176,7 @@ const App: React.FC = () => {
     setStudents([]);
     setSedes([]);
     setVideos([]);
-    setClassSlots(DEFAULT_SLOTS);
+    setClassSlots([]);
     setLiveNews([]);
     setLiveGallery([]);
     setSelectedStudent(null);
@@ -2436,11 +2646,13 @@ const App: React.FC = () => {
       <StudentSignup
         apiUrl={API_URL}
         onGoLogin={() => {
-          if (_isHubHost && !_isAppMode) {
+          const prev = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('preview') : null;
+          if (_isHubHost && !_isAppMode && !prev) {
             window.location.assign(appPath('/acceso'));
             return;
           }
-          window.history.pushState({}, '', appPath('/acceso'));
+          const qs = prev ? `?preview=${encodeURIComponent(prev)}` : '';
+          window.history.pushState({}, '', `${appPath('/acceso')}${qs}`);
           setViewMode('auth');
         }}
         onSuccessLogin={({ token, student, academy }) => {
@@ -2496,7 +2708,11 @@ const App: React.FC = () => {
         ? 'northsidefightclub'
         : (previewSlug === 'ranas'
             ? 'ranasjiujitsu'
-            : (previewSlug === 'navarrete' ? 'boxingclubnavarrete' : previewSlug));
+            : (previewSlug === 'navarrete'
+                ? 'boxingclubnavarrete'
+                : (previewSlug === 'laserena' || previewSlug === 'boxeolaserena'
+                    ? 'escueladeboxeolaserena'
+                    : previewSlug)));
       const PreviewSite = getCustomAcademySite(normalizedPreview);
       if (PreviewSite) {
         const previewAcademy: PublicAcademy = readLocalPreviewAcademy() || {
@@ -2580,39 +2796,43 @@ const App: React.FC = () => {
     const rawTenantColor = (isTenantAcademy(publicAcademy) ? publicAcademy.color : '') || '';
     const isRanasAuth = !isAppDiscover && ((isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('ranas')) || (!publicAcademy && isRanasHost));
     const isNavarreteAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('navarrete');
+    const isLaSerenaAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('laserena');
     const isAllianceAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('alliance');
     const isKodomoAuth = !isAppDiscover && isTenantAcademy(publicAcademy) && publicAcademy.slug.toLowerCase().includes('kodomo');
     const isDarkAuth = !isAppDiscover && (isRanasAuth || (isTenantAcademy(publicAcademy) && (
-      ['#b82626', '#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#e11d24', '#09090b', '#000000', '#111111'].includes(rawTenantColor.toLowerCase())
+      ['#b82626', '#dc2626', '#b91c1c', '#991b1b', '#d91e18', '#e11d24', '#c81e2b', '#09090b', '#000000', '#111111'].includes(rawTenantColor.toLowerCase())
       || publicAcademy.slug.toLowerCase().includes('northside')
       || isNavarreteAuth
+      || isLaSerenaAuth
       || isAllianceAuth
       || isKodomoAuth
     )));
     const authAccent = isRanasAuth
-      ? '#05A86A'
+      ? '#34b886'
       : isNavarreteAuth
-        ? '#DC1E26'
-        : isAllianceAuth
-          ? '#C9A14E'
-          : isKodomoAuth
-            ? '#D99B26'
-            : isDarkAuth
-              ? (['#b82626', '#dc2626', '#b91c1c', '#d91e18'].includes(rawTenantColor.toLowerCase()) || publicAcademy?.slug?.toLowerCase().includes('northside')
-                  ? '#B82626'
-                  : (rawTenantColor || '#B82626'))
-              : 'var(--logo-green)';
+        ? '#b83c3f'
+        : isLaSerenaAuth
+          ? '#b83c3f'
+          : isAllianceAuth
+            ? '#c9a45c'
+            : isKodomoAuth
+              ? '#d4a348'
+              : isDarkAuth
+                ? (['#b82626', '#dc2626', '#b91c1c', '#d91e18'].includes(rawTenantColor.toLowerCase()) || publicAcademy?.slug?.toLowerCase().includes('northside')
+                    ? '#b83c3f'
+                    : (rawTenantColor || '#b83c3f'))
+                : 'var(--logo-green)';
     const authTransition = 'background 0.65s cubic-bezier(0.22, 1, 0.36, 1), color 0.5s ease, border-color 0.5s ease, box-shadow 0.5s ease';
-    const authPageBg = (isRanasAuth || isNavarreteAuth) ? '#000000' : ((isAllianceAuth || isKodomoAuth) ? '#0b0b0b' : (isDarkAuth ? '#040406' : '#ffffff'));
-    const authLeftBg = (isRanasAuth || isNavarreteAuth) ? '#000000' : ((isAllianceAuth || isKodomoAuth) ? '#0b0b0b' : (isDarkAuth ? '#08090c' : '#ffffff'));
-    const authCardBg = (isRanasAuth || isNavarreteAuth || isAllianceAuth || isKodomoAuth) ? 'rgba(12, 12, 14, 0.96)' : (isDarkAuth ? 'rgba(13, 14, 18, 0.94)' : '#ffffff');
-    const authCardBorder = (isAllianceAuth || isKodomoAuth) ? '1px solid rgba(217,155,38,0.24)' : (isDarkAuth ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(17,17,17,0.08)');
-    const authCardShadow = (isRanasAuth || isNavarreteAuth || isAllianceAuth || isKodomoAuth) ? '0 24px 60px rgba(0,0,0,0.85)' : (isDarkAuth ? '0 32px 80px rgba(0,0,0,0.65)' : '0 24px 60px rgba(17,17,17,0.08)');
-    const authInputBg = (isRanasAuth || isNavarreteAuth || isAllianceAuth || isKodomoAuth) ? 'rgba(255,255,255,0.04)' : (isDarkAuth ? 'rgba(255,255,255,0.05)' : '#f8fafc');
-    const authInputBorder = (isRanasAuth || isNavarreteAuth || isAllianceAuth || isKodomoAuth) ? 'rgba(255,255,255,0.10)' : (isDarkAuth ? 'rgba(255,255,255,0.12)' : '#e2e8f0');
-    const authText = isDarkAuth ? '#ffffff' : '#111111';
-    const authMuted = isNavarreteAuth ? '#ffffff' : (isDarkAuth ? 'rgba(255,255,255,0.58)' : 'rgba(17,17,17,0.55)');
-    const authSubtle = isNavarreteAuth ? '#ffffff' : (isDarkAuth ? 'rgba(255,255,255,0.42)' : 'rgba(17,17,17,0.48)');
+    const authPageBg = isDarkAuth ? '#101011' : '#ffffff';
+    const authLeftBg = isDarkAuth ? 'linear-gradient(160deg, #19191a 0%, #121213 55%, #0e0e0f 100%)' : '#ffffff';
+    const authCardBg = isDarkAuth ? 'linear-gradient(155deg, #212123 0%, #171718 52%, #131314 100%)' : '#ffffff';
+    const authCardBorder = (isAllianceAuth || isKodomoAuth) ? '1px solid rgba(212, 163, 72, 0.24)' : (isDarkAuth ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(17,17,17,0.08)');
+    const authCardShadow = isDarkAuth ? 'inset 0 1px 0 rgba(255, 255, 255, 0.065), 0 24px 60px rgba(0, 0, 0, 0.55)' : '0 24px 60px rgba(17,17,17,0.08)';
+    const authInputBg = isDarkAuth ? '#131314' : '#f8fafc';
+    const authInputBorder = isDarkAuth ? 'rgba(255, 255, 255, 0.1)' : '#e2e8f0';
+    const authText = isDarkAuth ? '#f0efe9' : '#111111';
+    const authMuted = isDarkAuth ? '#9c9b97' : 'rgba(17,17,17,0.55)';
+    const authSubtle = isDarkAuth ? '#6f6e6a' : 'rgba(17,17,17,0.48)';
 
     return (
       <motion.div
@@ -2643,7 +2863,7 @@ const App: React.FC = () => {
               : (isAllianceAuth || isKodomoAuth)
                 ? 'radial-gradient(circle at 18% 22%, rgba(217, 155, 38, 0.14) 0%, transparent 45%), radial-gradient(circle at 82% 82%, rgba(217, 155, 38, 0.10) 0%, transparent 48%)'
                 : isDarkAuth
-                  ? 'radial-gradient(circle at 15% 22%, rgba(184, 38, 38, 0.18) 0%, transparent 45%), radial-gradient(circle at 85% 82%, rgba(184, 38, 38, 0.12) 0%, transparent 48%)'
+                  ? 'radial-gradient(ellipse 75% 42% at 50% -8%, rgba(255, 255, 255, 0.045) 0%, transparent 62%)'
                   : 'radial-gradient(circle at 15% 22%, rgba(0, 105, 112, 0.10) 0%, transparent 45%), radial-gradient(circle at 85% 82%, rgba(0, 105, 112, 0.08) 0%, transparent 48%)',
           }}
         />
@@ -2740,16 +2960,27 @@ const App: React.FC = () => {
             <img
               src={isNavarreteAuth ? '/academies/boxingclubnavarrete/Logos/Navarrete.png' : appBrandLogo}
               alt={appBrandName}
-              style={(isRanasAuth || isKodomoAuth)
+              style={isLaSerenaAuth
                 ? {
-                    width: window.innerWidth < 1024 ? '116px' : '118px',
-                    height: window.innerWidth < 1024 ? '116px' : '118px',
+                    width: window.innerWidth < 1024 ? '168px' : '196px',
+                    height: window.innerWidth < 1024 ? '168px' : '196px',
                     borderRadius: '50%',
                     objectFit: 'cover',
-                    border: `3px solid ${isKodomoAuth ? '#D99B26' : '#05A86A'}`,
-                    background: '#000000',
+                    border: '2.5px solid rgba(199, 70, 70, 0.72)',
+                    background: '#f0efe9',
+                    boxShadow: '0 18px 44px rgba(0, 0, 0, 0.55)',
                     display: 'block',
                   }
+                : (isRanasAuth || isKodomoAuth)
+                  ? {
+                      width: window.innerWidth < 1024 ? '116px' : '118px',
+                      height: window.innerWidth < 1024 ? '116px' : '118px',
+                      borderRadius: '50%',
+                      objectFit: 'cover',
+                      border: `3px solid ${isKodomoAuth ? '#D99B26' : '#05A86A'}`,
+                      background: '#000000',
+                      display: 'block',
+                    }
                 : isNavarreteAuth
                   ? {
                       width: window.innerWidth < 1024 ? '210px' : '230px',
@@ -3099,7 +3330,7 @@ const App: React.FC = () => {
                   <div style={{ marginTop: '2.5rem', textAlign: 'center', borderTop: isDarkAuth ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(17,17,17,0.08)', paddingTop: '2rem' }}>
                     {isTenantAcademy(publicAcademy) ? (
                       <p style={{ color: authMuted, fontSize: '0.85rem', margin: 0 }}>
-                        {!isRanasAuth && (
+                        {!isRanasAuth && !isLaSerenaAuth && (
                           <>
                             ¿Eres alumno nuevo?{' '}
                             <a
@@ -3114,6 +3345,12 @@ const App: React.FC = () => {
                         {isRanasAuth && (
                           <>
                             ¿Aún no tienes cuenta? Solicita tu acceso directo en el dojo.
+                            <br />
+                          </>
+                        )}
+                        {isLaSerenaAuth && (
+                          <>
+                            ¿Aún no tienes cuenta? Solicita tu invitación de registro directamente con la academia.
                             <br />
                           </>
                         )}
@@ -3335,7 +3572,7 @@ const App: React.FC = () => {
     return (
       <motion.div
         key="app-student"
-        className={studentDarkMode ? 'dp-student-dark' : ''}
+        className={`${studentDarkMode ? 'dp-student-dark' : ''}${(['escueladeboxeolaserena', 'boxingclubnavarrete', 'northsidefightclub'].includes(String(publicAcademy?.slug || '').toLowerCase()) || ['#c81e2b', '#dc1e26', '#b82626', '#dc2626', '#b91c1c', '#e11d24'].includes(String(publicAcademy?.color || '').toLowerCase())) ? ' dp-red-accent' : ''}`.trim()}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
@@ -3448,7 +3685,7 @@ const App: React.FC = () => {
             <div style={{ fontSize: '1.55rem', fontWeight: 900, letterSpacing: '-0.02em', lineHeight: 1.15, marginTop: '0.15rem' }}>
               {currentUser?.name?.split(' ')[0]}
             </div>
-            {publicAcademy?.slug !== 'boxingclubnavarrete' && (
+            {getAcademyDiscipline(publicAcademy?.slug).usesBelts && (
               <div
                 className={`belt-badge belt-${currentUser?.belt || 'WHITE'}`}
                 style={{ fontSize: '0.62rem', padding: '0.24rem 0.65rem', marginTop: '0.45rem', display: 'inline-block' }}
@@ -3584,9 +3821,9 @@ const App: React.FC = () => {
                           
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
                             {familyMembers.map(member => (
-                              <div key={member.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.8rem 1rem', background: member.isPaid ? 'var(--panel-surface)' : 'rgba(239,68,68,0.03)', borderRadius: '1rem', border: `1px solid ${member.isPaid ? 'var(--panel-border-light)' : 'rgba(239,68,68,0.1)'}` }}>
+                              <div key={member.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.8rem 1rem', background: member.isPaid ? 'var(--panel-surface)' : 'var(--panel-red-bg)', borderRadius: '1rem', border: `1px solid ${member.isPaid ? 'var(--panel-border-light)' : 'var(--panel-red-border)'}` }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
-                                  <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: member.isPaid ? 'var(--logo-green)' : '#ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: '0.75rem', fontWeight: 900 }}>
+                                  <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: member.isPaid ? 'var(--panel-ok-text, var(--logo-green))' : 'var(--panel-red-text, #ef4444)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#f3f1ec', fontSize: '0.75rem', fontWeight: 900 }}>
                                     {member.name.charAt(0).toUpperCase()}
                                   </div>
                                   <div>
@@ -3595,7 +3832,7 @@ const App: React.FC = () => {
                                   </div>
                                 </div>
                                 <div style={{ textAlign: 'right' }}>
-                                  <div style={{ fontSize: '0.65rem', fontWeight: 900, color: member.isPaid ? 'var(--logo-green)' : '#ef4444' }}>
+                                  <div style={{ fontSize: '0.65rem', fontWeight: 900, color: member.isPaid ? 'var(--panel-ok-text, var(--logo-green))' : 'var(--panel-red-text, #ef4444)' }}>
                                     {member.isPaid ? 'PAGADO' : 'PENDIENTE'}
                                   </div>
                                   <div style={{ fontSize: '0.55rem', color: 'var(--panel-muted)', fontWeight: 600 }}>{new Date().toLocaleDateString('es-CL', { month: 'long', year: 'numeric', timeZone: 'America/Santiago' }).replace(/^./, c => c.toUpperCase())}</div>
@@ -3625,16 +3862,21 @@ const App: React.FC = () => {
                               cursor: currentUser?.isPaid ? 'default' : 'pointer',
                               position: 'relative'
                             }}>
-                            <CreditCard size={22} style={{ color: currentUser?.isPaid ? 'var(--logo-green)' : '#ef4444', marginBottom: '0.6rem' }} />
+                            <CreditCard size={22} style={{ color: currentUser?.isPaid ? 'var(--panel-ok-text, var(--logo-green))' : 'var(--panel-red-text, #ef4444)', marginBottom: '0.6rem' }} />
                             <div style={{ fontSize: '0.6rem', color: 'var(--panel-muted)', fontWeight: 800, letterSpacing: '0.1em', marginBottom: '0.2rem' }}>MENSUALIDAD {new Date().toLocaleDateString('es-CL', { month: 'long' }).toUpperCase()}</div>
-                            <div style={{ fontWeight: 900, color: currentUser?.isPaid ? 'var(--logo-green)' : '#ef4444', fontSize: '0.85rem' }}>{currentUser?.isPaid ? 'Al día' : 'Pendiente'}</div>
+                            <div style={{ fontWeight: 900, color: currentUser?.isPaid ? 'var(--panel-ok-text, var(--logo-green))' : 'var(--panel-red-text, #ef4444)', fontSize: '0.85rem' }}>{currentUser?.isPaid ? 'Al día' : 'Pendiente'}</div>
                             <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-text)', marginTop: '4px' }}>{formatCLP(currentUser?.monthlyFee || 0)}</div>
                             <div style={{ fontSize: '0.58rem', fontWeight: 700, color: 'var(--panel-muted)', marginTop: '4px' }}>
                               {publicAcademy?.slug === 'northsidefightclub'
                                 ? planLabel(currentUser?.plan)
                                 : `${planLabel(currentUser?.plan)}${planWeeklyMax(currentUser?.plan) < 99 ? ` · ${planWeeklyMax(currentUser?.plan)} por semana` : ''}`}
                             </div>
-                            {!currentUser?.isPaid && <div style={{ fontSize: '0.55rem', color: '#ef4444', fontWeight: 800, marginTop: '4px' }}>PAGAR MENSUALIDAD</div>}
+                            {!currentUser?.isPaid && <div style={{ fontSize: '0.55rem', color: 'var(--panel-red-text, #ef4444)', fontWeight: 800, marginTop: '4px' }}>PAGAR MENSUALIDAD</div>}
+                            {publicAcademy?.slug === 'escueladeboxeolaserena' && myLaSerenaSub?.status === 'authorized' && (
+                              <div style={{ fontSize: '0.56rem', color: 'var(--panel-ok-text, #047857)', fontWeight: 800, marginTop: '5px', background: 'var(--panel-green-bg, rgba(16,185,129,0.14))', borderRadius: '999px', padding: '2px 8px', display: 'inline-block' }}>
+                                Suscripción automática activa
+                              </div>
+                            )}
                           </motion.div>
                         )}
                   <div style={{ background: 'var(--panel-purple-bg)', border: '1px solid var(--panel-purple-border)', borderRadius: '1.1rem', padding: '1.3rem', textAlign: 'center' }}>
@@ -3649,15 +3891,23 @@ const App: React.FC = () => {
                       <>
                         <div style={{ fontSize: '0.6rem', color: 'var(--panel-muted)', fontWeight: 800, letterSpacing: '0.1em', marginBottom: '0.4rem' }}>CLASES RESERVADAS</div>
                         {(() => {
-                          const cWeekStart = getWeekStart(new Date());
-                          const booked = (currentUser?.scheduledClasses || []).filter(c => c.timestamp >= cWeekStart);
+                          const now = new Date();
+                          const cWeekStart = getWeekStart(now);
+                          const bookingRule = getBookingWindowRule(publicAcademy?.slug);
+                          const booked = (currentUser?.scheduledClasses || []).filter((c) =>
+                            bookingRule.enabled ? isUpcomingBooking(c, cWeekStart, now) : c.timestamp >= cWeekStart
+                          );
                           const planBooked = booked.filter(c => !isOpenMat(c.name));
                           const planMax = planWeeklyMax(currentUser?.plan);
 
                           if (planBooked.length >= planMax && planMax < 99) {
-                            return <div style={{ fontWeight: 900, fontSize: '0.8rem', color: '#b91c1c' }}>Límite semanal alcanzado<br /><span style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--panel-muted)' }}>{planBooked.length} de {planMax} · Open Mat sigue libre</span></div>;
+                            const hasOpenMat = getAcademyDiscipline(publicAcademy?.slug).usesBelts;
+                            return <div style={{ fontWeight: 900, fontSize: '0.8rem', color: 'var(--panel-red-text, #b91c1c)' }}>Límite semanal alcanzado<br /><span style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--panel-muted)' }}>{planBooked.length} de {planMax}{hasOpenMat ? ' · Open Mat sigue libre' : ' esta semana'}</span></div>;
                           }
                           if (booked.length > 0) {
+                            if (planMax >= 99) {
+                              return <div style={{ fontWeight: 900, fontSize: '0.95rem' }}>{booked.length} {booked.length === 1 ? 'clase' : 'clases'} <span style={{ fontSize: '0.7rem', color: 'var(--panel-muted)' }}>próximas</span></div>;
+                            }
                             return <div style={{ fontWeight: 900, fontSize: '0.95rem' }}>{planBooked.length} de {planMax} <span style={{ fontSize: '0.7rem', color: 'var(--panel-muted)' }}>esta semana</span></div>;
                           } else {
                             return <div style={{ fontWeight: 800, fontSize: '0.65rem', color: 'var(--panel-muted)', lineHeight: 1.4 }}>Selecciona en tu horario<br /><span style={{ color: 'var(--logo-green)' }}>un día esta semana 👇</span></div>;
@@ -3672,7 +3922,7 @@ const App: React.FC = () => {
                 })()}
 
                   {/* Graduaciones (oculto en academias de boxeo que no usan cinturones) */}
-                  {publicAcademy?.slug !== 'boxingclubnavarrete' && (() => {
+                  {publicAcademy?.slug !== 'boxingclubnavarrete' && publicAcademy?.slug !== 'escueladeboxeolaserena' && (() => {
                     const me = withProgress(currentUser);
                     const hist = me.progress?.history || [];
                     return (
@@ -3703,14 +3953,27 @@ const App: React.FC = () => {
                   })()}
 
                   {/* Tarjeta de Entrenamiento / Próximas Clases para academias sin cinturones (Boxeo) */}
-                  {publicAcademy?.slug === 'boxingclubnavarrete' && (() => {
+                  {(publicAcademy?.slug === 'boxingclubnavarrete' || publicAcademy?.slug === 'escueladeboxeolaserena') && (() => {
+                    const now = new Date();
+                    const bookingRule = getBookingWindowRule(publicAcademy?.slug);
                     const sede = Number(currentUser?.sedeId || currentUser?.sede_id);
                     const mySlots = classSlots.filter((s) => !(sede && Number(s.sedeId) && Number(s.sedeId) !== sede));
                     const groupedBox = groupByDay(mySlots, calculateAge(currentUser?.birthDate || null) < 18 ? 'KIDS' : 'ADULTS');
-                    const flatClasses = groupedBox.flatMap((g: any) =>
-                      (g.classes || []).map((c: any) => ({ day: g.day, ...c }))
-                    ).slice(0, 3);
-                    const cWeekStart = getWeekStart(new Date());
+                    const cWeekStart = getWeekStart(now);
+                    const flatClasses = groupedBox
+                      .flatMap((g: any) =>
+                        (g.classes || []).map((c: any) => ({
+                          day: g.day,
+                          ...c,
+                          win: evaluateBookingWindow(g.day, c.time, bookingRule, now),
+                        }))
+                      )
+                      .sort((a: any, b: any) => {
+                        const ta = a.win?.occurrence?.getTime() ?? Number.MAX_SAFE_INTEGER;
+                        const tb = b.win?.occurrence?.getTime() ?? Number.MAX_SAFE_INTEGER;
+                        return ta - tb;
+                      })
+                      .slice(0, 4);
 
                     return (
                       <motion.section
@@ -3732,7 +3995,9 @@ const App: React.FC = () => {
                             Próximas clases de Boxeo
                           </div>
                           <div style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--panel-muted)', marginBottom: '1rem' }}>
-                            {currentUser?.joinDate ? `Socio desde ${formatDate(currentUser.joinDate, 'short')} · ` : ''}Reserva tu cupo en 1 toque
+                            {bookingRule.enabled
+                              ? 'Reserva desde 3 días antes y hasta 30 min antes · Cancela para liberar tu cupo'
+                              : `${currentUser?.joinDate ? `Socio desde ${formatDate(currentUser.joinDate, 'short')} · ` : ''}Reserva tu cupo en 1 toque`}
                           </div>
 
                           {flatClasses.length === 0 ? (
@@ -3742,9 +4007,30 @@ const App: React.FC = () => {
                           ) : (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
                               {flatClasses.map((cls: any, i: number) => {
-                                const isBooked = (currentUser?.scheduledClasses || []).some(
-                                  (sc: any) => sc.timestamp >= cWeekStart && sc.day === cls.day && sc.time === cls.time
+                                const win = cls.win;
+                                const isBooked = (currentUser?.scheduledClasses || []).some((sc: any) =>
+                                  matchesClassBooking(sc, cls.day, cls.time, cWeekStart, win?.classDate)
                                 );
+                                const enrolled = students.filter((st) =>
+                                  (st.scheduledClasses || []).some((sc) =>
+                                    matchesClassBooking(sc, cls.day, cls.time, cWeekStart, win?.classDate)
+                                  )
+                                ).length;
+                                const cap = cls.capacity as number | null;
+                                const isFull = !!(cap && cap > 0 && enrolled >= cap);
+                                const remaining = cap && cap > 0 ? Math.max(0, cap - enrolled) : null;
+                                const tooEarly = Boolean(bookingRule.enabled && !isBooked && win?.state === 'too_early');
+                                const closedWindow = Boolean(bookingRule.enabled && win?.state === 'closed');
+                                const blocked = (!isBooked && (isFull || tooEarly || closedWindow)) || (isBooked && closedWindow);
+                                const pillLabel = isBooked
+                                  ? (closedWindow ? '✓ Reservada' : (bookingRule.enabled ? 'Cancelar reserva' : '✓ Reservada'))
+                                  : isFull
+                                    ? 'Llena'
+                                    : closedWindow
+                                      ? 'Cerrada'
+                                      : tooEarly
+                                        ? 'Abre 3d antes'
+                                        : 'Reservar';
                                 return (
                                   <button
                                     key={i}
@@ -3761,28 +4047,42 @@ const App: React.FC = () => {
                                       background: isBooked ? 'var(--logo-green)' : 'var(--panel-surface)',
                                       borderRadius: '0.85rem',
                                       border: isBooked ? '1px solid var(--logo-green)' : '1px solid var(--panel-border)',
-                                      cursor: 'pointer',
+                                      cursor: blocked ? 'not-allowed' : 'pointer',
+                                      opacity: !isBooked && (tooEarly || closedWindow) ? 0.72 : 1,
                                       fontFamily: 'inherit',
                                     }}
                                   >
                                     <div style={{ minWidth: 0 }}>
-                                      <div style={{ fontSize: '0.65rem', fontWeight: 800, color: isBooked ? 'rgba(255,255,255,0.85)' : 'var(--logo-green)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                                        {cls.day} · {cls.time}{cls.endTime ? ` - ${cls.endTime}` : ''}
+                                      <div style={{ fontSize: '0.65rem', fontWeight: 800, color: isBooked ? 'rgba(255,255,255,0.88)' : 'var(--logo-green)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                                        {win?.shortDate ? `${win.shortDate} · ` : `${cls.day} · `}{cls.time}{cls.endTime ? ` - ${cls.endTime}` : ''}
                                       </div>
                                       <div style={{ fontWeight: 800, fontSize: '0.86rem', color: isBooked ? '#ffffff' : 'var(--panel-text)', marginTop: '2px' }}>
                                         {cls.name}
                                       </div>
+                                      <div style={{ fontSize: '0.64rem', fontWeight: 700, marginTop: '2px', color: isBooked ? 'rgba(255,255,255,0.82)' : 'var(--panel-muted)' }}>
+                                        {isBooked
+                                          ? (closedWindow ? 'Cupo confirmado · Cierre 30 min antes' : '✓ Cupo reservado · Toca para liberar cupo')
+                                          : tooEarly && win
+                                            ? win.label
+                                            : closedWindow
+                                              ? 'Cierra 30 min antes de iniciar'
+                                              : isFull
+                                                ? `Completa · ${enrolled}/${cap}`
+                                                : remaining != null
+                                                  ? `${remaining} cupos disponibles`
+                                                  : 'Cupos abiertos'}
+                                      </div>
                                     </div>
                                     <span style={{
                                       flexShrink: 0,
-                                      padding: '0.3rem 0.65rem',
+                                      padding: '0.32rem 0.65rem',
                                       borderRadius: '999px',
-                                      fontSize: '0.68rem',
+                                      fontSize: '0.67rem',
                                       fontWeight: 800,
-                                      background: isBooked ? 'rgba(255,255,255,0.22)' : 'color-mix(in srgb, var(--logo-green) 14%, transparent)',
-                                      color: isBooked ? '#ffffff' : 'var(--logo-green)',
+                                      background: isBooked ? 'rgba(255,255,255,0.2)' : (tooEarly || closedWindow) ? 'var(--panel-card)' : 'color-mix(in srgb, var(--logo-green) 14%, transparent)',
+                                      color: isBooked ? '#ffffff' : (isFull || closedWindow) ? 'var(--panel-red-text, #b91c1c)' : tooEarly ? 'var(--panel-muted)' : 'var(--logo-green)',
                                     }}>
-                                      {isBooked ? '✓ Reservada' : 'Reservar'}
+                                      {pillLabel}
                                     </span>
                                   </button>
                                 );
@@ -3855,9 +4155,11 @@ const App: React.FC = () => {
                     ? grouped
                     : grouped.filter((g: any) => g.day === activeDay);
 
+                  const now = new Date();
+                  const bookingRule = getBookingWindowRule(publicAcademy?.slug);
                   return (
                     <>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: bookingRule.enabled ? '0.65rem' : '1rem' }}>
                         <h3 style={{ margin: 0, fontWeight: 900, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                           <Calendar size={18} style={{ color: 'var(--logo-green)' }} /> Horario de Clases
                         </h3>
@@ -3886,6 +4188,22 @@ const App: React.FC = () => {
                           </select>
                         )}
                       </div>
+
+                      {bookingRule.enabled && (
+                        <div style={{
+                          marginBottom: '1rem',
+                          padding: '0.68rem 0.9rem',
+                          borderRadius: '0.85rem',
+                          background: 'var(--panel-surface)',
+                          border: '1px solid var(--panel-border)',
+                          fontSize: '0.74rem',
+                          fontWeight: 600,
+                          color: 'var(--panel-muted)',
+                          lineHeight: 1.45,
+                        }}>
+                          <strong style={{ color: 'var(--panel-text)' }}>Regla de reservas:</strong> puedes reservar desde <strong style={{ color: 'var(--panel-text)' }}>3 días antes</strong> y hasta <strong style={{ color: 'var(--panel-text)' }}>30 min antes</strong> del inicio. Si no puedes asistir, toca tu clase reservada para cancelar y liberar tu cupo.
+                        </div>
+                      )}
 
                       {visibleDays.length === 0 ? (
                         <div style={{ padding: '1.5rem', background: 'var(--panel-card)', borderRadius: '1.2rem', border: '1px solid var(--panel-border)', color: 'var(--panel-muted)', fontSize: '0.88rem', fontWeight: 600, textAlign: 'center' }}>
@@ -3916,17 +4234,53 @@ const App: React.FC = () => {
                                   );
                                 }
 
-                                const cWeekStart = getWeekStart(new Date());
-                                const isBooked = (currentUser?.scheduledClasses || []).some((sc: any) => sc.timestamp >= cWeekStart && sc.day === dayItem.day && sc.time === cls.time);
-                                const enrolled = students.filter((st) => (st.scheduledClasses || []).some((sc) => sc.timestamp >= cWeekStart && sc.day === dayItem.day && sc.time === cls.time)).length;
+                                const cWeekStart = getWeekStart(now);
+                                const win = evaluateBookingWindow(dayItem.day, cls.time, bookingRule, now);
+                                const isBooked = (currentUser?.scheduledClasses || []).some((sc: any) =>
+                                  matchesClassBooking(sc, dayItem.day, cls.time, cWeekStart, win?.classDate)
+                                );
+                                const enrolled = students.filter((st) =>
+                                  (st.scheduledClasses || []).some((sc) =>
+                                    matchesClassBooking(sc, dayItem.day, cls.time, cWeekStart, win?.classDate)
+                                  )
+                                ).length;
                                 const cap = cls.capacity as number | null;
                                 const isFull = !!(cap && cap > 0 && enrolled >= cap);
                                 const openMat = isOpenMat(cls.name);
                                 const planMax = planWeeklyMax(currentUser?.plan);
-                                const planUsed = (currentUser?.scheduledClasses || []).filter((sc) => sc.timestamp >= cWeekStart && !isOpenMat(sc.name)).length;
+                                const planUsed = (currentUser?.scheduledClasses || []).filter((sc) => {
+                                  if (isOpenMat(sc.name)) return false;
+                                  return bookingRule.enabled ? isUpcomingBooking(sc, cWeekStart, now) : sc.timestamp >= cWeekStart;
+                                }).length;
                                 const planLocked = !isBooked && !openMat && planUsed >= planMax && planMax < 99;
                                 const remaining = cap && cap > 0 ? Math.max(0, cap - enrolled) : null;
-                                const blocked = !isBooked && (isFull || planLocked);
+                                const tooEarly = Boolean(bookingRule.enabled && !isBooked && win?.state === 'too_early');
+                                const closedWindow = Boolean(bookingRule.enabled && win?.state === 'closed');
+                                const blocked = (!isBooked && (isFull || planLocked || tooEarly || closedWindow)) || (isBooked && closedWindow);
+                                const subtitle = isBooked
+                                  ? (closedWindow ? '✓ Reservada · Cierre 30 min antes' : (bookingRule.enabled ? `✓ Cupo reservado${win?.shortDate ? ` (${win.shortDate})` : ''} · Toca para cancelar y liberar cupo` : '✓ Cupo reservado'))
+                                  : isFull
+                                    ? `Completa · ${enrolled}/${cap}`
+                                    : planLocked
+                                      ? 'Límite semanal'
+                                      : closedWindow
+                                        ? 'Cierra 30 min antes de iniciar'
+                                        : tooEarly && win
+                                          ? `${win.shortDate} · ${win.label}`
+                                          : openMat || remaining == null
+                                            ? `${bookingRule.enabled && win?.shortDate ? `${win.shortDate} · ` : ''}Sin límite de cupos`
+                                            : `${bookingRule.enabled && win?.shortDate ? `${win.shortDate} · ` : ''}${remaining} cupos disponibles`;
+                                const actionLabel = isBooked
+                                  ? (closedWindow ? '✓ Reservada' : (bookingRule.enabled ? 'Cancelar' : '✓ Reservada'))
+                                  : isFull
+                                    ? 'Llena'
+                                    : planLocked
+                                      ? 'Límite'
+                                      : closedWindow
+                                        ? 'Cerrada'
+                                        : tooEarly
+                                          ? 'Abre 3d antes'
+                                          : 'Reservar';
 
                                 return (
                                   <motion.button
@@ -3941,11 +4295,11 @@ const App: React.FC = () => {
                                       width: '100%',
                                       textAlign: 'left',
                                       background: isBooked ? 'var(--logo-green)' : 'var(--panel-card)',
-                                      border: isBooked ? '1.5px solid var(--logo-green)' : isFull ? '1px solid rgba(239,68,68,0.3)' : '1px solid var(--panel-border)',
+                                      border: isBooked ? '1.5px solid var(--logo-green)' : isFull ? '1px solid var(--panel-red-border, rgba(239,68,68,0.3))' : '1px solid var(--panel-border)',
                                       borderRadius: '1rem',
                                       padding: '0.85rem 1rem',
                                       cursor: blocked ? 'not-allowed' : 'pointer',
-                                      opacity: planLocked ? 0.65 : 1,
+                                      opacity: !isBooked && (planLocked || tooEarly || closedWindow) ? 0.68 : 1,
                                       fontFamily: 'inherit',
                                     }}
                                   >
@@ -3955,8 +4309,8 @@ const App: React.FC = () => {
                                     </div>
                                     <div style={{ flex: 1, minWidth: 0 }}>
                                       <div style={{ fontSize: '0.88rem', fontWeight: 800, color: isBooked ? '#ffffff' : 'var(--panel-text)', textTransform: 'uppercase' }}>{cls.name}</div>
-                                      <div style={{ fontSize: '0.68rem', fontWeight: 700, marginTop: '2px', color: isBooked ? 'rgba(255,255,255,0.9)' : isFull || planLocked ? '#b91c1c' : 'var(--panel-muted)' }}>
-                                        {isFull ? `Completa · ${enrolled}/${cap}` : planLocked ? 'Límite semanal' : openMat || remaining == null ? 'Sin límite de cupos' : `${remaining} cupos disponibles`}
+                                      <div style={{ fontSize: '0.68rem', fontWeight: 700, marginTop: '2px', color: isBooked ? 'rgba(255,255,255,0.9)' : (isFull || planLocked || closedWindow) ? 'var(--panel-red-text, #b91c1c)' : 'var(--panel-muted)' }}>
+                                        {subtitle}
                                       </div>
                                     </div>
                                     <div
@@ -3966,11 +4320,11 @@ const App: React.FC = () => {
                                         borderRadius: '999px',
                                         fontSize: '0.68rem',
                                         fontWeight: 800,
-                                        background: isBooked ? 'rgba(255,255,255,0.2)' : 'var(--logo-green-soft)',
-                                        color: isBooked ? '#ffffff' : isFull || planLocked ? '#b91c1c' : 'var(--logo-green)',
+                                        background: isBooked ? 'rgba(255,255,255,0.2)' : (tooEarly || closedWindow) ? 'var(--panel-surface)' : 'var(--logo-green-soft)',
+                                        color: isBooked ? '#ffffff' : (isFull || planLocked || closedWindow) ? 'var(--panel-red-text, #b91c1c)' : tooEarly ? 'var(--panel-muted)' : 'var(--logo-green)',
                                       }}
                                     >
-                                      {isBooked ? '✓ Reservada' : isFull ? 'Llena' : planLocked ? 'Límite' : 'Reservar'}
+                                      {actionLabel}
                                     </div>
                                   </motion.button>
                                 );
@@ -3997,6 +4351,8 @@ const App: React.FC = () => {
                   apiUrl={API_URL}
                   student={currentUser}
                   videos={videos}
+                  academySlug={publicAcademy?.slug}
+                  refreshTick={libraryProgressTick}
                   onOpen={(video) => {
                     if ((video.format || 'video') === 'document') {
                       const href = video.url.startsWith('http') ? video.url : `${API_URL}${video.url}`;
@@ -4078,8 +4434,8 @@ const App: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Tarjeta 2: Categoría de Competición IBJJF (solo disciplinas BJJ/MMA, no boxeo) */}
-                  {currentUser && publicAcademy?.slug !== 'boxingclubnavarrete' && (
+                  {/* Tarjeta 2: Categoría de Competición IBJJF (solo disciplinas BJJ/MMA; oculto en Boxeo y Karate) */}
+                  {currentUser && getAcademyDiscipline(publicAcademy?.slug).usesIBJJF && (
                     <div style={{ padding: '1.15rem', background: 'var(--panel-card)', borderRadius: '1.25rem', border: '1px solid var(--panel-border)' }}>
                       <div style={{ fontSize: '0.72rem', fontWeight: 900, color: 'var(--logo-green)', letterSpacing: '0.12em', marginBottom: '0.95rem', textTransform: 'uppercase' }}>
                         Categoría de Competición IBJJF
@@ -4349,38 +4705,74 @@ const App: React.FC = () => {
                 {/* Secure Player Container */}
                 <div style={{ position: 'relative', width: '100%', paddingBottom: '56.25%', background: '#000', WebkitTouchCallout: 'none', WebkitUserSelect: 'none', userSelect: 'none' }}>
                   {(() => {
-                    const id = getYouTubeID(playingVideo.url.trim());
-                    if (!id) return <div style={{ color: '#fff', position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.9rem', fontWeight: 700 }}>ID de video no válido</div>;
-                    
-                    return (
+                    const cleanUrl = playingVideo.url.trim();
+                    const id = getYouTubeID(cleanUrl);
+                    if (id) {
+                      return (
                         <>
                           <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '75px', zIndex: 10, background: 'transparent' }} />
                           <iframe 
                             width="100%" 
                             height="100%" 
-                            src={`https://www.youtube-nocookie.com/embed/${id}?modestbranding=1&rel=0&iv_load_policy=3&showinfo=0&disablekb=1&controls=1&autoplay=0`}
+                            src={`https://www.youtube-nocookie.com/embed/${id}?modestbranding=1&rel=0&iv_load_policy=3&playsinline=1&controls=1&autoplay=0`}
                             style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', border: 'none' }}
-                            title="Reproductor seguro" 
-                            allow="accelerometer; encrypted-media; gyroscope; picture-in-picture" 
+                            title={playingVideo.title || 'Reproductor seguro'}
+                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen" 
                             sandbox="allow-scripts allow-same-origin allow-presentation"
                             allowFullScreen
                           ></iframe>
                         </>
-                    );
+                      );
+                    }
+                    if (isDirectVideoUrl(cleanUrl)) {
+                      const src = cleanUrl.startsWith('http') ? cleanUrl : `${API_URL}${cleanUrl}`;
+                      return (
+                        <video
+                          src={src}
+                          poster={playingVideo.thumbnail || undefined}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          controlsList="nodownload"
+                          onTimeUpdate={(e) => {
+                            const el = e.currentTarget;
+                            if (!el.duration || !Number.isFinite(el.duration)) return;
+                            const ratio = el.currentTime / el.duration;
+                            if (ratio >= 0.9 && !completedInModal[playingVideo.id]) {
+                              void reportStudentVideoProgress(playingVideo.id, 100);
+                            }
+                          }}
+                          onEnded={() => {
+                            void reportStudentVideoProgress(playingVideo.id, 100);
+                          }}
+                          style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', background: '#000', objectFit: 'contain' }}
+                        />
+                      );
+                    }
+                    return <div style={{ color: '#fff', position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.9rem', fontWeight: 700 }}>Enlace de video no válido</div>;
                   })()}
                 </div>
 
-                <div style={{ padding: '2rem', display: 'flex', gap: '1.2rem', alignItems: 'start', background: '#111' }}>
-                  <div style={{ background: 'rgba(5,168,106,0.1)', padding: '0.8rem', borderRadius: '15px', color: 'var(--logo-green)' }}>
-                    <Info size={20} />
-                  </div>
-                  <div>
-                    <h5 style={{ margin: 0, color: 'rgba(255,255,255,0.8)', fontSize: '0.9rem', fontWeight: 800, marginBottom: '0.5rem' }}>Sobre este contenido</h5>
-                    <p style={{ margin: 0, color: 'rgba(255,255,255,0.4)', fontSize: '0.8rem', lineHeight: 1.5 }}>
-                      Este video es parte del material exclusivo de {isTenantAcademy(publicAcademy) ? publicAcademy.name : BRAND.academy}. <br />
-                      Está prohibida su reproducción parcial o total fuera de este portal oficial.
-                    </p>
-                  </div>
+                <div style={{ padding: '1.2rem 1.8rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', background: '#111', flexWrap: 'wrap' }}>
+                  <span style={{ color: 'rgba(255,255,255,0.55)', fontSize: '0.8rem', fontWeight: 700 }}>
+                    {playingVideo.discipline || ''} {playingVideo.duration ? `· ${playingVideo.duration}` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void reportStudentVideoProgress(playingVideo.id, 100)}
+                    style={{
+                      border: 'none',
+                      borderRadius: '10px',
+                      padding: '0.65rem 1.1rem',
+                      background: completedInModal[playingVideo.id] ? '#15803d' : 'var(--logo-green, #006970)',
+                      color: '#fff',
+                      fontWeight: 800,
+                      fontSize: '0.82rem',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {completedInModal[playingVideo.id] ? 'Completado ✓' : 'Marcar completado'}
+                  </button>
                 </div>
               </motion.div>
             </motion.div>
@@ -4499,7 +4891,7 @@ const App: React.FC = () => {
 
                     <button
                       onClick={() => handleCreatePaymentLink(paymentModalTarget!)}
-                      disabled={isGeneratingPayment}
+                      disabled={isGeneratingPayment || isGeneratingSub}
                       style={{ width: '100%', padding: '1.1rem', borderRadius: '1rem', border: 'none', background: isGeneratingPayment ? '#3d2bb3' : '#0a0080', color: '#fff', fontWeight: 900, fontSize: '0.95rem', cursor: isGeneratingPayment ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.75rem', boxShadow: '0 10px 25px rgba(10,0,128,0.28)', transition: 'all 0.2s', marginBottom: '0.6rem' }}>
                       {isGeneratingPayment ? (
                         <><span className="premium-spinner" style={{ width: '16px', height: '16px', borderTopColor: '#fff', borderRightColor: 'rgba(255,255,255,0.6)' }} /> Redirigiendo a portal seguro...</>
@@ -4507,6 +4899,29 @@ const App: React.FC = () => {
                         <MpLogo variant="white" height={34} />
                       )}
                     </button>
+
+                    {publicAcademy?.slug === 'escueladeboxeolaserena'
+                      && !isGroup
+                      && studentsArr[0]
+                      && !String(studentsArr[0].plan || '').toLowerCase().includes('diario')
+                      && myLaSerenaSub?.status !== 'authorized' && (
+                      <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '0.9rem', marginTop: '0.25rem' }}>
+                        <div style={{ fontSize: '0.68rem', fontWeight: 900, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '0.35rem', textAlign: 'center' }}>
+                          O activa tu suscripción mensual automática
+                        </div>
+                        <p style={{ fontSize: '0.74rem', color: '#475569', textAlign: 'center', margin: '0 0 0.7rem', lineHeight: 1.45 }}>
+                          Se descontarán <b>{formatCLP(charged)}/mes</b> automáticamente vía Mercado Pago desde hoy. Puedes pausar o cancelar cuando quieras.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => handleCreateStudentSubscription(studentsArr[0])}
+                          disabled={isGeneratingPayment || isGeneratingSub}
+                          style={{ width: '100%', padding: '0.95rem', borderRadius: '1rem', border: '1.5px solid #C81E2B', background: '#fff', color: '#C81E2B', fontWeight: 900, fontSize: '0.88rem', cursor: isGeneratingSub ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}
+                        >
+                          {isGeneratingSub ? 'Preparando suscripción...' : 'Activar suscripción mensual automática'}
+                        </button>
+                      </div>
+                    )}
                   </motion.div>
 
                   <p style={{ fontSize: '0.6rem', color: '#94a3b8', textAlign: 'center', marginTop: '1rem', lineHeight: 1.4 }}>
@@ -4640,11 +5055,14 @@ const App: React.FC = () => {
   }
 
   // --- RENDERING ADMIN PANEL ---
-  const tabLabels: Record<string, string> = { dashboard: 'Resumen', schedule: 'Horarios', students: 'Alumnos', videos: 'Biblioteca', attendance: 'Asistencia', payments: 'Finanzas', grades: 'Grados', events: 'Eventos', settings: 'Ajustes', website: 'Sitio Web', communications: 'Comunicaciones' };
+  const tabLabels: Record<string, string> = { dashboard: 'Resumen', pos: 'Caja / POS', schedule: 'Horarios', students: 'Alumnos', videos: 'Biblioteca', attendance: 'Asistencia', payments: isAllianceSlug(publicAcademy?.slug) ? 'Finanzas y PAT' : 'Finanzas', grades: 'Grados', events: 'Eventos', settings: 'Ajustes', website: 'Sitio Web', communications: 'Comunicaciones' };
+  const isRedAccentPanel =
+    ['escueladeboxeolaserena', 'boxingclubnavarrete', 'northsidefightclub'].includes(String(publicAcademy?.slug || '').toLowerCase())
+    || ['#c81e2b', '#dc1e26', '#b82626', '#dc2626', '#b91c1c', '#e11d24'].includes(String(publicAcademy?.color || '').toLowerCase());
   return (
     <motion.div
       key="app-admin"
-      className={adminDarkMode ? 'dp-admin-dark' : ''}
+      className={`${adminDarkMode ? 'dp-admin-dark' : ''}${isRedAccentPanel ? ' dp-red-accent' : ''}`.trim()}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -4654,8 +5072,8 @@ const App: React.FC = () => {
 
       {/* BG */}
       <div style={{ position: 'fixed', inset: 0, zIndex: 0, pointerEvents: 'none' }}>
-        <div style={{ position: 'absolute', top: 0, right: '20%', width: '600px', height: '600px', borderRadius: '50%', background: 'radial-gradient(circle, rgba(5,168,106,0.08) 0%, transparent 70%)', opacity: 'var(--panel-orb-opacity)' }} />
-        <div style={{ position: 'absolute', bottom: 0, left: '20%', width: '400px', height: '400px', borderRadius: '50%', background: 'radial-gradient(circle, rgba(5,168,106,0.06) 0%, transparent 70%)', opacity: 'var(--panel-orb-opacity)' }} />
+        <div style={{ position: 'absolute', top: 0, right: '20%', width: '600px', height: '600px', borderRadius: '50%', background: isRedAccentPanel ? 'radial-gradient(circle, rgba(212,106,114,0.06) 0%, transparent 70%)' : 'radial-gradient(circle, rgba(5,168,106,0.07) 0%, transparent 70%)', opacity: 'var(--panel-orb-opacity)' }} />
+        <div style={{ position: 'absolute', bottom: 0, left: '20%', width: '400px', height: '400px', borderRadius: '50%', background: isRedAccentPanel ? 'radial-gradient(circle, rgba(212,106,114,0.04) 0%, transparent 70%)' : 'radial-gradient(circle, rgba(5,168,106,0.05) 0%, transparent 70%)', opacity: 'var(--panel-orb-opacity)' }} />
         <div style={{ position: 'absolute', inset: 0, backgroundImage: 'radial-gradient(circle at 1px 1px, var(--panel-grid-dot) 1px, transparent 0)', backgroundSize: '32px 32px' }} />
       </div>
 
@@ -4664,28 +5082,29 @@ const App: React.FC = () => {
         const isRanasSidebar = Boolean(publicAcademy?.slug?.toLowerCase().includes('ranas'));
         const isAllianceSidebar = publicAcademy?.slug === 'allianceprovidencia';
         const isKodomoSidebar = Boolean(publicAcademy?.slug?.toLowerCase().includes('kodomo'));
-        const isDarkSidebar = adminDarkMode || publicAcademy?.slug === 'northsidefightclub' || publicAcademy?.slug === 'boxingclubnavarrete' || isRanasSidebar || isAllianceSidebar || isKodomoSidebar;
-        const sbAccent = publicAcademy?.slug === 'boxingclubnavarrete'
-          ? '#DC1E26'
+        const isLaSerenaSidebar = Boolean(publicAcademy?.slug?.toLowerCase().includes('laserena'));
+        const isDarkSidebar = adminDarkMode || publicAcademy?.slug === 'northsidefightclub' || publicAcademy?.slug === 'boxingclubnavarrete' || isRanasSidebar || isAllianceSidebar || isKodomoSidebar || isLaSerenaSidebar;
+        const sbAccent = isRedAccentPanel
+          ? '#c74646'
           : isRanasSidebar
-            ? '#05A86A'
+            ? '#34b886'
             : isKodomoSidebar
-              ? '#D99B26'
+              ? '#d9a441'
               : isAllianceSidebar
-                ? '#C9A14E'
+                ? '#c9a45c'
                 : isDarkSidebar
-                  ? (publicAcademy?.slug === 'northsidefightclub' ? '#B82626' : (publicAcademy?.color || 'var(--logo-green, #006970)'))
+                  ? (publicAcademy?.color || 'var(--logo-green, #006970)')
                   : 'var(--logo-green, #006970)';
-        const sbActiveBg = publicAcademy?.slug === 'boxingclubnavarrete'
-          ? 'rgba(220, 30, 38, 0.22)'
+        const sbActiveBg = isRedAccentPanel
+          ? 'rgba(199, 70, 70, 0.14)'
           : isRanasSidebar
-            ? 'rgba(5, 168, 106, 0.22)'
+            ? 'rgba(52, 184, 134, 0.16)'
             : isKodomoSidebar
-              ? 'rgba(217, 155, 38, 0.22)'
+              ? 'rgba(217, 164, 65, 0.16)'
               : isAllianceSidebar
-                ? 'rgba(201, 161, 78, 0.20)'
+                ? 'rgba(201, 164, 92, 0.16)'
                 : isDarkSidebar
-                  ? (publicAcademy?.slug === 'northsidefightclub' ? 'rgba(184, 38, 38, 0.22)' : 'var(--logo-green-soft, rgba(0,105,112,0.18))')
+                  ? 'var(--logo-green-soft, rgba(0,105,112,0.16))'
                   : 'var(--logo-green-soft, rgba(0,105,112,0.1))';
         return (
       <motion.nav
@@ -4697,8 +5116,9 @@ const App: React.FC = () => {
           position: 'fixed', left: 0, top: 0, bottom: 0,
           display: 'flex', flexDirection: 'column',
           zIndex: 9999,
-          background: isDarkSidebar ? '#0a0b0f' : '#fff',
-          borderRight: isDarkSidebar ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid rgba(22, 22, 22, 0.08)',
+          background: isDarkSidebar ? 'linear-gradient(175deg, #1b1b1c 0%, #141415 55%, #101011 100%)' : '#fff',
+          borderRight: isDarkSidebar ? '1px solid rgba(255, 255, 255, 0.075)' : '1px solid rgba(22, 22, 22, 0.08)',
+          boxShadow: isDarkSidebar ? 'inset -1px 0 0 rgba(255, 255, 255, 0.025), 8px 0 28px rgba(0, 0, 0, 0.32)' : 'none',
           overflow: 'hidden',
           padding: 0,
           pointerEvents: isMobile && !isMobileMenuOpen ? 'none' : 'auto',
@@ -4709,7 +5129,7 @@ const App: React.FC = () => {
           {isMobile && (
             <button
               onClick={() => setIsMobileMenuOpen(false)}
-              style={{ position: 'absolute', top: '1rem', right: '1rem', background: isDarkSidebar ? '#181a22' : '#f8fafc', border: isDarkSidebar ? '1px solid rgba(255,255,255,0.14)' : '1px solid rgba(22,22,22,0.08)', borderRadius: '50%', width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: isDarkSidebar ? '#ffffff' : '#161616', cursor: 'pointer', zIndex: 10 }}
+              style={{ position: 'absolute', top: '1rem', right: '1rem', background: isDarkSidebar ? '#202022' : '#f8fafc', border: isDarkSidebar ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(22,22,22,0.08)', borderRadius: '50%', width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: isDarkSidebar ? '#f0efe9' : '#161616', cursor: 'pointer', zIndex: 10 }}
             >
               <X size={18} />
             </button>
@@ -4719,24 +5139,25 @@ const App: React.FC = () => {
             <img
               src={academyLogoSrc(publicAcademy, API_URL)}
               alt={publicAcademy?.name || 'Academia'}
-              style={(isRanasSidebar || isKodomoSidebar)
+              style={(isRanasSidebar || isKodomoSidebar || isLaSerenaSidebar)
                 ? {
                     width: isMobile ? '106px' : '120px',
                     height: isMobile ? '106px' : '120px',
                     borderRadius: '50%',
                     objectFit: 'cover',
-                    border: `2.5px solid ${isKodomoSidebar ? '#D99B26' : '#05A86A'}`,
+                    border: `2.5px solid ${isKodomoSidebar ? '#d9a441' : (isLaSerenaSidebar ? 'rgba(199, 70, 70, 0.72)' : '#34b886')}`,
+                    background: isLaSerenaSidebar ? '#f0efe9' : 'transparent',
                     display: 'block',
                   }
                 : { width: isMobile ? '120px' : '148px', height: isMobile ? '114px' : '140px', objectFit: 'contain', display: 'block' }}
             />
-            <div style={{ fontSize: '0.68rem', fontWeight: 700, color: isDarkSidebar ? '#ffffff' : '#64748b', letterSpacing: '0.12em', textTransform: 'uppercase', marginTop: '0.55rem' }}>
+            <div style={{ fontSize: '0.68rem', fontWeight: 700, color: isDarkSidebar ? '#d6d5cf' : '#64748b', letterSpacing: '0.12em', textTransform: 'uppercase', marginTop: '0.55rem' }}>
               {isTenantAcademy(publicAcademy) ? publicAcademy.name : 'Panel administración'}
             </div>
           </div>
 
           {role === 'superadmin' && sedes.length > 0 && (
-            <div style={{ marginTop: '0.95rem', padding: '0.55rem 0.7rem', background: isDarkSidebar ? '#14161e' : '#f8fafc', border: isDarkSidebar ? '1px solid rgba(255,255,255,0.12)' : '1px solid rgba(22,22,22,0.08)', borderRadius: '0.75rem' }}>
+            <div style={{ marginTop: '0.95rem', padding: '0.55rem 0.7rem', background: isDarkSidebar ? '#1c1c1e' : '#f8fafc', border: isDarkSidebar ? '1px solid rgba(255,255,255,0.08)' : '1px solid rgba(22,22,22,0.08)', borderRadius: '0.75rem' }}>
               <span style={{ fontSize: '0.58rem', fontWeight: 800, color: sbAccent, letterSpacing: '0.08em', textTransform: 'uppercase', display: 'block', marginBottom: '0.3rem' }}>SEDE ACTIVA</span>
               <select
                 value={activeSedeId || ''}
@@ -4744,7 +5165,7 @@ const App: React.FC = () => {
                   const val = e.target.value;
                   setActiveSedeId(val ? Number(val) : null);
                 }}
-                style={{ width: '100%', padding: '0.4rem 0.5rem', borderRadius: '0.45rem', border: isDarkSidebar ? '1px solid rgba(255,255,255,0.16)' : '1px solid rgba(22,22,22,0.12)', background: isDarkSidebar ? '#0a0b0f' : '#fff', color: isDarkSidebar ? '#ffffff' : '#161616', fontSize: '0.78rem', outline: 'none', fontWeight: 600, cursor: 'pointer' }}
+                style={{ width: '100%', padding: '0.4rem 0.5rem', borderRadius: '0.45rem', border: isDarkSidebar ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(22,22,22,0.12)', background: isDarkSidebar ? '#121213' : '#fff', color: isDarkSidebar ? '#f0efe9' : '#161616', fontSize: '0.78rem', outline: 'none', fontWeight: 600, cursor: 'pointer' }}
               >
                 <option value="">Todas las Sedes</option>
                 {sedes.map(s => (
@@ -4754,24 +5175,36 @@ const App: React.FC = () => {
             </div>
           )}
 
-          <div style={{ height: '1px', background: isDarkSidebar ? 'rgba(255,255,255,0.1)' : 'rgba(22,22,22,0.08)', marginTop: '0.95rem' }} />
+          <div style={{ height: '1px', background: isDarkSidebar ? 'rgba(255,255,255,0.07)' : 'rgba(22,22,22,0.08)', marginTop: '0.95rem' }} />
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', padding: '0.5rem 0.75rem', display: 'flex', flexDirection: 'column', gap: '0.15rem', minHeight: 0 }}>
-          {[
-            { id: 'dashboard', label: 'Resumen', icon: <TrendingUp size={17} /> },
-            { id: 'schedule', label: 'Horarios', icon: <Clock size={17} /> },
-            { id: 'students', label: 'Alumnos', icon: <Users size={17} /> },
-            { id: 'grades', label: 'Grados', icon: <Award size={17} /> },
-            { id: 'events', label: 'Eventos', icon: <Ticket size={17} /> },
-            { id: 'payments', label: 'Finanzas', icon: <CreditCard size={17} /> },
-            { id: 'videos', label: 'Biblioteca', icon: <Play size={17} /> },
-            { id: 'communications', label: 'Comunicaciones', icon: <Mail size={17} /> },
-            { id: 'website', label: 'Sitio Web', icon: <Monitor size={17} /> },
-            { id: 'settings', label: 'Ajustes', icon: <Settings size={17} /> },
-          ].filter(item => {
+          {(isAllianceSidebar
+            ? [
+                { id: 'dashboard', label: 'Resumen', icon: <TrendingUp size={17} /> },
+                { id: 'pos', label: 'Caja / POS', icon: <ShoppingBag size={17} /> },
+                { id: 'payments', label: 'Finanzas y PAT', icon: <CreditCard size={17} /> },
+                { id: 'students', label: 'Alumnos', icon: <Users size={17} /> },
+                { id: 'schedule', label: 'Horarios', icon: <Clock size={17} /> },
+                { id: 'grades', label: 'Grados', icon: <Award size={17} /> },
+                { id: 'settings', label: 'Ajustes', icon: <Settings size={17} /> },
+              ]
+            : [
+                { id: 'dashboard', label: 'Resumen', icon: <TrendingUp size={17} /> },
+                { id: 'schedule', label: 'Horarios', icon: <Clock size={17} /> },
+                { id: 'students', label: 'Alumnos', icon: <Users size={17} /> },
+                { id: 'grades', label: 'Grados', icon: <Award size={17} /> },
+                { id: 'events', label: 'Eventos', icon: <Ticket size={17} /> },
+                { id: 'payments', label: 'Finanzas', icon: <CreditCard size={17} /> },
+                { id: 'videos', label: 'Biblioteca', icon: <Play size={17} /> },
+                { id: 'communications', label: 'Comunicaciones', icon: <Mail size={17} /> },
+                { id: 'website', label: 'Sitio Web', icon: <Monitor size={17} /> },
+                { id: 'settings', label: 'Ajustes', icon: <Settings size={17} /> },
+              ]
+          ).filter(item => {
             const isSecondarySede = role === 'admin' && sedes.length > 1 && Number(activeSedeId) !== Number(sedes[0]?.id);
             if (isSecondarySede && ['videos', 'website'].includes(item.id)) return false;
+            if (item.id === 'grades' && !getAcademyDiscipline(publicAcademy?.slug).usesBelts) return false;
             return true;
           }).map(item => (
             <motion.button
@@ -4779,7 +5212,7 @@ const App: React.FC = () => {
               whileHover={{ x: 2 }}
               whileTap={{ scale: 0.98 }}
               onClick={() => { setActiveTab(item.id as any); setIsMobileMenuOpen(false); }}
-              style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.68rem 0.8rem', borderRadius: '0.7rem', border: 'none', background: activeTab === item.id ? sbActiveBg : 'transparent', color: activeTab === item.id ? (isDarkSidebar ? '#ffffff' : sbAccent) : (isDarkSidebar ? '#ffffff' : '#334155'), fontWeight: activeTab === item.id ? 800 : 600, fontSize: '0.84rem', cursor: 'pointer', textAlign: 'left', position: 'relative', overflow: 'hidden', width: '100%', flexShrink: 0, fontFamily: 'inherit' }}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.68rem 0.8rem', borderRadius: '0.7rem', border: 'none', background: activeTab === item.id ? sbActiveBg : 'transparent', color: activeTab === item.id ? (isDarkSidebar ? '#f0efe9' : sbAccent) : (isDarkSidebar ? '#bab9b3' : '#334155'), fontWeight: activeTab === item.id ? 800 : 600, fontSize: '0.84rem', cursor: 'pointer', textAlign: 'left', position: 'relative', overflow: 'hidden', width: '100%', flexShrink: 0, fontFamily: 'inherit' }}
             >
               {activeTab === item.id && (
                 <motion.div
@@ -4787,18 +5220,18 @@ const App: React.FC = () => {
                   style={{ position: 'absolute', left: 0, top: '18%', bottom: '18%', width: '3px', borderRadius: '2px', background: sbAccent }}
                 />
               )}
-              <span style={{ color: activeTab === item.id ? sbAccent : (isDarkSidebar ? '#ffffff' : '#64748b'), flexShrink: 0 }}>{item.icon}</span>
+              <span style={{ color: activeTab === item.id ? sbAccent : (isDarkSidebar ? '#8e8d88' : '#64748b'), flexShrink: 0 }}>{item.icon}</span>
               {item.label}
             </motion.button>
           ))}
         </div>
 
-        <div style={{ flexShrink: 0, padding: '0.75rem 0.85rem 1.1rem', borderTop: isDarkSidebar ? '1px solid rgba(255,255,255,0.1)' : '1px solid rgba(22,22,22,0.08)' }}>
+        <div style={{ flexShrink: 0, padding: '0.75rem 0.85rem 1.1rem', borderTop: isDarkSidebar ? '1px solid rgba(255,255,255,0.07)' : '1px solid rgba(22,22,22,0.08)' }}>
           <motion.button
             whileHover={{ scale: 1.01 }}
             whileTap={{ scale: 0.97 }}
             onClick={handleLogout}
-            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.6rem', padding: '0.7rem 1rem', borderRadius: '0.7rem', border: isDarkSidebar ? '1px solid rgba(239,68,68,0.35)' : '1px solid rgba(185,28,28,0.18)', background: isDarkSidebar ? '#181a22' : '#fff', color: isDarkSidebar ? '#fca5a5' : '#b91c1c', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer', width: '100%', fontFamily: 'inherit' }}
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.6rem', padding: '0.7rem 1rem', borderRadius: '0.7rem', border: isDarkSidebar ? '1px solid rgba(199,70,70,0.28)' : '1px solid rgba(185,28,28,0.18)', background: isDarkSidebar ? '#1b1b1d' : '#fff', color: isDarkSidebar ? '#d45a5a' : '#b91c1c', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer', width: '100%', fontFamily: 'inherit', boxShadow: isDarkSidebar ? 'inset 0 1px 0 rgba(255,255,255,0.04)' : 'none' }}
           >
             <LogOut size={15} /> Cerrar sesión
           </motion.button>
@@ -4862,18 +5295,26 @@ const App: React.FC = () => {
                 value={studentSearchTerm} onChange={e => setStudentSearchTerm(e.target.value)} />
             </div>
             {activeTab === 'students' && (
-              <motion.button whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}
-                onClick={async () => {
-                  const base = `${window.location.origin}${appPath('/registro')}`;
-                  const url = isTenantAcademy(publicAcademy) && !publicAcademy.customDomain
-                    ? `${base}?slug=${encodeURIComponent(publicAcademy.slug)}`
-                    : base;
-                  await navigator.clipboard?.writeText(url);
-                  alert(`Enlace de inscripción para alumnos copiado:\n${url}`);
-                }}
-                style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.7rem 1.15rem', background: 'var(--panel-card)', border: '1px solid var(--panel-border)', borderRadius: '100px', color: 'var(--panel-text)', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}>
-                <Link2 size={15} /> Link inscripción
-              </motion.button>
+              publicAcademy?.slug === 'escueladeboxeolaserena' ? (
+                <motion.button whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}
+                  onClick={() => setShowLaSerenaInviteModal(true)}
+                  style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.7rem 1.15rem', background: 'var(--logo-green-soft)', border: '1px solid var(--panel-green-border)', borderRadius: '100px', color: 'var(--logo-green)', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}>
+                  <Link2 size={15} /> Invitar alumno
+                </motion.button>
+              ) : (
+                <motion.button whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}
+                  onClick={async () => {
+                    const base = `${window.location.origin}${appPath('/registro')}`;
+                    const url = isTenantAcademy(publicAcademy) && !publicAcademy.customDomain
+                      ? `${base}?slug=${encodeURIComponent(publicAcademy.slug)}`
+                      : base;
+                    await navigator.clipboard?.writeText(url);
+                    alert(`Enlace de inscripción para alumnos copiado:\n${url}`);
+                  }}
+                  style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.7rem 1.15rem', background: 'var(--panel-card)', border: '1px solid var(--panel-border)', borderRadius: '100px', color: 'var(--panel-text)', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}>
+                  <Link2 size={15} /> Link inscripción
+                </motion.button>
+              )
             )}
             <motion.button whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}
               onClick={() => handleOpenAddStudent()}
@@ -4904,6 +5345,15 @@ const App: React.FC = () => {
               >
                 {adminDarkMode ? <Sun size={18} /> : <Moon size={18} />}
               </motion.button>
+              {['students'].includes(activeTab) && publicAcademy?.slug === 'escueladeboxeolaserena' && (
+                <motion.button whileTap={{ scale: 0.95 }}
+                  onClick={() => setShowLaSerenaInviteModal(true)}
+                  aria-label="Invitar alumno"
+                  title="Invitar alumno"
+                  style={{ background: 'var(--logo-green-soft)', border: '1px solid var(--panel-green-border)', borderRadius: '12px', width: '42px', height: '42px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--logo-green)', cursor: 'pointer', flexShrink: 0 }}>
+                  <Link2 size={18} />
+                </motion.button>
+              )}
               {['students'].includes(activeTab) && (
                 <motion.button whileTap={{ scale: 0.95 }}
                   onClick={() => handleOpenAddStudent()}
@@ -5000,30 +5450,34 @@ const App: React.FC = () => {
                   </div>
                 )}
 
-                <select className="glass" style={{ padding: '0.7rem 1rem', borderRadius: '1rem', background: 'var(--panel-surface)', color: 'var(--panel-text)', border: '1px solid var(--panel-border)', outline: 'none', fontWeight: 700, fontSize: isMobile ? '0.75rem' : '0.85rem', flex: isMobile ? '1 1 45%' : 'none', minWidth: 0 }}
-                  value={studentFilterBelt} onChange={e => setStudentFilterBelt(e.target.value as any)}>
-                  <option value="ALL">Todos los cinturones</option>
-                  {beltOrderForAcademy(publicAcademy?.slug).map(b => (
-                    <option key={b} value={b}>{beltLabels[b]}</option>
-                  ))}
-                </select>
+                {getAcademyDiscipline(publicAcademy?.slug).usesBelts && (
+                  <select className="glass" style={{ padding: '0.7rem 1rem', borderRadius: '1rem', background: 'var(--panel-input-bg)', color: 'var(--panel-text)', border: '1px solid var(--panel-input-border)', outline: 'none', fontWeight: 700, fontSize: isMobile ? '0.75rem' : '0.85rem', flex: isMobile ? '1 1 45%' : 'none', minWidth: 0 }}
+                    value={studentFilterBelt} onChange={e => setStudentFilterBelt(e.target.value as any)}>
+                    <option value="ALL">Todos los cinturones</option>
+                    {beltOrderForAcademy(publicAcademy?.slug).map(b => (
+                      <option key={b} value={b}>{beltLabels[b]}</option>
+                    ))}
+                  </select>
+                )}
 
-                <select className="glass" style={{ padding: '0.7rem 1rem', borderRadius: '1rem', background: 'var(--panel-surface)', color: 'var(--panel-text)', border: '1px solid var(--panel-border)', outline: 'none', fontWeight: 700, fontSize: isMobile ? '0.75rem' : '0.85rem', flex: isMobile ? '1 1 100%' : 'none', minWidth: 0 }}
-                  value={studentFilterIBJJFCategory} onChange={e => setStudentFilterIBJJFCategory(e.target.value)}>
-                  <option value="ALL">Todas las categorías</option>
-                  <option value="GALO">Galo</option>
-                  <option value="PLUMA">Pluma</option>
-                  <option value="PENA">Pena</option>
-                  <option value="LEVE">Leve</option>
-                  <option value="MEDIO">Medio</option>
-                  <option value="MEIO_PESADO">Medio pesado</option>
-                  <option value="PESADO">Pesado</option>
-                  <option value="SUPER_PESADO">Super pesado</option>
-                  <option value="PESADISSIMO">Pesadísimo</option>
-                </select>
+                {getAcademyDiscipline(publicAcademy?.slug).usesIBJJF && (
+                  <select className="glass" style={{ padding: '0.7rem 1rem', borderRadius: '1rem', background: 'var(--panel-input-bg)', color: 'var(--panel-text)', border: '1px solid var(--panel-input-border)', outline: 'none', fontWeight: 700, fontSize: isMobile ? '0.75rem' : '0.85rem', flex: isMobile ? '1 1 100%' : 'none', minWidth: 0 }}
+                    value={studentFilterIBJJFCategory} onChange={e => setStudentFilterIBJJFCategory(e.target.value)}>
+                    <option value="ALL">Todas las categorías</option>
+                    <option value="GALO">Galo</option>
+                    <option value="PLUMA">Pluma</option>
+                    <option value="PENA">Pena</option>
+                    <option value="LEVE">Leve</option>
+                    <option value="MEDIO">Medio</option>
+                    <option value="MEIO_PESADO">Medio pesado</option>
+                    <option value="PESADO">Pesado</option>
+                    <option value="SUPER_PESADO">Super pesado</option>
+                    <option value="PESADISSIMO">Pesadísimo</option>
+                  </select>
+                )}
 
                 {!isMobile && (
-                  <select className="glass" style={{ padding: '0.8rem 1.2rem', borderRadius: '1rem', background: 'var(--panel-surface)', color: 'var(--panel-text)', border: '1px solid var(--panel-border)', outline: 'none', fontWeight: 700 }}
+                  <select className="glass" style={{ padding: '0.75rem 1.1rem', borderRadius: '0.9rem', background: 'var(--panel-input-bg)', color: 'var(--panel-text)', border: '1px solid var(--panel-input-border)', outline: 'none', fontWeight: 700 }}
                     value={studentFilterAge} onChange={e => setStudentFilterAge(e.target.value as any)}>
                     <option value="ALL">Todas las edades</option>
                     <option value="KIDS">Niños (Menores de 18)</option>
@@ -5091,16 +5545,27 @@ const App: React.FC = () => {
                             <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '2px' }}>
                               {(() => {
                                 const bs = getStudentBillingStatus(student, INACTIVE_DAYS_THRESHOLD);
-                                const color = bs.state === 'PAID' ? 'var(--logo-green)' : bs.state === 'INACTIVE' ? '#64748b' : '#ef4444';
+                                const color = bs.state === 'PAID' ? 'var(--panel-ok-text, var(--logo-green))' : bs.state === 'INACTIVE' ? 'var(--panel-muted, #64748b)' : 'var(--panel-red-text, #ef4444)';
                                 const label = bs.state === 'PAID' ? '✅ Al día' : bs.state === 'INACTIVE' ? `⏸ Inactivo${bs.daysWithoutPayment ? ` (${bs.daysWithoutPayment}d)` : ''}` : '⚠️ Pendiente';
                                 return <span style={{ fontSize: '0.65rem', fontWeight: 700, color }}>{label}</span>;
                               })()}
                               {(() => {
-                                const cat = calculateIBJJFCategory(student.birthDate, student.weight, student.gender, student.belt);
-                                if (cat.ready) {
+                                const disc = getAcademyDiscipline(publicAcademy?.slug);
+                                if (disc.usesIBJJF) {
+                                  const cat = calculateIBJJFCategory(student.birthDate, student.weight, student.gender, student.belt);
+                                  if (cat.ready) {
+                                    return (
+                                      <span style={{ fontSize: '0.6rem', fontWeight: 800, background: 'rgba(5,168,106,0.12)', color: 'var(--logo-green)', padding: '0.1rem 0.4rem', borderRadius: '4px' }}>
+                                        {(cat.divisionName || '').split('/')[0].trim()}
+                                      </span>
+                                    );
+                                  }
+                                  return null;
+                                }
+                                if (student.plan) {
                                   return (
-                                    <span style={{ fontSize: '0.6rem', fontWeight: 800, background: 'rgba(5,168,106,0.12)', color: 'var(--logo-green)', padding: '0.1rem 0.4rem', borderRadius: '4px' }}>
-                                      {(cat.divisionName || '').split('/')[0].trim()}
+                                    <span style={{ fontSize: '0.6rem', fontWeight: 800, background: 'rgba(15,23,42,0.06)', color: 'var(--panel-muted)', padding: '0.1rem 0.4rem', borderRadius: '4px' }}>
+                                      {planLabels[student.plan] || student.plan}
                                     </span>
                                   );
                                 }
@@ -5122,7 +5587,7 @@ const App: React.FC = () => {
                                 handleUpdateStudent({ ...student, isPaid: true, lastPaymentDate: todayStr, lastPaymentMonth: todayStr.substring(0, 7), history: [...(student.history || []), manualEntry(student, todayStr)] }, true);
                               }
                             }}
-                            style={{ background: 'rgba(5,168,106,0.1)', border: 'none', width: '34px', height: '34px', borderRadius: '8px', color: 'var(--logo-green)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                            style={{ background: 'var(--logo-green-soft, rgba(5,168,106,0.1))', border: 'none', width: '34px', height: '34px', borderRadius: '8px', color: 'var(--logo-green)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
                             title="Registrar pago manual">
                             <DollarSign size={15} />
                           </button>
@@ -5162,16 +5627,60 @@ const App: React.FC = () => {
                 </div>
               ) : (
                 /* DESKTOP: Full table */
-                <div style={{ borderRadius: '1.5rem', overflow: 'hidden', border: '1px solid var(--panel-border)', background: 'var(--panel-card)' }}>
-                  <div style={{ width: "100%", overflowX: "auto", overflowY: "hidden", WebkitOverflowScrolling: "touch" }}><table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+                <div style={{ borderRadius: '1.25rem', overflow: 'hidden', border: '1px solid var(--panel-border)', background: 'var(--panel-card)' }}>
+                  <div style={{ width: "100%", overflowX: "auto", overflowY: "hidden", WebkitOverflowScrolling: "touch" }}><table style={{ width: '100%', minWidth: '880px', tableLayout: 'fixed', borderCollapse: 'collapse', textAlign: 'left' }}>
+                    {(() => {
+                      const disc = getAcademyDiscipline(publicAcademy?.slug);
+                      if (!disc.usesBelts) {
+                        return (
+                          <colgroup>
+                            <col style={{ width: '28%' }} />
+                            <col style={{ width: '16%' }} />
+                            <col style={{ width: '16%' }} />
+                            <col style={{ width: '10%' }} />
+                            <col style={{ width: '12%' }} />
+                            <col style={{ width: '18%' }} />
+                          </colgroup>
+                        );
+                      }
+                      if (disc.usesIBJJF) {
+                        return (
+                          <colgroup>
+                            <col style={{ width: '26%' }} />
+                            <col style={{ width: '12%' }} />
+                            <col style={{ width: '18%' }} />
+                            <col style={{ width: '11%' }} />
+                            <col style={{ width: '13%' }} />
+                            <col style={{ width: '20%' }} />
+                          </colgroup>
+                        );
+                      }
+                      return (
+                        <colgroup>
+                          <col style={{ width: '32%' }} />
+                          <col style={{ width: '16%' }} />
+                          <col style={{ width: '14%' }} />
+                          <col style={{ width: '16%' }} />
+                          <col style={{ width: '22%' }} />
+                        </colgroup>
+                      );
+                    })()}
                     <thead>
-                      <tr style={{ background: 'rgba(5, 168, 106, 0.05)', borderBottom: '1px solid var(--glass-border)' }}>
-                        <th style={{ padding: '1.5rem', fontSize: '0.7rem', fontWeight: 900, color: 'var(--logo-green)', letterSpacing: '0.1em' }}>ALUMNO</th>
-                        <th style={{ padding: '1.5rem', fontSize: '0.7rem', fontWeight: 900, color: 'var(--logo-green)', letterSpacing: '0.1em' }}>CINTURÓN</th>
-                        <th style={{ padding: '1.5rem', fontSize: '0.7rem', fontWeight: 900, color: 'var(--logo-green)', letterSpacing: '0.1em' }}>CATEGORÍA IBJJF</th>
-                        <th style={{ padding: '1.5rem', fontSize: '0.7rem', fontWeight: 900, color: 'var(--logo-green)', letterSpacing: '0.1em' }}>ASISTENCIAS</th>
-                        <th style={{ padding: '1.5rem', fontSize: '0.7rem', fontWeight: 900, color: 'var(--logo-green)', letterSpacing: '0.1em' }}>ESTADO</th>
-                        <th style={{ padding: '1.5rem', fontSize: '0.7rem', fontWeight: 900, color: 'var(--logo-green)', letterSpacing: '0.1em', textAlign: 'right' }}>ACCIONES</th>
+                      <tr style={{ background: 'var(--panel-surface)', borderBottom: '1px solid var(--panel-border)' }}>
+                        <th style={{ padding: '1.15rem 1.25rem', fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)', letterSpacing: '0.1em' }}>ALUMNO</th>
+                        {getAcademyDiscipline(publicAcademy?.slug).usesBelts ? (
+                          <th style={{ padding: '1.15rem 1rem', fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)', letterSpacing: '0.1em' }}>CINTURÓN</th>
+                        ) : (
+                          <th style={{ padding: '1.15rem 1rem', fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)', letterSpacing: '0.1em' }}>PLAN</th>
+                        )}
+                        {getAcademyDiscipline(publicAcademy?.slug).usesIBJJF ? (
+                          <th style={{ padding: '1.15rem 1rem', fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)', letterSpacing: '0.1em' }}>CATEGORÍA IBJJF</th>
+                        ) : !getAcademyDiscipline(publicAcademy?.slug).usesBelts ? (
+                          <th style={{ padding: '1.15rem 1rem', fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)', letterSpacing: '0.1em' }}>VIGENCIA / TELÉFONO</th>
+                        ) : null}
+                        <th style={{ padding: '1.15rem 1rem', fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)', letterSpacing: '0.1em' }}>ASISTENCIAS</th>
+                        <th style={{ padding: '1.15rem 1rem', fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)', letterSpacing: '0.1em' }}>ESTADO</th>
+                        <th style={{ padding: '1.15rem 1.25rem', fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)', letterSpacing: '0.1em', textAlign: 'right' }}>ACCIONES</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -5207,13 +5716,13 @@ const App: React.FC = () => {
                           return true;
                         })
                         .map((student) => (
-                          <tr key={student.id} style={{ borderBottom: '1px solid var(--glass-border)', transition: 'all 0.3s' }} className="hover-light">
-                            <td style={{ padding: '1.5rem' }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
+                          <tr key={student.id} style={{ borderBottom: '1px solid var(--panel-border)', transition: 'background 0.2s' }} className="hover-light">
+                            <td style={{ padding: '1.15rem 1.25rem' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', minWidth: 0 }}>
                                 <button
                                   type="button"
                                   className="dp-avatar-btn"
-                                  style={{ width: '44px', height: '44px' }}
+                                  style={{ width: '44px', height: '44px', flexShrink: 0 }}
                                   onClick={() => {
                                     setPhotoLightboxStudent(student);
                                   }}
@@ -5227,54 +5736,74 @@ const App: React.FC = () => {
                                     onError={avatarOnError}
                                   />
                                 </button>
-                                <div>
-                                  <p style={{ fontWeight: 900, fontSize: '1rem', color: 'var(--text-main)', margin: 0 }}>{student.name}</p>
-                                  <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: 0 }}>{student.email}</p>
+                                <div style={{ minWidth: 0 }}>
+                                  <p style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-main)', margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{student.name}</p>
+                                  <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{student.email}</p>
                                 </div>
                               </div>
                             </td>
-                            <td style={{ padding: '1.5rem' }}>
-                              <div className={`belt-badge belt-${student.belt}`} style={{ display: 'inline-block', padding: '0.5rem 1rem', fontSize: '0.65rem' }}>{beltLabels[student.belt]}</div>
-                            </td>
-                            <td style={{ padding: '1.5rem' }}>
-                              {(() => {
-                                const cat = calculateIBJJFCategory(student.birthDate, student.weight, student.gender, student.belt);
-                                if (!cat.ready) {
-                                  return <span style={{ fontSize: '0.7rem', color: 'var(--panel-muted)', fontWeight: 600 }}>Sin registrar</span>;
-                                }
-                                return (
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-                                    <span style={{ fontWeight: 800, fontSize: '0.8rem', color: 'var(--panel-text)' }}>{cat.divisionName}</span>
-                                    <span style={{ fontSize: '0.65rem', color: 'var(--logo-green)', fontWeight: 700 }}>{cat.ageCategory} • {student.weight} kg</span>
-                                  </div>
-                                );
-                              })()}
-                            </td>
-                            <td style={{ padding: '1.5rem' }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
-                                <div style={{ flex: 1, height: '5px', background: 'var(--glass-border)', borderRadius: '10px', maxWidth: '80px', overflow: 'hidden' }}>
-                                  <div style={{ width: `${(student.classesAttended / student.classesToNextBelt) * 100}%`, height: '100%', background: 'var(--logo-green)' }}></div>
+                            {getAcademyDiscipline(publicAcademy?.slug).usesBelts ? (
+                              <td style={{ padding: '1.15rem 1rem' }}>
+                                <div className={`belt-badge belt-${student.belt}`} style={{ display: 'inline-block', padding: '0.5rem 1rem', fontSize: '0.65rem' }}>{beltLabels[student.belt]}</div>
+                              </td>
+                            ) : (
+                              <td style={{ padding: '1.15rem 1rem' }}>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', minWidth: 0 }}>
+                                  <span style={{ fontWeight: 800, fontSize: '0.84rem', color: 'var(--panel-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{planLabels[student.plan || ''] || student.plan || 'Sin plan'}</span>
+                                  <span style={{ fontSize: '0.74rem', color: 'var(--panel-muted)', fontWeight: 700 }}>{formatCLP(student.monthlyFee || 0)}</span>
+                                </div>
+                              </td>
+                            )}
+                            {getAcademyDiscipline(publicAcademy?.slug).usesIBJJF ? (
+                              <td style={{ padding: '1.15rem 1rem' }}>
+                                {(() => {
+                                  const cat = calculateIBJJFCategory(student.birthDate, student.weight, student.gender, student.belt);
+                                  if (!cat.ready) {
+                                    return <span style={{ fontSize: '0.7rem', color: 'var(--panel-muted)', fontWeight: 600 }}>Sin registrar</span>;
+                                  }
+                                  return (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                                      <span style={{ fontWeight: 800, fontSize: '0.8rem', color: 'var(--panel-text)' }}>{cat.divisionName}</span>
+                                      <span style={{ fontSize: '0.65rem', color: 'var(--logo-green)', fontWeight: 700 }}>{cat.ageCategory} • {student.weight} kg</span>
+                                    </div>
+                                  );
+                                })()}
+                              </td>
+                            ) : !getAcademyDiscipline(publicAcademy?.slug).usesBelts ? (
+                              <td style={{ padding: '1.15rem 1rem' }}>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.18rem', minWidth: 0 }}>
+                                  <span style={{ fontWeight: 800, fontSize: '0.8rem', color: 'var(--panel-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                    {student.ficha?.validUntil ? `Hasta ${String(student.ficha.validUntil).slice(0, 10)}` : (student.lastPaymentDate ? `Pago ${String(student.lastPaymentDate).slice(0, 10)}` : 'Sin pagos')}
+                                  </span>
+                                  <span style={{ fontSize: '0.74rem', color: 'var(--panel-muted)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{student.phone || 'Sin teléfono'}</span>
+                                </div>
+                              </td>
+                            ) : null}
+                            <td style={{ padding: '1.15rem 1rem' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                                <div style={{ flex: 1, height: '5px', background: 'var(--panel-border)', borderRadius: '10px', maxWidth: '64px', overflow: 'hidden' }}>
+                                  <div style={{ width: `${Math.min(100, (student.classesAttended / (student.classesToNextBelt || 1)) * 100)}%`, height: '100%', background: 'var(--logo-green)' }}></div>
                                 </div>
                                 <span style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--text-main)' }}>{student.classesAttended}</span>
                               </div>
                             </td>
-                            <td style={{ padding: '1.5rem' }}>
+                            <td style={{ padding: '1.15rem 1rem' }}>
                               {(() => {
                                 const bs = getStudentBillingStatus(student, INACTIVE_DAYS_THRESHOLD);
                                 if (bs.state === 'PAID') {
-                                  return <span style={{ color: 'var(--logo-green)', fontWeight: 900, fontSize: '0.75rem' }}>AL DÍA</span>;
+                                  return <span style={{ color: 'var(--panel-ok-text, var(--logo-green))', fontWeight: 900, fontSize: '0.74rem', whiteSpace: 'nowrap' }}>AL DÍA</span>;
                                 }
                                 if (bs.state === 'INACTIVE') {
                                   return (
-                                    <span style={{ color: '#64748b', background: 'rgba(100,116,139,0.12)', padding: '0.25rem 0.6rem', borderRadius: '999px', fontWeight: 900, fontSize: '0.7rem' }}>
+                                    <span style={{ display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: 'var(--panel-text)', opacity: 0.8, background: 'var(--panel-surface)', border: '1px solid var(--panel-border)', padding: '0.24rem 0.62rem', borderRadius: '999px', fontWeight: 800, fontSize: '0.68rem' }}>
                                       INACTIVO{bs.daysWithoutPayment ? ` · ${bs.daysWithoutPayment}d` : ''}
                                     </span>
                                   );
                                 }
-                                return <span style={{ color: '#ef4444', fontWeight: 900, fontSize: '0.75rem' }}>PENDIENTE</span>;
+                                return <span style={{ color: 'var(--panel-red-text, #ef4444)', fontWeight: 900, fontSize: '0.74rem', whiteSpace: 'nowrap' }}>PENDIENTE</span>;
                               })()}
                             </td>
-                            <td style={{ padding: '1.5rem', textAlign: 'right' }}>
+                            <td style={{ padding: '1.15rem 1.25rem', textAlign: 'right' }}>
                               <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', alignItems: 'center' }}>
                                 <button onClick={() => {
                                   const todayStr = paymentToday();
@@ -5286,7 +5815,7 @@ const App: React.FC = () => {
                                   if (window.confirm(`¿Registrar pago manual de ${student.name} por ${formatCLP(student.monthlyFee || 0)}?`)) {
                                     handleUpdateStudent({ ...student, isPaid: true, lastPaymentDate: todayStr, lastPaymentMonth: todayStr.substring(0, 7), history: [...(student.history || []), manualEntry(student, todayStr)] }, true);
                                   }
-                                }} style={{ background: 'rgba(5,168,106,0.1)', border: 'none', padding: '0.63rem', borderRadius: '0.8rem', color: 'var(--logo-green)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }} title="Registrar Pago Manual">
+                                }} style={{ background: 'var(--logo-green-soft, rgba(5,168,106,0.1))', border: 'none', padding: '0.63rem', borderRadius: '0.8rem', color: 'var(--logo-green)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }} title="Registrar Pago Manual">
                                   <DollarSign size={15} />
                                 </button>
                                 {(() => {
@@ -5336,7 +5865,9 @@ const App: React.FC = () => {
                 apiUrl={API_URL}
                 videos={videos}
                 students={students}
+                academySlug={publicAcademy?.slug}
                 onVideosChange={setVideos}
+                onPlayVideo={setPlayingVideo}
               />
             </motion.div>
           )}
@@ -5371,24 +5902,40 @@ const App: React.FC = () => {
                   {/* Player Container */}
                   <div style={{ position: 'relative', width: '100%', paddingBottom: '56.25%', background: '#000', WebkitTouchCallout: 'none', WebkitUserSelect: 'none', userSelect: 'none' }}>
                     {(() => {
-                      const id = getYouTubeID(playingVideo.url.trim());
-                      if (!id) return <div style={{ color: '#fff', position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.9rem', fontWeight: 700 }}>ID de video no válido</div>;
-                      
-                      return (
+                      const cleanUrl = playingVideo.url.trim();
+                      const id = getYouTubeID(cleanUrl);
+                      if (id) {
+                        return (
                           <>
                             <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '75px', zIndex: 10, background: 'transparent' }} />
                             <iframe 
                               width="100%" 
                               height="100%" 
-                              src={`https://www.youtube-nocookie.com/embed/${id}?modestbranding=1&rel=0&iv_load_policy=3&showinfo=0&disablekb=1&controls=1&autoplay=0`}
+                              src={`https://www.youtube-nocookie.com/embed/${id}?modestbranding=1&rel=0&iv_load_policy=3&playsinline=1&controls=1&autoplay=0`}
                               style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', border: 'none' }}
-                              title="Reproductor seguro" 
-                              allow="accelerometer; encrypted-media; gyroscope; picture-in-picture" 
+                              title={playingVideo.title || 'Reproductor seguro'}
+                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen" 
                               sandbox="allow-scripts allow-same-origin allow-presentation"
                               allowFullScreen
                             ></iframe>
                           </>
-                      );
+                        );
+                      }
+                      if (isDirectVideoUrl(cleanUrl)) {
+                        const src = cleanUrl.startsWith('http') ? cleanUrl : `${API_URL}${cleanUrl}`;
+                        return (
+                          <video
+                            src={src}
+                            poster={playingVideo.thumbnail || undefined}
+                            controls
+                            playsInline
+                            preload="metadata"
+                            controlsList="nodownload"
+                            style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', background: '#000', objectFit: 'contain' }}
+                          />
+                        );
+                      }
+                      return <div style={{ color: '#fff', position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.9rem', fontWeight: 700 }}>Enlace de video no válido</div>;
                     })()}
                   </div>
 
@@ -5581,6 +6128,7 @@ const App: React.FC = () => {
                 saving={savingSchedule}
                 academyName={isTenantAcademy(publicAcademy) ? publicAcademy.name : BRAND.academy}
                 academyLogo={academyLogoSrc(publicAcademy, API_URL)}
+                academySlug={publicAcademy?.slug}
                 onSave={handleSaveSchedule}
               />
             </motion.div>
@@ -5607,19 +6155,36 @@ const App: React.FC = () => {
 
           {activeTab === 'events' && (
             <motion.div key="events" initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -15 }}>
-              <EventsPanel apiUrl={API_URL} />
+              <EventsPanel apiUrl={API_URL} academySlug={publicAcademy?.slug} />
+            </motion.div>
+          )}
+
+          {activeTab === 'pos' && isAllianceSlug(publicAcademy?.slug) && (
+            <motion.div key="pos" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }}>
+              <Suspense fallback={<div style={{ padding: '2rem', color: '#888', fontWeight: 600 }}>Cargando Caja / POS…</div>}>
+                <AlliancePosPanel
+                  students={students}
+                  fees={fees}
+                  formatCLP={formatCLP}
+                  apiUrl={API_URL}
+                  sedeId={activeSedeId}
+                  onSyncStudentBilling={handleSyncAllianceBilling}
+                />
+              </Suspense>
             </motion.div>
           )}
 
           {activeTab === 'payments' && (
             <motion.div key="payments" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }}>
               {isAllianceSlug(publicAcademy?.slug) ? (
-                <Suspense fallback={<div style={{ padding: '2rem', color: '#a19e97', fontWeight: 700 }}>Cargando Pago Automático Alliance…</div>}>
+                <Suspense fallback={<div style={{ padding: '2rem', color: '#888', fontWeight: 600 }}>Cargando Finanzas y PAT…</div>}>
                   <AllianceAutoPayPanel
                     students={students}
                     fees={fees}
                     automation={automation}
                     formatCLP={formatCLP}
+                    apiUrl={API_URL}
+                    sedeId={activeSedeId}
                     onSaveFees={(next) => { setFees(next); handleSaveFees(next); }}
                     onSaveAutomation={(next) => { setAutomation(next); handleSaveAutomation(next); }}
                     onRegisterPayment={(id, date) => handleManualPayment(id, date)}
@@ -5635,6 +6200,8 @@ const App: React.FC = () => {
                   academySlug={publicAcademy?.slug}
                   apiUrl={API_URL}
                   sedeId={activeSedeId}
+                  mpPassFee={passFeeToStudent}
+                  onRefreshStudents={() => fetchDataForSede(activeSedeId, true)}
                   onSaveFees={(next) => { setFees(next); handleSaveFees(next); }}
                   onSaveAutomation={(next) => { setAutomation(next); handleSaveAutomation(next); }}
                   onRegisterPayment={(id, date) => handleManualPayment(id, date)}
@@ -5644,6 +6211,34 @@ const App: React.FC = () => {
           )}
 
           {activeTab === 'website' && (
+            publicAcademy?.slug === 'escueladeboxeolaserena' ? (
+              <motion.div key="website-laserena" initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }}>
+                <Suspense fallback={<div style={{ padding: '2rem', color: 'var(--panel-muted)' }}>Cargando editor del sitio…</div>}>
+                  <LaSerenaSiteEditor
+                    apiUrl={API_URL}
+                    siteUrl={publicAcademy.customDomain ? `https://${publicAcademy.customDomain}` : `${window.location.origin}/?preview=laserena`}
+                    siteConfig={liveSiteConfig}
+                    gallery={liveGallery}
+                    products={liveProducts}
+                    onSaveSiteConfig={async (next) => {
+                      const ok = await syncWebsite('site-config', next);
+                      if (ok) setLiveSiteConfig(next);
+                      return ok;
+                    }}
+                    onSaveGallery={async (next) => {
+                      const ok = await syncWebsite('gallery', next);
+                      if (ok) setLiveGallery(next);
+                      return ok;
+                    }}
+                    onSaveProducts={async (next) => {
+                      const ok = await syncWebsite('products', next);
+                      if (ok) setLiveProducts(next);
+                      return ok;
+                    }}
+                  />
+                </Suspense>
+              </motion.div>
+            ) : (
             <motion.div key="website" initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }}>
               <section className="dp-card">
                 <div className="dp-head">
@@ -5945,7 +6540,7 @@ const App: React.FC = () => {
                       body: '', 
                       img: '', 
                       link: '#', 
-                      label: 'Noticias del Dojo', 
+                      label: getAcademyDiscipline(publicAcademy?.slug).kind === 'boxing' ? 'Noticias del Club' : 'Noticias del Dojo', 
                       date: new Date().toLocaleDateString('es-CL', { day: 'numeric', month: 'short', year: 'numeric' }),
                       stats: [{ label: 'Evento', text: '' }]
                     });
@@ -6023,7 +6618,7 @@ const App: React.FC = () => {
                     <div>
                       <h3 style={{ fontSize: '1.15rem', fontWeight: 900, margin: 0 }}>¿Vendes productos en tu academia?</h3>
                       <p style={{ margin: '0.25rem 0 0', fontSize: '0.82rem', color: 'var(--panel-muted)' }}>
-                        Sube fotos de rashguards, kimonos, poleras o equipamiento para mostrarlos en un carrusel con consulta directa por WhatsApp.
+                        Sube fotos de {getAcademyDiscipline(publicAcademy?.slug).productHint} para mostrarlos en un carrusel con consulta directa por WhatsApp.
                       </p>
                     </div>
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', fontWeight: 800, fontSize: '0.85rem' }}>
@@ -6072,7 +6667,7 @@ const App: React.FC = () => {
                   <div>
                     <label style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.72rem', fontWeight: 800, color: 'var(--panel-muted)', textTransform: 'uppercase' }}>Nombre del producto</label>
                     <input
-                      placeholder="Ej: Polera o Rashguard Oficial"
+                      placeholder={getAcademyDiscipline(publicAcademy?.slug).kind === 'boxing' ? 'Ej: Guantes 12 oz o Vendas' : 'Ej: Polera o Rashguard Oficial'}
                       value={newProductDraft.name}
                       onChange={(e) => setNewProductDraft({ ...newProductDraft, name: e.target.value })}
                       style={{ width: '100%', padding: '0.75rem 1rem', borderRadius: '0.8rem', border: '1px solid var(--panel-border)', background: 'var(--panel-surface)', color: 'var(--text-main)', fontWeight: 700 }}
@@ -6213,29 +6808,39 @@ const App: React.FC = () => {
                 </div>
               </section>
             </motion.div>
+            )
           )}
 
-          {activeTab === 'settings' && (
+          {activeTab === 'settings' && (() => {
+            const isLaSerenaSettings = publicAcademy?.slug === 'escueladeboxeolaserena';
+            const laSerenaPlanOrder = ['Plan Mensual Full', 'Boxeo Online', 'Boxeo Femenino', 'Plan Clientas Antiguas', 'Pase Diario'];
+            const effectiveSettingsTab = isLaSerenaSettings && settingsTab === 'ninos' ? 'adultos' : settingsTab;
+            return (
             <motion.div key="settings" initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.98 }}>
               <section className="dp-card">
                 <div className="dp-head">
                   <div>
                     <div className="dp-kicker">Ajustes</div>
-                    <h2>{settingsTab === 'ninos' ? 'Planes kids' : settingsTab === 'adultos' ? 'Planes adultos' : 'Claves y avisos'}</h2>
+                    <h2>{effectiveSettingsTab === 'ninos' ? 'Planes kids' : effectiveSettingsTab === 'adultos' ? (isLaSerenaSettings ? 'Planes y tarifas' : 'Planes adultos') : 'Claves y avisos'}</h2>
                   </div>
                 </div>
                 <PanelTabs
                   name="ajustes"
-                  value={settingsTab}
+                  value={effectiveSettingsTab}
                   onChange={(id) => setSettingsTab(id as typeof settingsTab)}
-                  items={[
-                    { id: 'ninos', label: 'Kids' },
-                    { id: 'adultos', label: 'Adultos' },
-                    { id: 'claves', label: 'Claves' },
-                  ]}
+                  items={isLaSerenaSettings
+                    ? [
+                        { id: 'adultos', label: 'Planes' },
+                        { id: 'claves', label: 'Claves y avisos' },
+                      ]
+                    : [
+                        { id: 'ninos', label: 'Kids' },
+                        { id: 'adultos', label: 'Adultos' },
+                        { id: 'claves', label: 'Claves' },
+                      ]}
                 />
                 <div className="dp-body">
-              {settingsTab === 'ninos' && (
+              {!isLaSerenaSettings && effectiveSettingsTab === 'ninos' && (
                 <div>
                     <h4 style={{ fontWeight: 900, marginBottom: '1.5rem', color: 'var(--logo-green)', letterSpacing: '0.1em', fontSize: '0.85rem' }}>NIÑOS (Sub 18)</h4>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
@@ -6261,24 +6866,26 @@ const App: React.FC = () => {
                 </div>
               )}
 
-              {settingsTab === 'adultos' && (
+              {effectiveSettingsTab === 'adultos' && (
                 <div>
-                    <h4 style={{ fontWeight: 900, marginBottom: '1.5rem', color: 'var(--logo-green)', letterSpacing: '0.1em', fontSize: '0.85rem' }}>ADULTOS</h4>
+                    <h4 style={{ fontWeight: 900, marginBottom: '1.5rem', color: 'var(--logo-green)', letterSpacing: '0.1em', fontSize: '0.85rem' }}>
+                      {isLaSerenaSettings ? 'PLANES ESCUELA DE BOXEO LA SERENA' : 'ADULTOS'}
+                    </h4>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                      {Object.keys(fees.adults).map(planKey => (
+                      {(isLaSerenaSettings ? laSerenaPlanOrder : Object.keys(fees.adults)).map(planKey => (
                         <div key={`adults-${planKey}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>{planLabels[planKey] || planKey}</div>
+                          <div style={{ fontWeight: 800, fontSize: '0.9rem' }}>{isLaSerenaSettings ? planKey : (planLabels[planKey] || planKey)}</div>
                           <div className="glass" style={{ padding: '0.5rem 1rem', borderRadius: '1rem', border: '1px solid var(--glass-border)', display: 'flex', alignItems: 'center' }}>
                             <span style={{ fontWeight: 900, marginRight: '0.5rem', color: 'var(--logo-green)' }}>$</span>
                             <input
                               type="number" step="1000"
-                              value={fees.adults[planKey]}
+                              value={fees.adults[planKey] ?? 0}
                               onChange={e => {
                                 const newFees = { ...fees, adults: { ...fees.adults, [planKey]: parseInt(e.target.value) || 0 } };
                                 setFees(newFees);
                                 handleSaveFees(newFees);
                               }}
-                              style={{ background: 'none', border: 'none', outline: 'none', color: 'var(--text-main)', fontWeight: 900, width: '80px', fontSize: '1rem' }}
+                              style={{ background: 'none', border: 'none', outline: 'none', color: 'var(--text-main)', fontWeight: 900, width: '90px', fontSize: '1rem' }}
                             />
                           </div>
                         </div>
@@ -6287,7 +6894,7 @@ const App: React.FC = () => {
                 </div>
               )}
 
-              {settingsTab === 'claves' && (
+              {effectiveSettingsTab === 'claves' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '2.5rem' }}>
                   <div>
                     <label style={{ display: 'block', marginBottom: '1rem', fontWeight: 800, fontSize: '0.8rem', color: 'var(--text-muted)' }}>DÍA DE COBRO (MENSUAL)</label>
@@ -6306,7 +6913,8 @@ const App: React.FC = () => {
                 </div>
               </section>
             </motion.div>
-          )}
+            );
+          })()}
         </AnimatePresence>
         </ModuleBoundary>
       </main >
@@ -6392,6 +7000,47 @@ const App: React.FC = () => {
                         </span>
                       </button>
                     </>
+                  ) : publicAcademy?.slug === 'escueladeboxeolaserena' ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', width: '100%' }}>
+                      <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>PLAN</label>
+                      <select
+                        style={{ width: '100%', boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#fff', color: '#111', fontWeight: 800, fontSize: '0.94rem', outline: 'none', cursor: 'pointer' }}
+                        value={newStudentData.plan}
+                        onChange={e => {
+                          const val = e.target.value;
+                          const defaults: Record<string, number> = {
+                            'Plan Mensual Full': 42000,
+                            'Boxeo Online': 34990,
+                            'Boxeo Femenino': 35000,
+                            'Plan Clientas Antiguas': 35000,
+                            'Pase Diario': 5000,
+                          };
+                          const autoFee = fees.adults[val] || defaults[val] || 42000;
+                          setNewStudentData({ ...newStudentData, plan: val, monthlyFee: autoFee });
+                        }}
+                      >
+                        {[
+                          { key: 'Plan Mensual Full', fee: fees.adults['Plan Mensual Full'] || 42000 },
+                          { key: 'Boxeo Online', fee: fees.adults['Boxeo Online'] || 34990 },
+                          { key: 'Boxeo Femenino', fee: fees.adults['Boxeo Femenino'] || 35000 },
+                          { key: 'Plan Clientas Antiguas', fee: fees.adults['Plan Clientas Antiguas'] || 35000 },
+                          { key: 'Pase Diario', fee: fees.adults['Pase Diario'] || 5000 },
+                        ].map((p) => (
+                          <option key={p.key} value={p.key}>{p.key} — {formatCLP(p.fee)}</option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : publicAcademy?.slug === 'boxingclubnavarrete' ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', width: '100%' }}>
+                      <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>PLAN</label>
+                      <select
+                        style={{ width: '100%', boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#fff', color: '#111', fontWeight: 800, fontSize: '0.94rem', outline: 'none', cursor: 'pointer' }}
+                        value={newStudentData.plan || 'Boxeo'}
+                        onChange={e => setNewStudentData({ ...newStudentData, plan: e.target.value, monthlyFee: fees.adults[e.target.value] || 15000 })}
+                      >
+                        <option value="Boxeo">Boxeo — {formatCLP(fees.adults['Boxeo'] || 15000)}</option>
+                      </select>
+                    </div>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', width: '100%' }}>
                       <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>DÍAS POR SEMANA (PLAN)</label>
@@ -6680,7 +7329,7 @@ const App: React.FC = () => {
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                     <div>
                       <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 800, fontSize: '0.7rem', color: '#64748b' }}>ETIQUETA (CATEGORÍA)</label>
-                      <input style={{ width: '100%', padding: '1.2rem', borderRadius: '1rem', border: '1px solid #e2e8f0', background: '#f8fafc', color: '#111', fontWeight: 700, fontSize: '0.9rem', outline: 'none' }} placeholder="Ej: Noticias del Dojo" value={newNewsData.label} onChange={e => setNewNewsData({ ...newNewsData, label: e.target.value })} />
+                      <input style={{ width: '100%', padding: '1.2rem', borderRadius: '1rem', border: '1px solid #e2e8f0', background: '#f8fafc', color: '#111', fontWeight: 700, fontSize: '0.9rem', outline: 'none' }} placeholder={getAcademyDiscipline(publicAcademy?.slug).kind === 'boxing' ? 'Ej: Noticias del Club' : 'Ej: Noticias del Dojo'} value={newNewsData.label} onChange={e => setNewNewsData({ ...newNewsData, label: e.target.value })} />
                     </div>
                     <div>
                       <label style={{ display: 'block', marginBottom: '0.5rem', fontWeight: 800, fontSize: '0.7rem', color: '#64748b' }}>FECHA DE PUBLICACIÓN</label>
@@ -6758,6 +7407,19 @@ const App: React.FC = () => {
             </motion.div>
           )
         }
+
+        {/* ====== MODAL INVITACIONES INDIVIDUALES (ESCUELA DE BOXEO LA SERENA) ====== */}
+        {showLaSerenaInviteModal && publicAcademy?.slug === 'escueladeboxeolaserena' && (
+          <Suspense fallback={null}>
+            <LaSerenaInviteModal
+              apiUrl={API_URL}
+              sedeId={activeSedeId}
+              academySlug={publicAcademy.slug}
+              customDomain={publicAcademy.customDomain}
+              onClose={() => setShowLaSerenaInviteModal(false)}
+            />
+          </Suspense>
+        )}
 
         {/* ====== DUAL PAYMENT MODAL ====== */}
         {showPaymentModal && paymentModalTarget && (() => {
@@ -6866,7 +7528,7 @@ const App: React.FC = () => {
                     {surcharge > 0 && (
                       <div style={{ background: '#fefce8', borderRadius: '0.8rem', padding: '0.7rem 1rem', border: '1px solid #fde68a', marginBottom: '1rem' }}>
                         <p style={{ fontSize: '0.68rem', color: '#854d0e', margin: 0, lineHeight: 1.5 }}>
-                          <strong>¿Por qué hay un cargo adicional?</strong> Las plataformas de pago retienen una comisión operativa. Este cargo se suma para asegurar que el 100% del valor de la mensualidad llegue íntegramente al Dojo.
+                          <strong>¿Por qué hay un cargo adicional?</strong> Las plataformas de pago retienen una comisión operativa. Este cargo se suma para asegurar que el 100% del valor de la mensualidad llegue íntegramente {getAcademyDiscipline(publicAcademy?.slug).kind === 'boxing' ? 'a la escuela' : 'al Dojo'}.
                         </p>
                       </div>
                     )}

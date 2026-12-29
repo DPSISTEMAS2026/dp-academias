@@ -475,3 +475,266 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Suscripciones automáticas (La Serena) */
+.pay-stats-inline {
+  padding: 0;
+}
+
+.pay-stat.note strong {
+  color: #0369a1;
+}
+
+.pay-sub-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.95rem 1.05rem;
+  border-radius: 14px;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+}
+
+.pay-sub-alert strong {
+  display: block;
+  font-size: 0.88rem;
+  color: #9a3412;
+}
+
+.pay-sub-alert span {
+  display: block;
+  font-size: 0.76rem;
+  color: #7c2d12;
+  margin-top: 0.15rem;
+}
+
+.pay-sub-creator {
+  padding: 1.05rem 1.15rem;
+  border-radius: 16px;
+  background: #f8fafc;
+  border: 1px solid rgba(22, 22, 22, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.pay-sub-creator-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.pay-sub-creator-head h3 {
+  margin: 0.15rem 0 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.pay-sub-form {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr 0.8fr auto;
+  gap: 0.65rem;
+  align-items: end;
+}
+
+.pay-sub-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.pay-sub-field span {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #64748b;
+}
+
+.pay-input {
+  padding: 0.56rem 0.75rem;
+  border-radius: 12px;
+  border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.12));
+  background: #fff;
+  color: #161616;
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 700;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.pay-sub-submit {
+  padding: 0.62rem 1.05rem;
+  white-space: nowrap;
+}
+
+.pay-sub-submit:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pay-sub-footnote {
+  margin: 0;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.pay-sub-feedback {
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.pay-sub-feedback.is-error {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.pay-sub-feedback.is-ok {
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+}
+
+.pay-sub-linkbox {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem;
+  flex-wrap: wrap;
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid rgba(0, 158, 227, 0.3);
+}
+
+.pay-sub-linkbox-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.pay-sub-linkbox-info strong {
+  font-size: 0.86rem;
+}
+
+.pay-sub-linkbox-info span {
+  font-size: 0.76rem;
+  color: #475569;
+  font-weight: 600;
+}
+
+.pay-sub-linkbox-info code {
+  font-size: 0.7rem;
+  color: #0369a1;
+  word-break: break-all;
+}
+
+.pay-sub-linkbox-actions,
+.pay-sub-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.pay-sub-table-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.25rem;
+}
+
+.pay-sub-empty {
+  padding: 1.25rem;
+  border-radius: 14px;
+  background: #f8fafc;
+  border: 1px dashed rgba(22, 22, 22, 0.14);
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #64748b;
+  text-align: center;
+}
+
+.pay-sub-email {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.pay-sub-dates {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.72rem;
+  color: #475569;
+}
+
+.pay-sub-btn {
+  border: 1px solid rgba(22, 22, 22, 0.14);
+  background: #fff;
+  color: #161616;
+  border-radius: 8px;
+  padding: 0.34rem 0.62rem;
+  font-size: 0.72rem;
+  font-weight: 800;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.pay-sub-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.pay-sub-btn.is-wa {
+  background: #16a34a;
+  border-color: #16a34a;
+  color: #fff;
+}
+
+.pay-sub-btn.is-ok {
+  background: #006970;
+  border-color: #006970;
+  color: #fff;
+}
+
+.pay-sub-btn.is-danger {
+  border-color: rgba(220, 38, 38, 0.32);
+  color: #b91c1c;
+}
+
+.pay-sub-mini {
+  display: inline-block;
+  margin-top: 3px;
+  font-size: 0.64rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.pay-sub-mini.is-ok {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.pay-sub-mini.is-pending {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+@media (max-width: 860px) {
+  .pay-sub-form {
+    grid-template-columns: 1fr;
+  }
+}

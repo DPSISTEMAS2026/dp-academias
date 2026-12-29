@@ -3,6 +3,8 @@ import { ArrowUpRight, Instagram } from 'lucide-react';
 import type { AcademyEvent, Belt, EventRegistration, RegistrationKind, Student } from './types';
 import { formatCLP, formatEventWhen, mediaUrl } from './data/events';
 import { calculateIBJJFCategory } from './data/ibjjf';
+import { getAcademyDiscipline } from './data/academyDiscipline';
+import { BELT_LABELS, beltOrderForAcademy } from './data/grades';
 import { BRAND, appPath } from './brand';
 import { fetchPublicAcademy, isTenantAcademy, type PublicAcademy } from './tenant';
 import { MpLogo } from './MpLogo';
@@ -12,8 +14,6 @@ type Props = {
   slug: string;
   apiUrl: string;
 };
-
-const BELTS: Belt[] = ['GRAY', 'WHITE', 'BLUE', 'PURPLE', 'BROWN', 'BLACK'];
 
 function currentStudent(): Student | null {
   try {
@@ -342,7 +342,9 @@ export default function EventPublic({ slug, apiUrl }: Props) {
                           onClick={() => setShowIbjjf((prev) => !prev)}
                           style={{ background: 'none', border: 0, padding: 0, color: '#006970', fontWeight: 800, fontSize: 13, cursor: 'pointer', textDecoration: 'underline' }}
                         >
-                          {showIbjjf ? 'Ocultar datos de categoría IBJJF' : '+ Agregar peso y cinturón (opcional)'}
+                          {showIbjjf
+                            ? (getAcademyDiscipline(academy?.slug).usesIBJJF ? 'Ocultar datos de categoría IBJJF' : 'Ocultar datos de categoría')
+                            : (getAcademyDiscipline(academy?.slug).usesBelts ? '+ Agregar peso y cinturón (opcional)' : '+ Agregar peso y categoría (opcional)')}
                         </button>
                       </div>
                     )}
@@ -357,12 +359,14 @@ export default function EventPublic({ slug, apiUrl }: Props) {
                             <option value="FEMALE">Femenino</option>
                           </select>
                         </label>
-                        <label>Cinturón{event.requireCategory ? ' *' : ''}
-                          <select value={form.belt} onChange={(e) => setForm({ ...form, belt: e.target.value as Belt })}>
-                            {BELTS.map((b) => <option key={b} value={b}>{b === 'WHITE' ? 'Blanco' : b === 'BLUE' ? 'Azul' : b === 'PURPLE' ? 'Morado' : b === 'BROWN' ? 'Marrón' : b === 'BLACK' ? 'Negro' : 'Gris'}</option>)}
-                          </select>
-                        </label>
-                        {(event.requireCategory || cat.ready) && (
+                        {getAcademyDiscipline(academy?.slug).usesBelts && (
+                          <label>Cinturón{event.requireCategory ? ' *' : ''}
+                            <select value={form.belt} onChange={(e) => setForm({ ...form, belt: e.target.value as Belt })}>
+                              {beltOrderForAcademy(academy?.slug).map((b) => <option key={b} value={b}>{BELT_LABELS[b] || b}</option>)}
+                            </select>
+                          </label>
+                        )}
+                        {getAcademyDiscipline(academy?.slug).usesIBJJF && (event.requireCategory || cat.ready) && (
                           <div className="span2" style={{ padding: '0.9rem 1rem', borderRadius: 14, background: cat.ready ? 'rgba(0,105,112,0.08)' : '#fafaf8', border: '1px solid rgba(22,22,22,0.08)' }}>
                             <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#006970', marginBottom: 6 }}>Tu categoría IBJJF</div>
                             <div style={{ fontWeight: 800, fontSize: 15 }}>{cat.fullCategoryString}</div>
@@ -373,6 +377,7 @@ export default function EventPublic({ slug, apiUrl }: Props) {
                   </>
                 )}
                 {(() => {
+                  const disc = getAcademyDiscipline(academy?.slug);
                   const missingFields: string[] = [];
                   if (!form.name.trim()) missingFields.push('Nombre y apellido');
                   if ((kind === 'spectator' || event.minimalFields) && form.documentId.replace(/[^0-9kK]/gi, '').length < 7) {
@@ -383,8 +388,12 @@ export default function EventPublic({ slug, apiUrl }: Props) {
                   }
                   if (event.minimalFields && kind !== 'spectator' && !form.phone.trim()) missingFields.push('Celular / WhatsApp');
                   if (!event.minimalFields && kind === 'guest' && !form.academy.trim()) missingFields.push('Academia de origen');
-                  if (!event.minimalFields && kind !== 'spectator' && Boolean(event.requireCategory) && !cat.ready) {
-                    missingFields.push('datos de categoría IBJJF');
+                  if (!event.minimalFields && kind !== 'spectator' && Boolean(event.requireCategory)) {
+                    if (disc.usesIBJJF && !cat.ready) {
+                      missingFields.push('datos de categoría IBJJF');
+                    } else if (!disc.usesIBJJF && (!form.birthDate || !form.weight || !form.gender)) {
+                      missingFields.push('datos de categoría (fecha de nacimiento, peso y género)');
+                    }
                   }
                   const isFormIncomplete = missingFields.length > 0;
                   const isPaidAction = kind === 'spectator' ? (event.ticketPrice || 0) > 0 : event.paid;

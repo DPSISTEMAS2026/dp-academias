@@ -11,14 +11,17 @@ import {
   slugify,
 } from './data/events';
 import { DEMO_LOCK, demoAlert } from './demo';
+import { getAcademyDiscipline } from './data/academyDiscipline';
 import { uploadAcademyFile } from './uploadAcademyImage';
 import './EventsPanel.css';
 
 type Props = {
   apiUrl: string;
+  academySlug?: string;
 };
 
-export default function EventsPanel({ apiUrl }: Props) {
+export default function EventsPanel({ apiUrl, academySlug }: Props) {
+  const discipline = getAcademyDiscipline(academySlug);
   const [events, setEvents] = useState<AcademyEvent[]>([]);
   const [selectedId, setSelectedId] = useState<string>('');
   const [draft, setDraft] = useState<AcademyEvent>(emptyEvent());
@@ -231,10 +234,17 @@ export default function EventsPanel({ apiUrl }: Props) {
                   <option value="0">Gratis</option>
                 </select>
               </label>
-              <label className="span-all">Categoría de competencia (peso, cinturón, edad)
+              <label className="span-all">
+                {discipline.usesBelts
+                  ? 'Categoría de competencia (peso, cinturón, edad)'
+                  : 'Categoría de competencia (peso, edad, género)'}
                 <select value={draft.requireCategory ? '1' : '0'} onChange={(e) => setField('requireCategory', e.target.value === '1')}>
                   <option value="0">Opcional (seminarios, clínicas o eventos abiertos)</option>
-                  <option value="1">Obligatoria (torneos y competencias por categoría IBJJF)</option>
+                  <option value="1">
+                    {discipline.usesIBJJF
+                      ? 'Obligatoria (torneos y competencias por categoría IBJJF)'
+                      : 'Obligatoria (torneos y competencias por peso y edad)'}
+                  </option>
                 </select>
               </label>
             </div>

@@ -11,6 +11,7 @@ const NorthsideLazy = lazy(() => import('./northsidefightclub/NorthsideSite'));
 const RanasLazy = lazy(() => import('./ranasjiujitsu/RanasSite'));
 const NavarreteLazy = lazy(() => import('./boxingclubnavarrete/NavarreteSite'));
 const KodomoLazy = lazy(() => import('./kodomosensei/KodomoSite'));
+const LaSerenaLazy = lazy(() => import('./escueladeboxeolaserena/LaSerenaSite'));
 
 /**
  * Registro de sitios web personalizados por academia.
@@ -25,6 +26,9 @@ const ACADEMY_SITES: Record<string, ComponentType<AcademySiteProps>> = {
   navarrete: NavarreteLazy,
   kodomosensei: KodomoLazy,
   kodomo: KodomoLazy,
+  escueladeboxeolaserena: LaSerenaLazy,
+  laserena: LaSerenaLazy,
+  boxeolaserena: LaSerenaLazy,
 };
 
 export function getCustomAcademySite(slug?: string | null): ComponentType<AcademySiteProps> | null {

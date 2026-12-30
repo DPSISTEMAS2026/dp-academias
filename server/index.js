@@ -228,6 +228,7 @@ function mapMaterialProgress(row) {
 function normalizeFicha(raw) {
     const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
     return {
+        ...src,
         tutorName: src.tutorName || '',
         tutorEmail: src.tutorEmail || '',
         tutorPhone: src.tutorPhone || '',
@@ -238,6 +239,14 @@ function normalizeFicha(raw) {
         allergies: src.allergies || '',
         discipline: src.discipline || '',
         ...(typeof src.enrollmentPaid === 'boolean' ? { enrollmentPaid: src.enrollmentPaid } : {}),
+        ...(typeof src.validUntil === 'string' && src.validUntil ? { validUntil: src.validUntil } : {}),
+        ...(typeof src.discountCategory === 'string' && src.discountCategory ? { discountCategory: src.discountCategory } : {}),
+        ...(src.discountPercent !== undefined && src.discountPercent !== null && src.discountPercent !== '' ? { discountPercent: Number(src.discountPercent) } : {}),
+        ...(src.discountFixed !== undefined && src.discountFixed !== null && src.discountFixed !== '' ? { discountFixed: Number(src.discountFixed) } : {}),
+        ...(src.discountBaseFee !== undefined && src.discountBaseFee !== null && src.discountBaseFee !== '' ? { discountBaseFee: Number(src.discountBaseFee) } : {}),
+        ...(src.pendingPromo && typeof src.pendingPromo === 'object' ? { pendingPromo: src.pendingPromo } : {}),
+        ...(src.activePromo && typeof src.activePromo === 'object' ? { activePromo: src.activePromo } : {}),
+        ...(src.appliedPromo && typeof src.appliedPromo === 'object' ? { appliedPromo: src.appliedPromo } : {}),
     };
 }
 
@@ -2271,7 +2280,9 @@ app.put('/api/students/:id', async (req, res) => {
                 gender: finalGender
             });
         }
-        const persistedFicha = incomingFicha || pickFicha({ ficha: currentSt?.ficha, history: currentSt?.history });
+        const existingFicha = pickFicha({ ficha: currentSt?.ficha, history: currentSt?.history });
+        const persistedFicha = incomingFicha ? normalizeFicha({ ...existingFicha, ...incomingFicha }) : existingFicha;
+        if (incomingFicha) updateData.ficha = persistedFicha;
         currentHist.push({ _ficha: true, ...persistedFicha });
         const persistedProgress = incomingProgress || pickProgress({ progress: currentSt?.progress, history: currentSt?.history });
         if (persistedProgress) currentHist.push({ _progress: true, ...persistedProgress });
@@ -2279,17 +2290,47 @@ app.put('/api/students/:id', async (req, res) => {
 
         // Opción A (Kodomo Sensei): al confirmar pago manual (o pasar a isPaid=true),
         // asigna ambos bloques (Martes y Jueves) y calcula vigencia 60d/2 meses si es plan verano.
+        // Además, si el alumno tiene una promoción multi-mes pendiente (ej. 3x2), calcula validUntil automáticamente.
         if (updateData.ispaid === true && currentSt?.ispaid !== true) {
             const payDateForCycle = updateData.lastpaymentdate || chileDateStr();
+            const pendingPromo = persistedFicha?.pendingPromo;
+            if (pendingPromo && Number(pendingPromo.benefitMonths) >= 1) {
+                const promoValidUntil = computePromoValidUntil(payDateForCycle, pendingPromo.benefitMonths);
+                const nextFichaWithPromo = {
+                    ...persistedFicha,
+                    validUntil: promoValidUntil,
+                    activePromo: {
+                        ...pendingPromo,
+                        status: 'active',
+                        paidAt: payDateForCycle,
+                        validUntil: promoValidUntil,
+                    },
+                };
+                delete nextFichaWithPromo.pendingPromo;
+                updateData.ficha = nextFichaWithPromo;
+                updateData.lastpaymentmonth = promoValidUntil.slice(0, 7);
+                updateData.history = updateData.history.map((h) => (h && h._ficha ? { _ficha: true, ...nextFichaWithPromo } : h));
+                if (pendingPromo.promoId) {
+                    supabase
+                        .from('promotion_redemptions')
+                        .update({ status: 'paid', valid_until: promoValidUntil })
+                        .eq('academia_id', academiaId)
+                        .eq('promotion_id', Number(pendingPromo.promoId))
+                        .eq('student_id', String(req.params.id))
+                        .eq('status', 'registered')
+                        .then(() => {})
+                        .catch(() => {});
+                }
+            }
             const mergedSt = {
                 ...currentSt,
                 plan: updateData.plan !== undefined ? updateData.plan : currentSt?.plan,
                 birthdate: updateData.birthdate !== undefined ? updateData.birthdate : currentSt?.birthdate,
-                ficha: persistedFicha,
+                ficha: updateData.ficha || persistedFicha,
                 scheduledclasses: updateData.scheduledclasses !== undefined ? updateData.scheduledclasses : currentSt?.scheduledclasses,
             };
             const paidFields = await buildKodomoPaidFields(academiaId, mergedSt, payDateForCycle);
-            if (paidFields.lastpaymentmonth) updateData.lastpaymentmonth = paidFields.lastpaymentmonth;
+            if (paidFields.lastpaymentmonth && !pendingPromo) updateData.lastpaymentmonth = paidFields.lastpaymentmonth;
             if (paidFields.scheduledclasses) updateData.scheduledclasses = paidFields.scheduledclasses;
         } else if (updateData.ispaid === false && currentSt?.ispaid === true) {
             const { data: acCheck } = await supabase.from('academias').select('slug').eq('id', academiaId).maybeSingle();
@@ -2666,6 +2707,31 @@ async function applyConfirmedMpPaymentToStudent({ student, academiaId, acSlug = 
         delete nextFicha.validUntil;
     }
 
+    let promoValidUntil = null;
+    if (nextFicha.pendingPromo && Number(nextFicha.pendingPromo.benefitMonths) >= 1) {
+        const pp = nextFicha.pendingPromo;
+        promoValidUntil = computePromoValidUntil(cleanPayDate, pp.benefitMonths);
+        nextFicha.validUntil = promoValidUntil;
+        nextFicha.activePromo = {
+            ...pp,
+            status: 'active',
+            paidAt: cleanPayDate,
+            validUntil: promoValidUntil,
+        };
+        delete nextFicha.pendingPromo;
+        if (pp.promoId) {
+            supabase
+                .from('promotion_redemptions')
+                .update({ status: 'paid', valid_until: promoValidUntil })
+                .eq('academia_id', Number(academiaId))
+                .eq('promotion_id', Number(pp.promoId))
+                .eq('student_id', String(student.id))
+                .eq('status', 'registered')
+                .then(() => {})
+                .catch(() => {});
+        }
+    }
+
     const paidExtra = await buildKodomoPaidFields(academiaId, { ...student, ficha: nextFicha }, cleanPayDate);
     const latestDate = latestCompletedPaymentDate(history) || cleanPayDate;
     const prevDate = typeof student.lastpaymentdate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(student.lastpaymentdate)
@@ -2673,7 +2739,9 @@ async function applyConfirmedMpPaymentToStudent({ student, academiaId, acSlug = 
         : null;
     const bestDate = (!prevDate || latestDate >= prevDate) ? latestDate : prevDate;
 
-    const computedMonth = paidExtra.lastpaymentmonth || bestDate.slice(0, 7);
+    const computedMonth = promoValidUntil
+        ? promoValidUntil.slice(0, 7)
+        : (paidExtra.lastpaymentmonth || bestDate.slice(0, 7));
     const prevMonth = typeof student.lastpaymentmonth === 'string' && /^\d{4}-\d{2}/.test(student.lastpaymentmonth)
         ? student.lastpaymentmonth.slice(0, 7)
         : null;
@@ -2806,7 +2874,17 @@ app.post('/api/checkout', async (req, res) => {
                 && rec.history.some((h) => h && !h._ficha && !h._progress && !h._competition_info && Number(h.amount) > 0);
             return rec.ficha?.enrollmentPaid === false && !hasPaidBefore;
         };
+        const pendingPromoFor = (sid) => {
+            const rec = ownedById.get(String(sid));
+            const pp = rec?.ficha?.pendingPromo;
+            if (!rec || rec.ispaid === true || !pp || Number(pp.totalCharge) <= 0) return null;
+            return pp;
+        };
         const checkoutItemTitle = (sid, name, extraEnroll) => {
+            const pp = pendingPromoFor(sid);
+            if (pp) {
+                return `${pp.title || `Promo ${pp.benefitMonths}x${pp.payMonths}`} (${pp.benefitMonths} meses) ${brand.name} - ${name}`;
+            }
             if (extraEnroll > 0) return `Mensualidad + Inscripción única ${brand.name} - ${name}`;
             if (isKodomoCheckout) {
                 const rec = ownedById.get(String(sid));
@@ -2819,8 +2897,9 @@ app.post('/api/checkout', async (req, res) => {
 
         // If applySurcharge, inflate each item's price to cover MP commission
         const items = isGroup ? students.map(s => {
+            const pp = pendingPromoFor(s.id);
             const extraEnroll = needsEnrollmentFor(s.id) ? NORTHSIDE_ENROLLMENT_FEE : 0;
-            const base = Number(s.monthlyFee || s.monthlyfee || (amount / students.length)) + extraEnroll;
+            const base = (pp ? Number(pp.totalCharge) : Number(s.monthlyFee || s.monthlyfee || (amount / students.length))) + extraEnroll;
             const price = applySurcharge ? calculateSurcharge(base).chargeAmount : base;
             return {
                 id: s.id,
@@ -2830,8 +2909,9 @@ app.post('/api/checkout', async (req, res) => {
                 unit_price: price
             };
         }) : (() => {
+            const pp = pendingPromoFor(student.id);
             const extraEnroll = needsEnrollmentFor(student.id) ? NORTHSIDE_ENROLLMENT_FEE : 0;
-            const base = Number(amount) + extraEnroll;
+            const base = (pp ? Number(pp.totalCharge) : Number(amount)) + extraEnroll;
             return [
                 {
                     id: student.id,
@@ -4795,6 +4875,120 @@ function isInviteOnlySignupAcademy(slug) {
     return s === 'escueladeboxeolaserena';
 }
 
+function normalizePromoCode(raw) {
+    return String(raw || '')
+        .trim()
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^A-Z0-9_-]+/g, '')
+        .slice(0, 32);
+}
+
+function computePromoValidUntil(payDateIso, benefitMonths) {
+    const months = Math.max(1, Number(benefitMonths) || 1);
+    const base = DateTime.fromISO(String(payDateIso || '').slice(0, 10), { zone: 'America/Santiago' });
+    const dt = base.isValid ? base : DateTime.now().setZone('America/Santiago');
+    return dt.plus({ months }).toISODate();
+}
+
+function computePromoPricing(promo, regularMonthlyFee) {
+    const baseFee = Math.max(0, Math.round(Number(regularMonthlyFee) || 0));
+    if (promo?.promo_type === 'multimonth') {
+        const payMonths = Math.max(1, Number(promo.pay_months) || 2);
+        const benefitMonths = Math.max(payMonths, Number(promo.benefit_months) || 3);
+        const hasFixed = promo.fixed_total_price !== null && promo.fixed_total_price !== undefined && Number(promo.fixed_total_price) > 0;
+        const totalCharge = hasFixed ? Math.round(Number(promo.fixed_total_price)) : Math.round(baseFee * payMonths);
+        const regularTotal = Math.round(baseFee * benefitMonths);
+        const savings = Math.max(0, regularTotal - totalCharge);
+        const effectiveMonthly = Math.round(totalCharge / benefitMonths);
+        return {
+            kind: 'multimonth',
+            payMonths,
+            benefitMonths,
+            regularMonthlyFee: baseFee,
+            totalCharge,
+            regularTotal,
+            savings,
+            effectiveMonthly,
+        };
+    }
+    const mode = promo?.discount_mode === 'fixed' ? 'fixed' : 'percent';
+    const rawVal = Math.max(0, Number(promo?.discount_value) || 0);
+    const value = mode === 'percent' ? Math.min(100, rawVal) : rawVal;
+    const discountedMonthly = mode === 'fixed'
+        ? Math.max(0, Math.round(baseFee - value))
+        : Math.max(0, Math.round(baseFee * (1 - value / 100)));
+    const savings = Math.max(0, baseFee - discountedMonthly);
+    return {
+        kind: 'discount',
+        discountMode: mode,
+        discountValue: value,
+        regularMonthlyFee: baseFee,
+        discountedMonthly,
+        savings,
+        durationMonths: promo?.duration_months ? Number(promo.duration_months) : null,
+    };
+}
+
+async function lookupPromotionByCode(rawCode, academiaId) {
+    const code = normalizePromoCode(rawCode);
+    if (!code) return { valid: false, status: 'missing', row: null };
+    const { data, error } = await supabase
+        .from('academy_promotions')
+        .select('*')
+        .eq('academia_id', Number(academiaId))
+        .eq('code', code)
+        .maybeSingle();
+    if (error || !data) return { valid: false, status: 'invalid', row: null };
+    if (!data.is_active) return { valid: false, status: 'paused', row: data };
+    const now = Date.now();
+    if (data.starts_at && new Date(data.starts_at).getTime() > now) {
+        return { valid: false, status: 'scheduled', row: data };
+    }
+    if (data.ends_at && new Date(data.ends_at).getTime() < now) {
+        return { valid: false, status: 'expired', row: data };
+    }
+    if (data.max_uses !== null && data.max_uses !== undefined && Number(data.uses_count || 0) >= Number(data.max_uses)) {
+        return { valid: false, status: 'exhausted', row: data };
+    }
+    return { valid: true, status: 'valid', row: data };
+}
+
+function formatPublicPromotion(check, fees) {
+    const row = check?.row;
+    if (!row) {
+        return { valid: false, status: check?.status || 'invalid' };
+    }
+    const basePlanKey = row.plan_name || 'Plan Mensual Full';
+    const regularMonthlyFee = Number(fees?.adults?.[basePlanKey] ?? fees?.adults?.['Ilimitado'] ?? fees?.adults?.['2'] ?? 42000);
+    const pricing = computePromoPricing(row, regularMonthlyFee);
+    const remainingUses = row.max_uses != null ? Math.max(0, Number(row.max_uses) - Number(row.uses_count || 0)) : null;
+    return {
+        valid: Boolean(check.valid),
+        status: check.status,
+        id: row.id,
+        code: row.code,
+        title: row.title,
+        description: row.description || '',
+        promoType: row.promo_type,
+        planName: row.plan_name || '',
+        payMonths: row.pay_months || null,
+        benefitMonths: row.benefit_months || null,
+        fixedTotalPrice: row.fixed_total_price ?? null,
+        discountMode: row.discount_mode || null,
+        discountValue: row.discount_value ?? null,
+        durationMonths: row.duration_months || null,
+        categoryLabel: row.category_label || '',
+        startsAt: row.starts_at || null,
+        endsAt: row.ends_at || null,
+        maxUses: row.max_uses ?? null,
+        usesCount: Number(row.uses_count || 0),
+        remainingUses,
+        pricing,
+    };
+}
+
 async function lookupSignupInvite(token, academiaId) {
     const clean = String(token || '').trim();
     if (!clean) return { valid: false, status: 'missing', row: null };
@@ -4833,8 +5027,14 @@ app.get('/api/public/enrollment-info', async (req, res) => {
             : undefined;
         const inviteOnly = isInviteOnlySignupAcademy(academy.slug);
         const rawInvite = String(req.query.invite || '').trim();
+        const rawPromo = String(req.query.promo || '').trim();
         let invite = undefined;
-        if (inviteOnly || rawInvite) {
+        let promotion = undefined;
+        if (rawPromo) {
+            const pCheck = await lookupPromotionByCode(rawPromo, academy.id);
+            promotion = formatPublicPromotion(pCheck, fees);
+        }
+        if ((inviteOnly && !promotion?.valid) || rawInvite) {
             const check = await lookupSignupInvite(rawInvite, academy.id);
             invite = {
                 valid: check.valid,
@@ -4852,9 +5052,10 @@ app.get('/api/public/enrollment-info', async (req, res) => {
             fees,
             inviteOnly,
             ...(invite ? { invite } : {}),
+            ...(promotion ? { promotion } : {}),
             ...(groupQuotas ? { groupQuotas } : {}),
         };
-        if (inviteOnly || rawInvite) {
+        if (inviteOnly || rawInvite || rawPromo) {
             return res.set('Cache-Control', 'no-store').json(payload);
         }
         sendPublicJson(req, res, payload);
@@ -5005,6 +5206,414 @@ app.delete('/api/admin/signup-invites/:id', async (req, res) => {
     }
 });
 
+// ======================================
+// MÓDULO DE PROMOCIONES Y CONVENIOS (Multi-tenant)
+// ======================================
+
+function isAdminRole(role) {
+    return ['admin', 'admin_sede', 'superadmin'].includes(String(role || '').toLowerCase());
+}
+
+app.get('/api/admin/promotions', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        if (!isAdminRole(req.auth?.role)) {
+            return res.status(403).json({ error: 'Solo administradores pueden gestionar promociones.' });
+        }
+        const [{ data: promos, error: pErr }, { data: redemptions, error: rErr }] = await Promise.all([
+            supabase
+                .from('academy_promotions')
+                .select('*')
+                .eq('academia_id', academiaId)
+                .order('created_at', { ascending: false }),
+            supabase
+                .from('promotion_redemptions')
+                .select('*')
+                .eq('academia_id', academiaId)
+                .order('created_at', { ascending: false })
+                .limit(250),
+        ]);
+        if (pErr) throw pErr;
+        if (rErr) throw rErr;
+
+        const redByPromo = new Map();
+        for (const r of redemptions || []) {
+            const k = Number(r.promotion_id);
+            if (!redByPromo.has(k)) redByPromo.set(k, []);
+            redByPromo.get(k).push(r);
+        }
+
+        const enriched = (promos || []).map((p) => {
+            const list = redByPromo.get(Number(p.id)) || [];
+            const paidList = list.filter((x) => x.status === 'paid');
+            const totalRevenue = paidList.reduce((acc, x) => acc + (Number(x.promo_price) || 0), 0);
+            return {
+                ...p,
+                redemptions: list.slice(0, 40),
+                stats: {
+                    totalRedemptions: Math.max(Number(p.uses_count || 0), list.length),
+                    paidCount: paidList.length,
+                    registeredCount: list.filter((x) => x.status === 'registered').length,
+                    totalRevenue,
+                },
+            };
+        });
+
+        res.json({ promotions: enriched });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/admin/promotions', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        if (!isAdminRole(req.auth?.role)) {
+            return res.status(403).json({ error: 'Solo administradores pueden crear promociones.' });
+        }
+        const b = req.body || {};
+        const title = String(b.title || '').trim().slice(0, 120);
+        const promoType = b.promo_type === 'multimonth' ? 'multimonth' : 'discount';
+        const rawCode = normalizePromoCode(b.code || title);
+        const code = rawCode || `PROMO${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+
+        if (!title) return res.status(400).json({ error: 'Ingresa un nombre para la promoción o convenio.' });
+
+        const sedeId = await resolveSedeForAcademy(req, academiaId);
+        const payload = {
+            academia_id: academiaId,
+            sede_id: sedeId || null,
+            code,
+            title,
+            description: String(b.description || '').trim().slice(0, 400) || null,
+            promo_type: promoType,
+            plan_name: String(b.plan_name || '').trim().slice(0, 80) || null,
+            pay_months: promoType === 'multimonth' ? Math.max(1, Number(b.pay_months) || 2) : null,
+            benefit_months: promoType === 'multimonth' ? Math.max(1, Number(b.benefit_months) || 3) : null,
+            fixed_total_price: promoType === 'multimonth' && b.fixed_total_price !== '' && b.fixed_total_price != null && Number(b.fixed_total_price) > 0
+                ? Math.round(Number(b.fixed_total_price))
+                : null,
+            discount_mode: promoType === 'discount' ? (b.discount_mode === 'fixed' ? 'fixed' : 'percent') : null,
+            discount_value: promoType === 'discount' ? Math.max(0, Math.round(Number(b.discount_value) || 0)) : null,
+            duration_months: promoType === 'discount' && b.duration_months !== '' && b.duration_months != null && Number(b.duration_months) > 0
+                ? Math.max(1, Math.round(Number(b.duration_months)))
+                : null,
+            category_label: String(b.category_label || '').trim().slice(0, 80) || (promoType === 'discount' ? title : null),
+            starts_at: b.starts_at ? new Date(b.starts_at).toISOString() : null,
+            ends_at: b.ends_at ? new Date(b.ends_at).toISOString() : null,
+            max_uses: b.max_uses !== '' && b.max_uses != null && Number(b.max_uses) > 0 ? Math.round(Number(b.max_uses)) : null,
+            is_active: b.is_active !== false,
+            created_by: req.auth?.email || 'admin',
+            updated_at: new Date().toISOString(),
+        };
+
+        if (promoType === 'multimonth' && payload.benefit_months < payload.pay_months) {
+            return res.status(400).json({ error: 'Los meses que entrena deben ser iguales o mayores a los meses que paga.' });
+        }
+        if (promoType === 'discount' && payload.discount_mode === 'percent' && payload.discount_value > 100) {
+            return res.status(400).json({ error: 'El porcentaje de descuento no puede superar 100%.' });
+        }
+
+        const { data: inserted, error } = await supabase
+            .from('academy_promotions')
+            .insert(payload)
+            .select('*')
+            .single();
+        if (error) {
+            if (error.code === '23505') {
+                return res.status(409).json({ error: `Ya existe una promoción con el código "${code}". Elige otro código.` });
+            }
+            throw error;
+        }
+
+        // Si es convenio con categoría nueva, añadirla automáticamente a las categorías de descuento de la sede
+        if (promoType === 'discount' && payload.category_label && sedeId) {
+            try {
+                const { data: catRow } = await supabase
+                    .from('news')
+                    .select('body')
+                    .eq('title', 'SYSTEM_DISCOUNT_CATEGORIES')
+                    .eq('academia_id', academiaId)
+                    .eq('sede_id', sedeId)
+                    .maybeSingle();
+                const currentCats = catRow?.body ? JSON.parse(catRow.body) : ['Convenio Bomberos', 'Profesor', 'Becados'];
+                if (Array.isArray(currentCats) && !currentCats.includes(payload.category_label)) {
+                    await saveSystemNews('SYSTEM_DISCOUNT_CATEGORIES', academiaId, sedeId, [...currentCats, payload.category_label]);
+                }
+            } catch { /* noop */ }
+        }
+
+        res.status(201).json({
+            promotion: {
+                ...inserted,
+                redemptions: [],
+                stats: { totalRedemptions: 0, paidCount: 0, registeredCount: 0, totalRevenue: 0 },
+            },
+        });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.put('/api/admin/promotions/:id', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        if (!isAdminRole(req.auth?.role)) {
+            return res.status(403).json({ error: 'Solo administradores pueden editar promociones.' });
+        }
+        const idNum = Number(req.params.id);
+        if (!Number.isFinite(idNum)) return res.status(400).json({ error: 'ID inválido.' });
+
+        const { data: existing } = await supabase
+            .from('academy_promotions')
+            .select('*')
+            .eq('id', idNum)
+            .eq('academia_id', academiaId)
+            .maybeSingle();
+        if (!existing) return res.status(404).json({ error: 'Promoción no encontrada.' });
+
+        const b = req.body || {};
+        const patch = { updated_at: new Date().toISOString() };
+        if (b.title !== undefined) patch.title = String(b.title || '').trim().slice(0, 120) || existing.title;
+        if (b.code !== undefined) {
+            const norm = normalizePromoCode(b.code);
+            if (!norm) return res.status(400).json({ error: 'El código de promoción no puede estar vacío.' });
+            patch.code = norm;
+        }
+        if (b.description !== undefined) patch.description = String(b.description || '').trim().slice(0, 400) || null;
+        if (b.promo_type !== undefined) patch.promo_type = b.promo_type === 'multimonth' ? 'multimonth' : 'discount';
+        const effectiveType = patch.promo_type || existing.promo_type;
+        if (b.plan_name !== undefined) patch.plan_name = String(b.plan_name || '').trim().slice(0, 80) || null;
+        if (b.pay_months !== undefined) patch.pay_months = effectiveType === 'multimonth' ? Math.max(1, Number(b.pay_months) || 2) : null;
+        if (b.benefit_months !== undefined) patch.benefit_months = effectiveType === 'multimonth' ? Math.max(1, Number(b.benefit_months) || 3) : null;
+        if (b.fixed_total_price !== undefined) {
+            patch.fixed_total_price = effectiveType === 'multimonth' && b.fixed_total_price !== '' && b.fixed_total_price != null && Number(b.fixed_total_price) > 0
+                ? Math.round(Number(b.fixed_total_price))
+                : null;
+        }
+        if (b.discount_mode !== undefined) patch.discount_mode = effectiveType === 'discount' ? (b.discount_mode === 'fixed' ? 'fixed' : 'percent') : null;
+        if (b.discount_value !== undefined) patch.discount_value = effectiveType === 'discount' ? Math.max(0, Math.round(Number(b.discount_value) || 0)) : null;
+        if (b.duration_months !== undefined) {
+            patch.duration_months = effectiveType === 'discount' && b.duration_months !== '' && b.duration_months != null && Number(b.duration_months) > 0
+                ? Math.max(1, Math.round(Number(b.duration_months)))
+                : null;
+        }
+        if (b.category_label !== undefined) patch.category_label = String(b.category_label || '').trim().slice(0, 80) || null;
+        if (b.starts_at !== undefined) patch.starts_at = b.starts_at ? new Date(b.starts_at).toISOString() : null;
+        if (b.ends_at !== undefined) patch.ends_at = b.ends_at ? new Date(b.ends_at).toISOString() : null;
+        if (b.max_uses !== undefined) patch.max_uses = b.max_uses !== '' && b.max_uses != null && Number(b.max_uses) > 0 ? Math.round(Number(b.max_uses)) : null;
+        if (b.is_active !== undefined) patch.is_active = Boolean(b.is_active);
+
+        const { data: updated, error } = await supabase
+            .from('academy_promotions')
+            .update(patch)
+            .eq('id', idNum)
+            .eq('academia_id', academiaId)
+            .select('*')
+            .single();
+        if (error) {
+            if (error.code === '23505') {
+                return res.status(409).json({ error: `Ya existe otra promoción con el código "${patch.code}".` });
+            }
+            throw error;
+        }
+        res.json({ promotion: updated });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.delete('/api/admin/promotions/:id', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        if (!isAdminRole(req.auth?.role)) {
+            return res.status(403).json({ error: 'Solo administradores pueden eliminar promociones.' });
+        }
+        const idNum = Number(req.params.id);
+        if (!Number.isFinite(idNum)) return res.status(400).json({ error: 'ID inválido.' });
+        const { error } = await supabase
+            .from('academy_promotions')
+            .delete()
+            .eq('id', idNum)
+            .eq('academia_id', academiaId);
+        if (error) throw error;
+        res.json({ success: true });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/admin/promotions/:id/assign-student', async (req, res) => {
+    try {
+        const academiaId = academyIdOr401(req, res);
+        if (!academiaId) return;
+        if (!isAdminRole(req.auth?.role)) {
+            return res.status(403).json({ error: 'Solo administradores pueden asignar promociones.' });
+        }
+        const promoId = Number(req.params.id);
+        const { studentId, markPaidNow = false, paymentDate, customPlan } = req.body || {};
+        if (!Number.isFinite(promoId) || !studentId) {
+            return res.status(400).json({ error: 'Falta seleccionar la promoción y el alumno.' });
+        }
+
+        const [{ data: promo }, { data: student }] = await Promise.all([
+            supabase.from('academy_promotions').select('*').eq('id', promoId).eq('academia_id', academiaId).maybeSingle(),
+            supabase.from('students').select('*').eq('id', String(studentId)).eq('academia_id', academiaId).maybeSingle(),
+        ]);
+        if (!promo) return res.status(404).json({ error: 'Promoción no encontrada.' });
+        if (!student) return res.status(404).json({ error: 'Alumno no encontrado en esta academia.' });
+
+        const targetSedeId = student.sede_id || (await resolveSedeForAcademy(req, academiaId));
+        const fees = await loadFeesForSede(academiaId, targetSedeId);
+        const planKey = String(customPlan || promo.plan_name || student.plan || 'Plan Mensual Full').trim();
+        const age = student.birthdate ? ageFromBirth(student.birthdate) : null;
+        const feeGroup = age !== null && age < 18 ? fees.kids : fees.adults;
+        const regularMonthlyFee = Number(
+            feeGroup?.[planKey]
+            ?? fees.adults?.[planKey]
+            ?? student.ficha?.discountBaseFee
+            ?? student.monthlyfee
+            ?? 42000
+        );
+        const pricing = computePromoPricing(promo, regularMonthlyFee);
+
+        const baseFicha = pickFicha(student);
+        let nextFicha = { ...baseFicha };
+        let historyClean = stripMetaHistory(student.history);
+        const existingComp = Array.isArray(student.history) ? student.history.find((h) => h && h._competition_info) : null;
+        const existingProgress = pickProgress(student);
+
+        const updatePayload = {};
+        let redemptionStatus = 'registered';
+        let redemptionPrice = 0;
+        let redemptionValidUntil = null;
+        const payDateIso = toChileDateString(paymentDate || chileDateStr());
+
+        if (promo.promo_type === 'multimonth') {
+            redemptionPrice = pricing.totalCharge;
+            updatePayload.plan = planKey;
+            updatePayload.monthlyfee = regularMonthlyFee;
+            const promoMeta = {
+                promoId: promo.id,
+                code: promo.code,
+                title: promo.title,
+                payMonths: pricing.payMonths,
+                benefitMonths: pricing.benefitMonths,
+                totalCharge: pricing.totalCharge,
+                regularMonthlyFee,
+                regularTotal: pricing.regularTotal,
+                savings: pricing.savings,
+                planName: planKey,
+                appliedAt: new Date().toISOString(),
+            };
+            if (markPaidNow) {
+                redemptionStatus = 'paid';
+                redemptionValidUntil = computePromoValidUntil(payDateIso, pricing.benefitMonths);
+                nextFicha = {
+                    ...nextFicha,
+                    validUntil: redemptionValidUntil,
+                    activePromo: { ...promoMeta, status: 'active', paidAt: payDateIso, validUntil: redemptionValidUntil },
+                };
+                delete nextFicha.pendingPromo;
+                const actor = crypto.createHash('sha256').update(academiaId + ':' + String(req.auth?.email || 'admin').trim().toLowerCase()).digest('hex');
+                historyClean = [
+                    ...historyClean,
+                    {
+                        date: payDateIso,
+                        amount: pricing.totalCharge,
+                        status: 'Completado',
+                        method: `Manual · ${promo.title}`,
+                        transaction_id: `PROMO_${promo.code}_${crypto.randomUUID().slice(0, 8)}`,
+                        recorded_by_admin_ref: actor,
+                        recorded_at: new Date().toISOString(),
+                    },
+                ];
+                updatePayload.ispaid = true;
+                updatePayload.lastpaymentdate = payDateIso;
+                updatePayload.lastpaymentmonth = redemptionValidUntil.slice(0, 7);
+            } else {
+                nextFicha = {
+                    ...nextFicha,
+                    pendingPromo: promoMeta,
+                };
+            }
+        } else {
+            redemptionStatus = student.ispaid ? 'paid' : 'registered';
+            redemptionPrice = pricing.discountedMonthly;
+            updatePayload.plan = planKey;
+            updatePayload.monthlyfee = pricing.discountedMonthly;
+            nextFicha = {
+                ...nextFicha,
+                discountCategory: promo.category_label || promo.title,
+                discountBaseFee: regularMonthlyFee,
+                ...(pricing.discountMode === 'percent' ? { discountPercent: pricing.discountValue } : { discountFixed: pricing.discountValue }),
+                appliedPromo: {
+                    promoId: promo.id,
+                    code: promo.code,
+                    title: promo.title,
+                    categoryLabel: promo.category_label || promo.title,
+                    discountMode: pricing.discountMode,
+                    discountValue: pricing.discountValue,
+                    durationMonths: pricing.durationMonths,
+                    regularMonthlyFee,
+                    discountedMonthly: pricing.discountedMonthly,
+                    appliedAt: new Date().toISOString(),
+                },
+            };
+        }
+
+        const nextHistory = [...historyClean];
+        if (existingComp) nextHistory.push(existingComp);
+        nextHistory.push({ _ficha: true, ...nextFicha });
+        if (existingProgress) nextHistory.push({ _progress: true, ...existingProgress });
+        updatePayload.ficha = nextFicha;
+        updatePayload.history = nextHistory;
+
+        const { data: updatedStudent, error: upErr } = await supabase
+            .from('students')
+            .update(updatePayload)
+            .eq('id', student.id)
+            .eq('academia_id', academiaId)
+            .select(STUDENT_LIST_COLS)
+            .single();
+        if (upErr) throw upErr;
+
+        await Promise.all([
+            supabase.from('promotion_redemptions').insert({
+                promotion_id: promo.id,
+                academia_id: academiaId,
+                student_id: String(student.id),
+                student_name: student.name,
+                student_email: student.email,
+                plan_name: planKey,
+                regular_price: promo.promo_type === 'multimonth' ? pricing.regularTotal : regularMonthlyFee,
+                promo_price: redemptionPrice,
+                status: redemptionStatus,
+                source: 'admin_assign',
+                valid_until: redemptionValidUntil,
+            }),
+            supabase
+                .from('academy_promotions')
+                .update({ uses_count: Number(promo.uses_count || 0) + 1, updated_at: new Date().toISOString() })
+                .eq('id', promo.id)
+                .eq('academia_id', academiaId),
+        ]);
+
+        res.json({
+            success: true,
+            student: formatStudent(updatedStudent),
+            validUntil: redemptionValidUntil,
+            pricing,
+        });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
 // Auto-registro público de perfil de alumno en su academia (/registro)
 app.post('/api/public/students/register', async (req, res) => {
     try {
@@ -5020,14 +5629,34 @@ app.post('/api/public/students/register', async (req, res) => {
         const b = req.body || {};
 
         let consumedInviteId = null;
+        let activePromoRow = null;
+        const rawPromoCode = String(b.promoCode || '').trim();
+        let promoCheck = null;
+        if (rawPromoCode) {
+            promoCheck = await lookupPromotionByCode(rawPromoCode, academiaId);
+            if (!promoCheck.valid) {
+                const pMsg = promoCheck.status === 'exhausted'
+                    ? 'Esta promoción ya completó todos sus cupos disponibles.'
+                    : promoCheck.status === 'expired'
+                        ? 'Esta promoción ya finalizó su vigencia.'
+                        : promoCheck.status === 'paused'
+                            ? 'Esta promoción se encuentra pausada temporalmente.'
+                            : promoCheck.status === 'scheduled'
+                                ? 'Esta promoción aún no ha comenzado.'
+                                : 'El enlace de promoción no es válido para esta academia.';
+                return res.status(403).json({ error: pMsg });
+            }
+            activePromoRow = promoCheck.row;
+        }
+
         if (isInviteOnlySignupAcademy(academy.slug) || String(b.inviteToken || '').trim()) {
             const inviteCheck = await lookupSignupInvite(b.inviteToken, academiaId);
-            if (isInviteOnlySignupAcademy(academy.slug) && !inviteCheck.valid) {
+            if (isInviteOnlySignupAcademy(academy.slug) && !inviteCheck.valid && !activePromoRow) {
                 const msg = inviteCheck.status === 'used'
                     ? 'Esta invitación ya fue utilizada. Si ya creaste tu perfil, ingresa al portal.'
                     : inviteCheck.status === 'expired'
                         ? 'Esta invitación expiró. Solicita una nueva invitación a la entrenadora.'
-                        : 'El registro en esta academia requiere una invitación individual enviada por la administración.';
+                        : 'El registro en esta academia requiere una invitación individual o un enlace de promoción vigente.';
                 return res.status(403).json({ error: msg });
             }
             if (inviteCheck.valid && inviteCheck.row?.id) {
@@ -5125,13 +5754,20 @@ app.post('/api/public/students/register', async (req, res) => {
         }
 
         const fees = await loadFeesForSede(academiaId, targetSedeId);
-        const planKey = isStrictNorthside ? strictDiscipline : String(b.plan || 'Mensualidad').trim();
+        const planKey = isStrictNorthside
+            ? strictDiscipline
+            : String((activePromoRow?.plan_name || b.plan || 'Mensualidad')).trim();
         const feeGroup = age !== null && age < 18 ? fees.kids : fees.adults;
         const defaultSingleFee = Number(feeGroup?.['Ilimitado'] ?? feeGroup?.['2'] ?? fees.adults?.['Ilimitado'] ?? 35000);
         const bothPromoFee = Number(feeGroup?.['BJJ + MMA'] ?? fees.adults?.['BJJ + MMA'] ?? 60000);
-        const monthlyFee = isStrictNorthside
+        const baseMonthlyFee = isStrictNorthside
             ? (strictDiscipline === 'BJJ + MMA' ? bothPromoFee : defaultSingleFee)
             : Number(feeGroup?.[planKey] ?? fees.adults?.[planKey] ?? defaultSingleFee);
+
+        const promoPricing = activePromoRow ? computePromoPricing(activePromoRow, baseMonthlyFee) : null;
+        const monthlyFee = (activePromoRow && activePromoRow.promo_type === 'discount' && promoPricing)
+            ? promoPricing.discountedMonthly
+            : baseMonthlyFee;
 
         const allowedBelts = new Set(['WHITE', 'YELLOW', 'ORANGE', 'GREEN', 'GRAY', 'BLUE', 'PURPLE', 'BROWN', 'BLACK']);
         const belt = allowedBelts.has(String(b.belt || '').toUpperCase()) ? String(b.belt).toUpperCase() : 'WHITE';
@@ -5170,6 +5806,46 @@ app.post('/api/public/students/register', async (req, res) => {
         }
 
         const newId = await nextStudentIdForAcademy(academiaId);
+        const promoFichaExtra = (() => {
+            if (!activePromoRow || !promoPricing) return {};
+            if (activePromoRow.promo_type === 'multimonth') {
+                return {
+                    pendingPromo: {
+                        promoId: activePromoRow.id,
+                        code: activePromoRow.code,
+                        title: activePromoRow.title,
+                        payMonths: promoPricing.payMonths,
+                        benefitMonths: promoPricing.benefitMonths,
+                        totalCharge: promoPricing.totalCharge,
+                        regularMonthlyFee: baseMonthlyFee,
+                        regularTotal: promoPricing.regularTotal,
+                        savings: promoPricing.savings,
+                        planName: planKey,
+                        appliedAt: new Date().toISOString(),
+                    },
+                };
+            }
+            return {
+                discountCategory: activePromoRow.category_label || activePromoRow.title,
+                discountBaseFee: baseMonthlyFee,
+                ...(promoPricing.discountMode === 'percent'
+                    ? { discountPercent: promoPricing.discountValue }
+                    : { discountFixed: promoPricing.discountValue }),
+                appliedPromo: {
+                    promoId: activePromoRow.id,
+                    code: activePromoRow.code,
+                    title: activePromoRow.title,
+                    categoryLabel: activePromoRow.category_label || activePromoRow.title,
+                    discountMode: promoPricing.discountMode,
+                    discountValue: promoPricing.discountValue,
+                    durationMonths: promoPricing.durationMonths,
+                    regularMonthlyFee: baseMonthlyFee,
+                    discountedMonthly: promoPricing.discountedMonthly,
+                    appliedAt: new Date().toISOString(),
+                },
+            };
+        })();
+
         const ficha = normalizeFicha({
             tutorName: b.tutorName,
             tutorEmail: b.tutorEmail,
@@ -5180,6 +5856,7 @@ app.post('/api/public/students/register', async (req, res) => {
             emergencyRelation: b.emergencyRelation,
             allergies: b.allergies,
             discipline: isStrictNorthside ? strictDiscipline : b.discipline,
+            ...promoFichaExtra,
         });
 
         const todayIso = new Date().toISOString().slice(0, 10);
@@ -5242,6 +5919,28 @@ app.post('/api/public/students/register', async (req, res) => {
                 .eq('id', consumedInviteId)
                 .eq('academia_id', academiaId)
                 .is('used_at', null);
+        }
+
+        if (activePromoRow && promoPricing) {
+            await Promise.all([
+                supabase.from('promotion_redemptions').insert({
+                    promotion_id: activePromoRow.id,
+                    academia_id: academiaId,
+                    student_id: newId,
+                    student_name: name,
+                    student_email: email,
+                    plan_name: planKey,
+                    regular_price: activePromoRow.promo_type === 'multimonth' ? promoPricing.regularTotal : baseMonthlyFee,
+                    promo_price: activePromoRow.promo_type === 'multimonth' ? promoPricing.totalCharge : promoPricing.discountedMonthly,
+                    status: 'registered',
+                    source: 'signup_link',
+                }),
+                supabase
+                    .from('academy_promotions')
+                    .update({ uses_count: Number(activePromoRow.uses_count || 0) + 1, updated_at: new Date().toISOString() })
+                    .eq('id', activePromoRow.id)
+                    .eq('academia_id', academiaId),
+            ]);
         }
 
         const createdStudents = [formatStudent(inserted || newStudent)];

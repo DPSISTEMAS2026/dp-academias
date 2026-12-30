@@ -301,6 +301,19 @@ export default function StudentFile({
               <span>{draft.discipline || discipline.defaultDiscipline}</span>
               {discipline.usesBelts && <span>{beltLabels[draft.belt] || draft.belt}</span>}
               {sedeName && <span>{sedeName}</span>}
+              {(() => {
+                const promoName = draft.ficha?.activePromo?.title
+                  || draft.ficha?.pendingPromo?.title
+                  || draft.ficha?.appliedPromo?.categoryLabel
+                  || (String(draft.ficha?.crossheroPlan || '').toLowerCase().includes('promo') ? draft.ficha?.crossheroPlan : '');
+                const vu = draft.ficha?.validUntil ? formatDate(draft.ficha.validUntil) : '';
+                if (!promoName && !vu) return null;
+                return (
+                  <span style={{ background: 'var(--logo-green-soft, rgba(0,105,112,0.14))', color: 'var(--logo-green)', fontWeight: 800 }}>
+                    {promoName ? `${promoName}${vu ? ` · Hasta ${vu}` : ''}` : `Vigente hasta ${vu}`}
+                  </span>
+                );
+              })()}
             </div>
             {age !== null && (
               <p className="sf-meta">
@@ -464,7 +477,10 @@ export default function StudentFile({
                     return `${baseLabel}${discTag} · ${formatCLP(draft.monthlyFee || 0)}`;
                   })()}
                 </p>
-                <p>Último pago: {formatDate(draft.lastPaymentDate)}</p>
+                <p>
+                  Último pago: {formatDate(draft.lastPaymentDate)}
+                  {draft.ficha?.validUntil ? ` · Vigente hasta: ${formatDate(draft.ficha.validUntil)}` : ''}
+                </p>
               </div>
               {isAdmin && (
                 <div className="sf-grid">
@@ -600,6 +616,42 @@ export default function StudentFile({
                     Mensualidad
                     <input type="number" value={draft.monthlyFee || 0} onChange={(e) => setField('monthlyFee', parseInt(e.target.value, 10) || 0)} />
                   </label>
+                </div>
+              )}
+              {(draft.ficha?.pendingPromo || draft.ficha?.activePromo || draft.ficha?.appliedPromo || draft.ficha?.validUntil || String(draft.ficha?.crossheroPlan || '').toLowerCase().includes('promo')) && (
+                <div
+                  style={{
+                    margin: '0 0 0.85rem',
+                    padding: '0.7rem 0.9rem',
+                    borderRadius: '12px',
+                    background: 'var(--panel-green-bg, rgba(0, 105, 112, 0.08))',
+                    border: '1px solid var(--panel-green-border, rgba(0, 105, 112, 0.28))',
+                    fontSize: '0.8rem',
+                    lineHeight: 1.45,
+                  }}
+                >
+                  {draft.ficha?.pendingPromo && (
+                    <div>
+                      <strong>Promoción pendiente de pago:</strong> {draft.ficha.pendingPromo.title} ({draft.ficha.pendingPromo.code}) — Total a cobrar: <strong>{formatCLP(draft.ficha.pendingPromo.totalCharge || 0)}</strong> por {draft.ficha.pendingPromo.benefitMonths} meses.
+                    </div>
+                  )}
+                  {(draft.ficha?.activePromo || String(draft.ficha?.crossheroPlan || '').toLowerCase().includes('promo')) && (
+                    <div>
+                      <strong>Promoción activa:</strong> {draft.ficha?.activePromo?.title || draft.ficha?.crossheroPlan}
+                      {draft.ficha?.activePromo?.code ? ` (${draft.ficha.activePromo.code})` : ''}
+                      {draft.ficha?.activePromo?.benefitMonths ? ` · ${draft.ficha.activePromo.benefitMonths} meses` : ''}
+                    </div>
+                  )}
+                  {draft.ficha?.appliedPromo && (
+                    <div>
+                      <strong>Convenio aplicado:</strong> {draft.ficha.appliedPromo.title} ({draft.ficha.appliedPromo.code}) · Valor normal {formatCLP(draft.ficha.appliedPromo.regularMonthlyFee || 0)} → <strong>{formatCLP(draft.monthlyFee || 0)}/mes</strong>.
+                    </div>
+                  )}
+                  {draft.ficha?.validUntil && (
+                    <div style={{ marginTop: 2 }}>
+                      <strong>Vigente hasta:</strong> {formatDate(draft.ficha.validUntil)}
+                    </div>
+                  )}
                 </div>
               )}
               <table className="sf-table">

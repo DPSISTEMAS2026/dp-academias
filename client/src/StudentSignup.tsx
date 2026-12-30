@@ -3,6 +3,7 @@ import { CheckCircle2, ChevronDown, ChevronLeft, ChevronUp, Plus, Trash2, UserPl
 import { academyLogoSrc, appPath } from './brand';
 import { readPublicCache } from './publicCache';
 import { saveMobileAcademy, type PublicAcademy } from './tenant';
+import { isLocalhostRuntime, resolveLocalPublicPromotion } from './localPromoPreview';
 import type { Belt, PlanFees, Student } from './types';
 import './StudentSignup.css';
 
@@ -88,12 +89,47 @@ type InviteMeta = {
   expiresAt?: string | null;
 };
 
+type PromotionMeta = {
+  valid: boolean;
+  status: 'valid' | 'missing' | 'invalid' | 'paused' | 'scheduled' | 'expired' | 'exhausted';
+  id?: number;
+  code?: string;
+  title?: string;
+  description?: string;
+  promoType?: 'multimonth' | 'discount';
+  planName?: string;
+  payMonths?: number | null;
+  benefitMonths?: number | null;
+  fixedTotalPrice?: number | null;
+  discountMode?: 'percent' | 'fixed' | null;
+  discountValue?: number | null;
+  durationMonths?: number | null;
+  categoryLabel?: string;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  maxUses?: number | null;
+  usesCount?: number;
+  remainingUses?: number | null;
+  pricing?: {
+    kind: 'multimonth' | 'discount';
+    payMonths?: number;
+    benefitMonths?: number;
+    regularMonthlyFee: number;
+    totalCharge?: number;
+    regularTotal?: number;
+    discountedMonthly?: number;
+    savings: number;
+    effectiveMonthly?: number;
+  };
+};
+
 type EnrollmentInfo = {
   academy: PublicAcademy;
   sedes: { id: number; name: string; address?: string }[];
   fees: PlanFees;
   inviteOnly?: boolean;
   invite?: InviteMeta;
+  promotion?: PromotionMeta;
   groupQuotas?: {
     A?: GroupQuotaInfo;
     B?: GroupQuotaInfo;
@@ -188,6 +224,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
   const previewParam = searchParams?.get('preview') || '';
   const planParam = searchParams?.get('plan') || '';
   const inviteParam = (searchParams?.get('invite') || '').trim();
+  const promoParam = (searchParams?.get('promo') || '').trim();
   const siteHomeHref = previewParam
     ? appPath(`/?preview=${encodeURIComponent(previewParam)}`)
     : appPath('/');
@@ -232,6 +269,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
     const qs = new URLSearchParams();
     if (slugParam) qs.set('slug', slugParam);
     if (inviteParam) qs.set('invite', inviteParam);
+    if (promoParam) qs.set('promo', promoParam);
     const url = `${apiUrl}/api/public/enrollment-info${qs.toString() ? `?${qs.toString()}` : ''}`;
     fetch(url)
       .then(async (res) => {
@@ -240,12 +278,22 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
         return data as EnrollmentInfo;
       })
       .then((data) => {
-        setInfo(data);
-        if (data.invite?.valid) {
-          if (data.invite.inviteeName) setName((prev) => prev || data.invite!.inviteeName!);
-          if (data.invite.inviteeEmail) setEmail((prev) => prev || data.invite!.inviteeEmail!);
-          if (data.invite.inviteePhone) setPhone((prev) => prev || data.invite!.inviteePhone!);
-          if (data.invite.planName) setPlan(data.invite.planName);
+        const resolved = { ...data };
+        if (promoParam && !resolved.promotion && isLocalhostRuntime()) {
+          const localPromo = resolveLocalPublicPromotion(resolved.academy?.slug || slugParam, promoParam, resolved.fees);
+          if (localPromo) {
+            resolved.promotion = localPromo;
+          }
+        }
+        setInfo(resolved);
+        if (resolved.invite?.valid) {
+          if (resolved.invite.inviteeName) setName((prev) => prev || resolved.invite!.inviteeName!);
+          if (resolved.invite.inviteeEmail) setEmail((prev) => prev || resolved.invite!.inviteeEmail!);
+          if (resolved.invite.inviteePhone) setPhone((prev) => prev || resolved.invite!.inviteePhone!);
+          if (resolved.invite.planName) setPlan(resolved.invite.planName);
+        }
+        if (resolved.promotion?.valid && resolved.promotion.planName) {
+          setPlan(resolved.promotion.planName);
         }
         if (data.academy?.name) {
           document.title = `Inscripción · ${data.academy.name}`;
@@ -277,7 +325,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
       })
       .catch((err) => setLoadError(err instanceof Error ? err.message : 'Error cargando inscripción.'))
       .finally(() => setLoading(false));
-  }, [apiUrl, slugParam, inviteParam]);
+  }, [apiUrl, slugParam, inviteParam, promoParam]);
 
   const age = useMemo(() => calcAge(birthDate), [birthDate]);
   const cachedAcademy = useMemo(() => {
@@ -473,6 +521,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
         body: JSON.stringify({
           slug: info?.academy?.slug || slugParam || undefined,
           inviteToken: inviteParam || undefined,
+          promoCode: info?.promotion?.valid ? (info.promotion.code || promoParam) : undefined,
           name,
           email,
           phone,
@@ -616,24 +665,37 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
     );
   }
 
+  const activePromo = info?.promotion?.valid ? info.promotion : null;
+  const promoBlocked = Boolean(promoParam && info?.promotion && !info.promotion.valid);
   const requiresInvite = Boolean(info?.inviteOnly || isLaSerena);
   const inviteStatusValue = info?.invite?.status || (inviteParam ? 'invalid' : 'missing');
-  const inviteBlocked = requiresInvite && (!inviteParam || (info?.invite ? !info.invite.valid : false));
+  const inviteBlocked = !activePromo && (promoBlocked || (requiresInvite && (!inviteParam || (info?.invite ? !info.invite.valid : false))));
   if (inviteBlocked) {
-    const gateTitle =
-      inviteStatusValue === 'used'
+    const pStatus = info?.promotion?.status;
+    const gateTitle = promoBlocked
+      ? (pStatus === 'exhausted'
+          ? 'Cupos agotados para esta promoción'
+          : pStatus === 'expired'
+            ? 'Esta promoción ya finalizó'
+            : pStatus === 'paused'
+              ? 'Esta promoción está pausada'
+              : pStatus === 'scheduled'
+                ? 'Esta promoción aún no comienza'
+                : 'Enlace de promoción no válido')
+      : inviteStatusValue === 'used'
         ? 'Esta invitación ya fue utilizada'
         : inviteStatusValue === 'expired'
           ? 'Esta invitación expiró'
           : inviteStatusValue === 'revoked'
             ? 'Esta invitación fue cancelada'
             : 'Registro solo por invitación individual';
-    const gateDesc =
-      inviteStatusValue === 'used'
+    const gateDesc = promoBlocked
+      ? `El beneficio "${info?.promotion?.title || promoParam}" no se encuentra disponible en este momento. Consulta con ${academyName} por las promociones o cupos vigentes.`
+      : inviteStatusValue === 'used'
         ? 'Tu ficha ya fue registrada con este enlace. Si ya tienes cuenta, puedes ingresar directamente al portal.'
         : inviteStatusValue === 'expired' || inviteStatusValue === 'revoked'
           ? `Solicita un nuevo enlace de invitación directamente a la administración de ${academyName}.`
-          : `En ${academyName} el registro de alumnos se realiza únicamente mediante una invitación individual enviada por la entrenadora.`;
+          : `En ${academyName} el registro de alumnos se realiza mediante invitación individual o enlace de promoción vigente enviado por la entrenadora.`;
     return (
       <div className="ss-page" style={{ ['--ss-accent' as string]: accent }}>
         {Nav}
@@ -698,6 +760,16 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
               <div><strong>ID Alumno:</strong> <code>{doneData.student.id}</code></div>
               <div style={{ marginTop: 4 }}><strong>Correo de acceso:</strong> <code>{doneData.student.email}</code></div>
               <div style={{ marginTop: 4 }}><strong>Plan elegido:</strong> {doneData.student.plan} ({doneData.student.monthlyFee ? `$${clp.format(doneData.student.monthlyFee)} / mes` : 'Por confirmar'})</div>
+              {doneData.student.ficha?.pendingPromo && (
+                <div style={{ marginTop: 8, padding: '0.65rem 0.85rem', borderRadius: 10, background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontWeight: 700, fontSize: '0.84rem', lineHeight: 1.45 }}>
+                  Promoción reservada: <strong>{doneData.student.ficha.pendingPromo.title}</strong> · Al pagar <strong>${clp.format(doneData.student.ficha.pendingPromo.totalCharge)}</strong> en tu portal se activan automáticamente <strong>{doneData.student.ficha.pendingPromo.benefitMonths} meses completos</strong>.
+                </div>
+              )}
+              {doneData.student.ficha?.appliedPromo && (
+                <div style={{ marginTop: 8, padding: '0.65rem 0.85rem', borderRadius: 10, background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', fontWeight: 700, fontSize: '0.84rem', lineHeight: 1.45 }}>
+                  Convenio aplicado: <strong>{doneData.student.ficha.appliedPromo.title}</strong> · Tu mensualidad quedó en <strong>${clp.format(doneData.student.monthlyFee || 0)} / mes</strong>.
+                </div>
+              )}
               {doneData.student.isPaid && (
                 <div style={{ marginTop: 8, padding: '0.55rem 0.75rem', borderRadius: 10, background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', fontWeight: 700, fontSize: '0.84rem' }}>
                   Mensualidad de este mes: Al día hasta el 1 de enero de 2027.
@@ -761,17 +833,58 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
       <main className="ss-shell">
         <div className="ss-hero">
           <div className="ss-kicker">{academyName}</div>
-          <h1>Crea tu perfil de alumno</h1>
+          <h1>{activePromo ? activePromo.title : 'Crea tu perfil de alumno'}</h1>
+          {activePromo && (
+            <div
+              style={{
+                marginTop: '0.75rem',
+                marginBottom: '0.6rem',
+                padding: '0.85rem 1rem',
+                borderRadius: 14,
+                background: isDarkBrand ? 'rgba(200, 30, 43, 0.14)' : '#ecfdf5',
+                border: isDarkBrand ? '1.5px solid rgba(200, 30, 43, 0.45)' : '1.5px solid #6ee7b7',
+                color: isDarkBrand ? '#f8fafc' : '#065f46',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.75rem',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: '0.72rem', fontWeight: 900, letterSpacing: '0.08em', textTransform: 'uppercase', color: isDarkBrand ? '#fca5a5' : '#047857' }}>
+                  {activePromo.promoType === 'multimonth'
+                    ? `PROMO ${activePromo.benefitMonths}x${activePromo.payMonths}`
+                    : (activePromo.categoryLabel || 'CONVENIO')}
+                  {activePromo.remainingUses != null ? ` · ${activePromo.remainingUses} cupos` : ''}
+                </div>
+                <div style={{ fontSize: '1rem', fontWeight: 800, marginTop: 2 }}>
+                  {activePromo.promoType === 'multimonth' && activePromo.pricing
+                    ? `Paga $${clp.format(activePromo.pricing.totalCharge || 0)} · Entrena ${activePromo.benefitMonths} meses`
+                    : activePromo.discountMode === 'fixed'
+                      ? `$${clp.format(activePromo.discountValue || 0)} OFF mensual`
+                      : `${activePromo.discountValue || 0}% OFF mensual`}
+                </div>
+              </div>
+              {activePromo.promoType === 'multimonth' && activePromo.pricing && activePromo.pricing.savings > 0 && (
+                <span style={{ fontSize: '0.78rem', fontWeight: 900, padding: '0.28rem 0.65rem', borderRadius: 999, background: isDarkBrand ? 'rgba(34, 197, 94, 0.18)' : '#d1fae5', color: isDarkBrand ? '#4ade80' : '#047857' }}>
+                  Ahorras ${clp.format(activePromo.pricing.savings)}
+                </span>
+              )}
+            </div>
+          )}
           {info?.invite?.valid && (
             <div className="ss-club-note" style={{ marginTop: '0.75rem', marginBottom: '0.75rem' }}>
               <strong>Invitación individual verificada{info.invite.inviteeName ? ` para ${info.invite.inviteeName}` : ''}.</strong>{' '}
               Completa tus datos una sola vez para activar tu acceso al portal de {academyName}.
             </div>
           )}
-          <p>
-            Completa tus datos una sola vez para quedar registrado en {academyName}, reservar clases, llevar tu asistencia y gestionar tus pagos.
-            {' '}Si eres apoderado con más de un hijo en la academia, usa el mismo correo y contraseña para vincular el grupo familiar.
-          </p>
+          {!activePromo && (
+            <p>
+              Completa tus datos una sola vez para quedar registrado en {academyName}, reservar clases, llevar tu asistencia y gestionar tus pagos.
+              {' '}Si eres apoderado con más de un hijo en la academia, usa el mismo correo y contraseña para vincular el grupo familiar.
+            </p>
+          )}
         </div>
 
         <form onSubmit={handleSubmit}>
@@ -947,6 +1060,7 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                 <div className="ss-plans">
                   {activePlanOptions.map((opt) => {
                     const price = feeGroup?.[opt.id];
+                    const lockedByPromo = Boolean(activePromo?.planName && activePromo.planName !== opt.id);
                     const selected = plan === opt.id;
                     const optMeta = opt as { id: string; label: string; desc?: string; unit?: string; badge?: string };
                     const unitLabel = optMeta.unit
@@ -954,16 +1068,47 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
                       : (isKodomo
                         ? (opt.id === 'verano' ? ' · 2 meses (16 clases)' : (opt.id === '1' ? ' · por clase' : ' / mes · cada 30 días'))
                         : ' / mes');
+                    let promoPriceText: string | null = null;
+                    if (activePromo && !lockedByPromo && price) {
+                      if (activePromo.promoType === 'multimonth') {
+                        const pm = activePromo.payMonths || 2;
+                        const bm = activePromo.benefitMonths || 3;
+                        const tot = activePromo.fixedTotalPrice && activePromo.fixedTotalPrice > 0 ? activePromo.fixedTotalPrice : Math.round(price * pm);
+                        promoPriceText = `$${clp.format(tot)} total · ${bm} meses`;
+                      } else {
+                        const disc = activePromo.discountMode === 'fixed'
+                          ? Math.max(0, Math.round(price - (activePromo.discountValue || 0)))
+                          : Math.max(0, Math.round(price * (1 - (activePromo.discountValue || 0) / 100)));
+                        promoPriceText = `$${clp.format(disc)}${unitLabel}`;
+                      }
+                    }
                     return (
                       <button
                         type="button"
                         key={opt.id}
-                        onClick={() => setPlan(opt.id)}
+                        disabled={lockedByPromo}
+                        onClick={() => !lockedByPromo && setPlan(opt.id)}
                         className={`ss-plan-opt${selected ? ' is-selected' : ''}`}
+                        style={lockedByPromo ? { opacity: 0.42, cursor: 'not-allowed' } : undefined}
                       >
-                        {optMeta.badge && <em className="ss-plan-tag">{optMeta.badge}</em>}
+                        {activePromo && !lockedByPromo ? (
+                          <em className="ss-plan-tag">
+                            {activePromo.promoType === 'multimonth'
+                              ? `Promo ${activePromo.benefitMonths}x${activePromo.payMonths}`
+                              : (activePromo.categoryLabel || 'Convenio')}
+                          </em>
+                        ) : (
+                          optMeta.badge && <em className="ss-plan-tag">{optMeta.badge}</em>
+                        )}
                         <strong>{opt.label}</strong>
-                        <span>{price ? `$${clp.format(price)}${unitLabel}` : 'Consultar valor'}</span>
+                        {promoPriceText ? (
+                          <span>
+                            <s style={{ opacity: 0.55, marginRight: 6 }}>${clp.format(price!)}</s>
+                            {promoPriceText}
+                          </span>
+                        ) : (
+                          <span>{price ? `$${clp.format(price)}${unitLabel}` : 'Consultar valor'}</span>
+                        )}
                         {optMeta.desc && <small className="ss-plan-desc">{optMeta.desc}</small>}
                       </button>
                     );

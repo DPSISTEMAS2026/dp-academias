@@ -27,7 +27,8 @@ import {
   MessageCircle,
   Moon,
   Sun,
-  ShoppingBag
+  ShoppingBag,
+  Tag
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Browser } from '@capacitor/browser';
@@ -64,6 +65,7 @@ const AlliancePosPanel = React.lazy(() => import('./academies/allianceprovidenci
 const AllianceStudentBillingModal = React.lazy(() => import('./academies/allianceprovidencia/AllianceStudentBillingModal'));
 const LaSerenaInviteModal = React.lazy(() => import('./academies/escueladeboxeolaserena/LaSerenaInviteModal'));
 const LaSerenaSiteEditor = React.lazy(() => import('./academies/escueladeboxeolaserena/LaSerenaSiteEditor'));
+const PromotionsPanel = React.lazy(() => import('./PromotionsPanel'));
 import { saveAuthToken } from './authFetch';
 import { extractYouTubeId, isDirectVideoUrl } from './videoMedia';
 import { PHOTO_LOCK_MESSAGE, PHOTO_UPLOADS_ALLOWED, uploadAcademyDataUrl, uploadAcademyFile } from './uploadAcademyImage';
@@ -858,12 +860,12 @@ const App: React.FC = () => {
     }).catch(() => {});
     setLibraryProgressTick((t) => t + 1);
   };
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'attendance' | 'students' | 'payments' | 'pos' | 'settings' | 'videos' | 'website' | 'communications' | 'schedule' | 'grades' | 'events'>(() => localStorage.getItem('activeTab') as any || 'dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'attendance' | 'students' | 'payments' | 'promotions' | 'pos' | 'settings' | 'videos' | 'website' | 'communications' | 'schedule' | 'grades' | 'events'>(() => localStorage.getItem('activeTab') as any || 'dashboard');
 
   // Aislar módulos exclusivamente para Alliance Providencia (solo gestión, finanzas, PAT y POS recepción)
   useEffect(() => {
     const isAlliance = isAllianceSlug(publicAcademy?.slug);
-    if (isAlliance && ['events', 'videos', 'communications', 'website'].includes(activeTab)) {
+    if (isAlliance && ['events', 'videos', 'communications', 'website', 'promotions'].includes(activeTab)) {
       setActiveTab('dashboard');
     } else if (!isAlliance && activeTab === 'pos') {
       setActiveTab('dashboard');
@@ -965,10 +967,16 @@ const App: React.FC = () => {
 
   
   const paymentToday = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Santiago' }).format(new Date());
-  const manualEntry = (student: Student, date: string) => ({
-    date, amount: Number(student.monthlyFee) || 0, status: 'Completado' as const,
-    method: 'Manual', transaction_id: 'MANUAL_' + crypto.randomUUID()
-  });
+  const manualEntry = (student: Student, date: string) => {
+    const pendingPromo = !student.isPaid ? student.ficha?.pendingPromo : null;
+    const chargeAmount = pendingPromo && Number(pendingPromo.totalCharge) > 0
+      ? Number(pendingPromo.totalCharge)
+      : (Number(student.monthlyFee) || 0);
+    return {
+      date, amount: chargeAmount, status: 'Completado' as const,
+      method: 'Manual', transaction_id: 'MANUAL_' + crypto.randomUUID()
+    };
+  };
 
   const handleManualPayment = async (studentId: string, customDate?: string) => {
     try {
@@ -999,17 +1007,20 @@ const App: React.FC = () => {
         return;
       }
       const savedHistory = saved.history || updatedHistory;
+      const savedMonth = saved.lastPaymentMonth || finalMonth;
+      const savedFicha = saved.ficha || student.ficha;
       if (response.ok) {
         setStudents(prev => prev.map(s => s.id === studentId ? { 
           ...s, 
           isPaid: true, 
           lastPaymentDate: finalDate, 
-          lastPaymentMonth: finalMonth,
+          lastPaymentMonth: savedMonth,
+          ficha: savedFicha,
           history: savedHistory
         } : s));
         
         if (selectedStudent?.id === studentId) {
-          setSelectedStudent(prev => prev ? { ...prev, isPaid: true, lastPaymentDate: finalDate, lastPaymentMonth: finalMonth, history: savedHistory } : null);
+          setSelectedStudent(prev => prev ? { ...prev, isPaid: true, lastPaymentDate: finalDate, lastPaymentMonth: savedMonth, ficha: savedFicha, history: savedHistory } : null);
         }
       }
     } catch (e) {
@@ -1637,7 +1648,11 @@ const App: React.FC = () => {
 
     setIsGeneratingPayment(true);
     try {
-      const amount = studentsToPay.reduce((acc: number, s: Student) => acc + (s.monthlyFee || 40000), 0);
+      const amount = studentsToPay.reduce((acc: number, s: Student) => {
+        const pp = !s.isPaid ? s.ficha?.pendingPromo : null;
+        const unit = pp && Number(pp.totalCharge) > 0 ? Number(pp.totalCharge) : (s.monthlyFee || 40000);
+        return acc + unit;
+      }, 0);
       if (amount <= 0) {
         alert("⚠️ No hay mensualidades asignadas o el monto es cero.");
         return;
@@ -3865,13 +3880,42 @@ const App: React.FC = () => {
                             <CreditCard size={22} style={{ color: currentUser?.isPaid ? 'var(--panel-ok-text, var(--logo-green))' : 'var(--panel-red-text, #ef4444)', marginBottom: '0.6rem' }} />
                             <div style={{ fontSize: '0.6rem', color: 'var(--panel-muted)', fontWeight: 800, letterSpacing: '0.1em', marginBottom: '0.2rem' }}>MENSUALIDAD {new Date().toLocaleDateString('es-CL', { month: 'long' }).toUpperCase()}</div>
                             <div style={{ fontWeight: 900, color: currentUser?.isPaid ? 'var(--panel-ok-text, var(--logo-green))' : 'var(--panel-red-text, #ef4444)', fontSize: '0.85rem' }}>{currentUser?.isPaid ? 'Al día' : 'Pendiente'}</div>
-                            <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-text)', marginTop: '4px' }}>{formatCLP(currentUser?.monthlyFee || 0)}</div>
-                            <div style={{ fontSize: '0.58rem', fontWeight: 700, color: 'var(--panel-muted)', marginTop: '4px' }}>
-                              {publicAcademy?.slug === 'northsidefightclub'
-                                ? planLabel(currentUser?.plan)
-                                : `${planLabel(currentUser?.plan)}${planWeeklyMax(currentUser?.plan) < 99 ? ` · ${planWeeklyMax(currentUser?.plan)} por semana` : ''}`}
-                            </div>
-                            {!currentUser?.isPaid && <div style={{ fontSize: '0.55rem', color: 'var(--panel-red-text, #ef4444)', fontWeight: 800, marginTop: '4px' }}>PAGAR MENSUALIDAD</div>}
+                            {(() => {
+                              const pp = !currentUser?.isPaid ? currentUser?.ficha?.pendingPromo : null;
+                              const ap = currentUser?.ficha?.activePromo || (String(currentUser?.ficha?.crossheroPlan || '').toLowerCase().includes('promo') ? { title: currentUser?.ficha?.crossheroPlan } : null);
+                              const vu = currentUser?.ficha?.validUntil ? String(currentUser.ficha.validUntil).slice(0, 10) : null;
+                              const fmtShort = (iso: string) => {
+                                const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                                const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(iso);
+                                return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString('es-CL', { day: '2-digit', month: 'short', year: 'numeric' });
+                              };
+                              return (
+                                <>
+                                  <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-text)', marginTop: '4px' }}>
+                                    {formatCLP(pp && Number(pp.totalCharge) > 0 ? Number(pp.totalCharge) : (currentUser?.monthlyFee || 0))}
+                                  </div>
+                                  <div style={{ fontSize: '0.58rem', fontWeight: 700, color: 'var(--panel-muted)', marginTop: '4px' }}>
+                                    {publicAcademy?.slug === 'northsidefightclub'
+                                      ? planLabel(currentUser?.plan)
+                                      : `${planLabel(currentUser?.plan)}${planWeeklyMax(currentUser?.plan) < 99 ? ` · ${planWeeklyMax(currentUser?.plan)} por semana` : ''}`}
+                                  </div>
+                                  {(ap || pp || (currentUser?.isPaid && vu)) && (
+                                    <div style={{ fontSize: '0.58rem', fontWeight: 800, color: 'var(--logo-green)', marginTop: '5px', background: 'var(--logo-green-soft, rgba(0,105,112,0.12))', borderRadius: '999px', padding: '2px 8px', display: 'inline-block' }}>
+                                      {pp
+                                        ? `${pp.title || 'Promo'} · ${pp.benefitMonths} meses`
+                                        : ap
+                                          ? `${ap.title || 'Promo'}${vu ? ` · Hasta ${fmtShort(vu)}` : ''}`
+                                          : `Vigente hasta ${fmtShort(vu!)}`}
+                                    </div>
+                                  )}
+                                  {!currentUser?.isPaid && (
+                                    <div style={{ fontSize: '0.55rem', color: 'var(--panel-red-text, #ef4444)', fontWeight: 800, marginTop: '4px' }}>
+                                      {pp ? 'PAGAR PROMOCIÓN' : 'PAGAR MENSUALIDAD'}
+                                    </div>
+                                  )}
+                                </>
+                              );
+                            })()}
                             {publicAcademy?.slug === 'escueladeboxeolaserena' && myLaSerenaSub?.status === 'authorized' && (
                               <div style={{ fontSize: '0.56rem', color: 'var(--panel-ok-text, #047857)', fontWeight: 800, marginTop: '5px', background: 'var(--panel-green-bg, rgba(16,185,129,0.14))', borderRadius: '999px', padding: '2px 8px', display: 'inline-block' }}>
                                 Suscripción automática activa
@@ -4814,9 +4858,14 @@ const App: React.FC = () => {
               }).length
             : 0;
           const enrollmentExtra = enrollmentCount * 15000;
-          const baseAmount = studentsArr.reduce((acc, s) => acc + (s.monthlyFee || 40000), 0) + enrollmentExtra;
+          const getUnitCharge = (s: Student) => {
+            const pp = !s.isPaid ? s.ficha?.pendingPromo : null;
+            return pp && Number(pp.totalCharge) > 0 ? Number(pp.totalCharge) : (s.monthlyFee || 40000);
+          };
+          const baseAmount = studentsArr.reduce((acc, s) => acc + getUnitCharge(s), 0) + enrollmentExtra;
           const { charged, surcharge } = getSurcharge(baseAmount);
           const isGroup = studentsArr.length > 1;
+          const singlePendingPromo = !isGroup && studentsArr[0] && !studentsArr[0].isPaid ? studentsArr[0].ficha?.pendingPromo : null;
 
 
           return (
@@ -4836,12 +4885,22 @@ const App: React.FC = () => {
                   </div>
                   
                   <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '1rem', padding: '0.8rem 1rem', marginBottom: '1rem' }}>
-                    {studentsArr.map(s => (
-                      <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.3rem 0' }}>
-                        <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#166534' }}>{s.name}</span>
-                        <span style={{ fontSize: '0.8rem', fontWeight: 900, color: '#166534' }}>{formatCLP(s.monthlyFee || 40000)}</span>
-                      </div>
-                    ))}
+                    {studentsArr.map(s => {
+                      const pp = !s.isPaid ? s.ficha?.pendingPromo : null;
+                      return (
+                        <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.3rem 0', gap: '0.5rem' }}>
+                          <div style={{ textAlign: 'left' }}>
+                            <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#166534', display: 'block' }}>{s.name}</span>
+                            {pp && Number(pp.totalCharge) > 0 && (
+                              <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#15803d' }}>
+                                {pp.title || `Promo ${pp.benefitMonths}x${pp.payMonths}`} · {pp.benefitMonths} meses de vigencia
+                              </span>
+                            )}
+                          </div>
+                          <span style={{ fontSize: '0.8rem', fontWeight: 900, color: '#166534', whiteSpace: 'nowrap' }}>{formatCLP(getUnitCharge(s))}</span>
+                        </div>
+                      );
+                    })}
                     {enrollmentExtra > 0 && (
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.3rem 0', borderTop: '1px dashed #bbf7d0', marginTop: '0.25rem' }}>
                         <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#166534' }}>Inscripción única (primera vez)</span>
@@ -4902,6 +4961,7 @@ const App: React.FC = () => {
 
                     {publicAcademy?.slug === 'escueladeboxeolaserena'
                       && !isGroup
+                      && !singlePendingPromo
                       && studentsArr[0]
                       && !String(studentsArr[0].plan || '').toLowerCase().includes('diario')
                       && myLaSerenaSub?.status !== 'authorized' && (
@@ -5055,7 +5115,7 @@ const App: React.FC = () => {
   }
 
   // --- RENDERING ADMIN PANEL ---
-  const tabLabels: Record<string, string> = { dashboard: 'Resumen', pos: 'Caja / POS', schedule: 'Horarios', students: 'Alumnos', videos: 'Biblioteca', attendance: 'Asistencia', payments: isAllianceSlug(publicAcademy?.slug) ? 'Finanzas y PAT' : 'Finanzas', grades: 'Grados', events: 'Eventos', settings: 'Ajustes', website: 'Sitio Web', communications: 'Comunicaciones' };
+  const tabLabels: Record<string, string> = { dashboard: 'Resumen', pos: 'Caja / POS', schedule: 'Horarios', students: 'Alumnos', videos: 'Biblioteca', attendance: 'Asistencia', payments: isAllianceSlug(publicAcademy?.slug) ? 'Finanzas y PAT' : 'Finanzas', promotions: 'Promociones', grades: 'Grados', events: 'Eventos', settings: 'Ajustes', website: 'Sitio Web', communications: 'Comunicaciones' };
   const isRedAccentPanel =
     ['escueladeboxeolaserena', 'boxingclubnavarrete', 'northsidefightclub'].includes(String(publicAcademy?.slug || '').toLowerCase())
     || ['#c81e2b', '#dc1e26', '#b82626', '#dc2626', '#b91c1c', '#e11d24'].includes(String(publicAcademy?.color || '').toLowerCase());
@@ -5196,6 +5256,7 @@ const App: React.FC = () => {
                 { id: 'grades', label: 'Grados', icon: <Award size={17} /> },
                 { id: 'events', label: 'Eventos', icon: <Ticket size={17} /> },
                 { id: 'payments', label: 'Finanzas', icon: <CreditCard size={17} /> },
+                { id: 'promotions', label: 'Promociones', icon: <Tag size={17} /> },
                 { id: 'videos', label: 'Biblioteca', icon: <Play size={17} /> },
                 { id: 'communications', label: 'Comunicaciones', icon: <Mail size={17} /> },
                 { id: 'website', label: 'Sitio Web', icon: <Monitor size={17} /> },
@@ -5318,7 +5379,7 @@ const App: React.FC = () => {
             )}
             <motion.button whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }}
               onClick={() => handleOpenAddStudent()}
-              style={{ display: (activeTab === 'schedule' || activeTab === 'attendance' || activeTab === 'payments' || activeTab === 'grades' || activeTab === 'events' || activeTab === 'videos') ? 'none' : 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.7rem 1.4rem', background: 'var(--logo-green)', border: 'none', borderRadius: '100px', color: '#fff', fontWeight: 900, fontSize: '0.8rem', cursor: 'pointer', letterSpacing: '0.03em' }}>
+              style={{ display: (activeTab === 'schedule' || activeTab === 'attendance' || activeTab === 'payments' || activeTab === 'promotions' || activeTab === 'grades' || activeTab === 'events' || activeTab === 'videos') ? 'none' : 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.7rem 1.4rem', background: 'var(--logo-green)', border: 'none', borderRadius: '100px', color: '#fff', fontWeight: 900, fontSize: '0.8rem', cursor: 'pointer', letterSpacing: '0.03em' }}>
               <Plus size={16} /> Nuevo Alumno
             </motion.button>
           </div>
@@ -5563,10 +5624,26 @@ const App: React.FC = () => {
                                   return null;
                                 }
                                 if (student.plan) {
+                                  const promoLabel = student.ficha?.activePromo?.title
+                                    || student.ficha?.pendingPromo?.title
+                                    || student.ficha?.appliedPromo?.categoryLabel
+                                    || (String(student.ficha?.crossheroPlan || '').toLowerCase().includes('promo') ? student.ficha?.crossheroPlan : '');
+                                  const vuRaw = student.ficha?.validUntil ? String(student.ficha.validUntil).slice(0, 10) : '';
+                                  const vuShort = vuRaw ? (() => {
+                                    const m = vuRaw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                                    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' }) : vuRaw;
+                                  })() : '';
                                   return (
-                                    <span style={{ fontSize: '0.6rem', fontWeight: 800, background: 'rgba(15,23,42,0.06)', color: 'var(--panel-muted)', padding: '0.1rem 0.4rem', borderRadius: '4px' }}>
-                                      {planLabels[student.plan] || student.plan}
-                                    </span>
+                                    <>
+                                      <span style={{ fontSize: '0.6rem', fontWeight: 800, background: 'rgba(15,23,42,0.06)', color: 'var(--panel-muted)', padding: '0.1rem 0.4rem', borderRadius: '4px' }}>
+                                        {planLabels[student.plan] || student.plan}
+                                      </span>
+                                      {promoLabel && (
+                                        <span style={{ fontSize: '0.6rem', fontWeight: 800, background: 'var(--logo-green-soft, rgba(0,105,112,0.14))', color: 'var(--logo-green)', padding: '0.1rem 0.42rem', borderRadius: '4px' }}>
+                                          {promoLabel}{vuShort ? ` · Hasta ${vuShort}` : ''}
+                                        </span>
+                                      )}
+                                    </>
                                   );
                                 }
                                 return null;
@@ -5748,10 +5825,27 @@ const App: React.FC = () => {
                               </td>
                             ) : (
                               <td style={{ padding: '1.15rem 1rem' }}>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', minWidth: 0 }}>
-                                  <span style={{ fontWeight: 800, fontSize: '0.84rem', color: 'var(--panel-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{planLabels[student.plan || ''] || student.plan || 'Sin plan'}</span>
-                                  <span style={{ fontSize: '0.74rem', color: 'var(--panel-muted)', fontWeight: 700 }}>{formatCLP(student.monthlyFee || 0)}</span>
-                                </div>
+                                {(() => {
+                                  const promoLabel = student.ficha?.activePromo?.title
+                                    || student.ficha?.pendingPromo?.title
+                                    || student.ficha?.appliedPromo?.categoryLabel
+                                    || (String(student.ficha?.crossheroPlan || '').toLowerCase().includes('promo') ? student.ficha?.crossheroPlan : '');
+                                  return (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.18rem', minWidth: 0 }}>
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                        <span style={{ fontWeight: 800, fontSize: '0.84rem', color: 'var(--panel-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                          {planLabels[student.plan || ''] || student.plan || 'Sin plan'}
+                                        </span>
+                                        {promoLabel && (
+                                          <span style={{ fontSize: '0.64rem', fontWeight: 800, padding: '0.12rem 0.45rem', borderRadius: '999px', background: 'var(--logo-green-soft, rgba(0,105,112,0.14))', color: 'var(--logo-green)', whiteSpace: 'nowrap' }}>
+                                            {promoLabel}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <span style={{ fontSize: '0.74rem', color: 'var(--panel-muted)', fontWeight: 700 }}>{formatCLP(student.monthlyFee || 0)}</span>
+                                    </div>
+                                  );
+                                })()}
                               </td>
                             )}
                             {getAcademyDiscipline(publicAcademy?.slug).usesIBJJF ? (
@@ -5773,7 +5867,14 @@ const App: React.FC = () => {
                               <td style={{ padding: '1.15rem 1rem' }}>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.18rem', minWidth: 0 }}>
                                   <span style={{ fontWeight: 800, fontSize: '0.8rem', color: 'var(--panel-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                    {student.ficha?.validUntil ? `Hasta ${String(student.ficha.validUntil).slice(0, 10)}` : (student.lastPaymentDate ? `Pago ${String(student.lastPaymentDate).slice(0, 10)}` : 'Sin pagos')}
+                                    {student.ficha?.validUntil
+                                      ? (() => {
+                                          const iso = String(student.ficha.validUntil).slice(0, 10);
+                                          const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                                          const lbl = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('es-CL', { day: '2-digit', month: 'short', year: 'numeric' }) : iso;
+                                          return `Hasta ${lbl}`;
+                                        })()
+                                      : (student.lastPaymentDate ? `Pago ${String(student.lastPaymentDate).slice(0, 10)}` : 'Sin pagos')}
                                   </span>
                                   <span style={{ fontSize: '0.74rem', color: 'var(--panel-muted)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{student.phone || 'Sin teléfono'}</span>
                                 </div>
@@ -6207,6 +6308,24 @@ const App: React.FC = () => {
                   onRegisterPayment={(id, date) => handleManualPayment(id, date)}
                 />
               )}
+            </motion.div>
+          )}
+
+          {activeTab === 'promotions' && !isAllianceSlug(publicAcademy?.slug) && (
+            <motion.div key="promotions" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }}>
+              <Suspense fallback={<div style={{ padding: '2rem', color: 'var(--panel-muted)' }}>Cargando Promociones…</div>}>
+                <PromotionsPanel
+                  apiUrl={API_URL}
+                  academySlug={publicAcademy?.slug || ''}
+                  academyName={publicAcademy?.name || BRAND.academy}
+                  customDomain={publicAcademy?.customDomain}
+                  sedeId={activeSedeId}
+                  fees={fees}
+                  students={students}
+                  formatCLP={formatCLP}
+                  onRefreshStudents={() => fetchDataForSede(activeSedeId, true)}
+                />
+              </Suspense>
             </motion.div>
           )}
 
@@ -7446,7 +7565,11 @@ const App: React.FC = () => {
               }).length
             : 0;
           const enrollmentExtra = enrollmentCount * 15000;
-          const baseAmount = studentsArr.reduce((acc, s) => acc + (s.monthlyFee || 40000), 0) + enrollmentExtra;
+          const getUnitCharge = (s: Student) => {
+            const pp = !s.isPaid ? s.ficha?.pendingPromo : null;
+            return pp && Number(pp.totalCharge) > 0 ? Number(pp.totalCharge) : (s.monthlyFee || 40000);
+          };
+          const baseAmount = studentsArr.reduce((acc, s) => acc + getUnitCharge(s), 0) + enrollmentExtra;
           const { charged, surcharge } = getSurcharge(baseAmount);
           const isGroup = studentsArr.length > 1;
 
@@ -7471,12 +7594,22 @@ const App: React.FC = () => {
                   
                   {/* Student(s) summary */}
                   <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '1rem', padding: '0.8rem 1rem', marginBottom: '1rem' }}>
-                    {studentsArr.map(s => (
-                      <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.3rem 0' }}>
-                        <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#166534' }}>{s.name}</span>
-                        <span style={{ fontSize: '0.8rem', fontWeight: 900, color: '#166534' }}>{formatCLP(s.monthlyFee || 40000)}</span>
-                      </div>
-                    ))}
+                    {studentsArr.map(s => {
+                      const pp = !s.isPaid ? s.ficha?.pendingPromo : null;
+                      return (
+                        <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.3rem 0', gap: '0.5rem' }}>
+                          <div style={{ textAlign: 'left' }}>
+                            <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#166534', display: 'block' }}>{s.name}</span>
+                            {pp && Number(pp.totalCharge) > 0 && (
+                              <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#15803d' }}>
+                                {pp.title || `Promo ${pp.benefitMonths}x${pp.payMonths}`} · {pp.benefitMonths} meses de vigencia
+                              </span>
+                            )}
+                          </div>
+                          <span style={{ fontSize: '0.8rem', fontWeight: 900, color: '#166534', whiteSpace: 'nowrap' }}>{formatCLP(getUnitCharge(s))}</span>
+                        </div>
+                      );
+                    })}
                     {enrollmentExtra > 0 && (
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.3rem 0', borderTop: '1px dashed #bbf7d0', marginTop: '0.25rem' }}>
                         <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#166534' }}>Inscripción única (primera vez)</span>

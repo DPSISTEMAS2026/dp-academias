@@ -947,9 +947,19 @@ export default function PaymentsPanel({
                           </span>
                         )}
                       </td>
-                      <td>{planLabel(s.plan)}</td>
                       <td>
-                        {isLaSerena && s.ficha?.validUntil
+                        <div>{planLabel(s.plan)}</div>
+                        {(() => {
+                          const pLbl = s.ficha?.activePromo?.title
+                            || s.ficha?.pendingPromo?.title
+                            || s.ficha?.appliedPromo?.categoryLabel
+                            || (String(s.ficha?.crossheroPlan || '').toLowerCase().includes('promo') ? s.ficha?.crossheroPlan : '');
+                          if (!pLbl) return null;
+                          return <span className="pay-sub-mini is-ok">{pLbl}</span>;
+                        })()}
+                      </td>
+                      <td>
+                        {s.ficha?.validUntil
                           ? formatShortDateCL(String(s.ficha.validUntil))
                           : dueLabel(draftAuto.reminderDay, draftAuto.patCycleMode)}
                       </td>

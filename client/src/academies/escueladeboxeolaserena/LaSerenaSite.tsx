@@ -31,6 +31,8 @@ type RemoteSiteConfig = {
   founderBio2?: string;
   founderQuote?: string;
   photos?: Record<string, string>;
+  hiddenPlans?: string[];
+  hiddenSections?: string[];
 };
 
 type RemoteGalleryItem = { img: string; size?: string };
@@ -243,6 +245,7 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
   const [mobileDay, setMobileDay] = useState('lunes');
   const [bioExpanded, setBioExpanded] = useState(false);
   const [remoteCfg, setRemoteCfg] = useState<RemoteSiteConfig>({});
+  const [remoteFees, setRemoteFees] = useState<Record<string, number>>({});
   const [extraGallery, setExtraGallery] = useState<RemoteGalleryItem[]>([]);
   const [remoteProducts, setRemoteProducts] = useState<RemoteProducts>({ enabled: false, whatsapp: '', items: [] });
 
@@ -254,10 +257,14 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
       fetch(`${apiUrl}/api/site-config`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       fetch(`${apiUrl}/api/gallery`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       fetch(`${apiUrl}/api/products`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    ]).then(([cfg, gal, prod]) => {
+      fetch(`${apiUrl}/api/public/fees`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([cfg, gal, prod, feesData]) => {
       if (cancelled) return;
       if (cfg && typeof cfg === 'object') setRemoteCfg(cfg);
       if (Array.isArray(gal)) setExtraGallery(gal.filter((g) => g && g.img));
+      if (feesData?.adults && typeof feesData.adults === 'object') {
+        setRemoteFees(feesData.adults);
+      }
       if (prod && typeof prod === 'object' && Array.isArray(prod.items)) {
         setRemoteProducts({
           enabled: Boolean(prod.enabled),
@@ -318,6 +325,15 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
     DISCIPLINES.find((d) => d.id === activeDiscipline) || DISCIPLINES[0];
   const activeMobileDay = DAYS.find((d) => d.id === mobileDay) || DAYS[0];
 
+  const hiddenPlansSet = new Set(
+    Array.isArray(remoteCfg.hiddenPlans) ? remoteCfg.hiddenPlans : ['Plan Clientas Antiguas']
+  );
+  const hiddenSectionsSet = new Set(
+    Array.isArray(remoteCfg.hiddenSections) ? remoteCfg.hiddenSections : []
+  );
+  const isPlanVisible = (planId: string) => !hiddenPlansSet.has(planId);
+  const isSectionVisible = (sectionId: string) => !hiddenSectionsSet.has(sectionId);
+
   return (
     <div className="ebls-site">
       {/* Navegación fija */}
@@ -331,11 +347,11 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
         </a>
 
         <nav className="ebls-links" aria-label="Navegación principal">
-          <a href="#fundadora">Entrenadora</a>
-          <a href="#clases">Clases</a>
-          <a href="#horarios">Horarios</a>
-          <a href="#planes">Tarifas</a>
-          <a href="#ubicacion">Ubicación</a>
+          {isSectionVisible('fundadora') && <a href="#fundadora">Entrenadora</a>}
+          {isSectionVisible('clases') && <a href="#clases">Clases</a>}
+          {isSectionVisible('horarios') && <a href="#horarios">Horarios</a>}
+          {isSectionVisible('planes') && <a href="#planes">Tarifas</a>}
+          {isSectionVisible('ubicacion') && <a href="#ubicacion">Ubicación</a>}
         </nav>
 
         <div className="ebls-nav-actions">
@@ -401,6 +417,7 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
       </section>
 
       {/* 2. DIRECCIÓN TÉCNICA — POSTER EDITORIAL DE ÁMBAR HERRERA */}
+      {isSectionVisible('fundadora') && (
       <section id="fundadora" className="ebls-founder">
         <div className="ebls-container">
           <div className="ebls-masthead">
@@ -462,8 +479,10 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
           </div>
         </div>
       </section>
+      )}
 
       {/* 3. EN EL RING — SELECTOR INTERACTIVO DE MODALIDADES (SIN GRILLA GENÉRICA) */}
+      {isSectionVisible('clases') && (
       <section id="clases" className="ebls-ring-sec">
         <div className="ebls-container">
           <div className="ebls-ring-head">
@@ -548,8 +567,10 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
           </div>
         </div>
       </section>
+      )}
 
       {/* 4. CARTELERA DE HORARIOS — FILTRABLE POR MODALIDAD */}
+      {isSectionVisible('horarios') && (
       <section id="horarios" className="ebls-board-sec">
         <div className="ebls-container">
           <div className="ebls-board-head">
@@ -643,8 +664,10 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
           </div>
         </div>
       </section>
+      )}
 
       {/* 5. TARIFAS — HOJA DE PLANES DE CLUB (SIN CARDS GENÉRICAS DE SAAS) */}
+      {isSectionVisible('planes') && (
       <section id="planes" className="ebls-rates-sec">
         <div className="ebls-container">
           <div className="ebls-rates-head">
@@ -658,7 +681,25 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
           </div>
 
           {/* Dúo Principal: Mensual Full (Obsidian) + Boxeo Online Lanzamiento (Chalk) */}
-          <div className="ebls-rates-duo">
+          {(() => {
+            const fmtPrice = (planKey: string, fallback: number) => {
+              const raw = Number(remoteFees?.[planKey]);
+              const val = Number.isFinite(raw) && raw > 0 ? raw : fallback;
+              return `$${val.toLocaleString('es-CL')}`;
+            };
+            const fullPrice = fmtPrice('Plan Mensual Full', 42000);
+            const onlinePrice = fmtPrice('Boxeo Online', 34990);
+            const showFull = isPlanVisible('Plan Mensual Full');
+            const showOnline = isPlanVisible('Boxeo Online');
+            const visibleSpecificRates = SPECIFIC_RATES.filter((r) => isPlanVisible(r.planId));
+            return (
+              <>
+          {(showFull || showOnline) && (
+          <div
+            className="ebls-rates-duo"
+            style={showFull && showOnline ? undefined : { gridTemplateColumns: 'minmax(0, 560px)' }}
+          >
+            {showFull && (
             <article className="ebls-rate-hero is-obsidian">
               <div className="ebls-rate-topline">
                 <span>SIN RESTRICCIONES</span>
@@ -666,14 +707,14 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
               </div>
               <h3>PLAN MENSUAL FULL</h3>
               <div className="ebls-rate-price">
-                <strong>$42.000</strong>
+                <strong>{fullPrice}</strong>
                 <span>/ mes</span>
               </div>
               <p>
                 Entrena sin límites en todos los bloques presenciales: Boxeo, Boxeo Femenino, Cardio Boxing, Training y Combate en Espacio Eukaliptus.
               </p>
               <a
-                href={waLink('Hola Escuela de Boxeo La Serena, quiero consultar por el Plan Mensual Full ($42.000 / mes).')}
+                href={waLink(`Hola Escuela de Boxeo La Serena, quiero consultar por el Plan Mensual Full (${fullPrice} / mes).`)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="ebls-btn-red ebls-btn-lg"
@@ -681,7 +722,9 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
                 Consultar Plan Full <ArrowRight size={16} />
               </a>
             </article>
+            )}
 
+            {showOnline && (
             <article className="ebls-rate-hero is-chalk">
               <div className="ebls-rate-topline">
                 <span>PRECIO DE LANZAMIENTO</span>
@@ -689,14 +732,14 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
               </div>
               <h3>BOXEO ONLINE</h3>
               <div className="ebls-rate-price">
-                <strong>$34.990</strong>
+                <strong>{onlinePrice}</strong>
                 <span>/ mes</span>
               </div>
               <p>
                 Entrena desde cualquier lugar con la metodología técnica y progresión guiada de Escuela de Boxeo La Serena. Vigencia 1 mes, sin matrícula.
               </p>
               <a
-                href={waLink('Hola Escuela de Boxeo La Serena, quiero consultar por el plan Boxeo Online ($34.990 precio de lanzamiento).')}
+                href={waLink(`Hola Escuela de Boxeo La Serena, quiero consultar por el plan Boxeo Online (${onlinePrice} / mes).`)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="ebls-btn-dark ebls-btn-lg"
@@ -704,11 +747,17 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
                 Consultar Boxeo Online <ArrowRight size={16} />
               </a>
             </article>
+            )}
           </div>
+          )}
 
           {/* Tabla editorial de tarifas específicas */}
+          {visibleSpecificRates.length > 0 && (
           <div className="ebls-ledger">
-            {SPECIFIC_RATES.map((rate) => (
+            {visibleSpecificRates.map((rate) => {
+              const fallbackNum = Number(rate.price.replace(/[^\d]/g, '')) || 35000;
+              const livePrice = fmtPrice(rate.planId, fallbackNum);
+              return (
               <div key={rate.planId} className="ebls-ledger-row">
                 <div className="ebls-ledger-name">
                   <h3>{rate.name}</h3>
@@ -716,11 +765,11 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
                 </div>
                 <div className="ebls-ledger-right">
                   <div className="ebls-ledger-price">
-                    <strong>{rate.price}</strong>
+                    <strong>{livePrice}</strong>
                     <span>{rate.unit}</span>
                   </div>
                   <a
-                    href={waLink(`Hola Escuela de Boxeo La Serena, quiero consultar por ${rate.name} (${rate.price} ${rate.unit}).`)}
+                    href={waLink(`Hola Escuela de Boxeo La Serena, quiero consultar por ${rate.name} (${livePrice} ${rate.unit}).`)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="ebls-ledger-btn"
@@ -729,13 +778,20 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
                   </a>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
+          )}
+              </>
+            );
+          })()}
 
         </div>
       </section>
+      )}
 
       {/* 6. COMUNIDAD & UBICACIÓN — ESPACIO EUKALIPTUS */}
+      {isSectionVisible('ubicacion') && (
       <section id="ubicacion" className="ebls-place-sec">
         <div className="ebls-container">
           <div className="ebls-triptych">
@@ -841,6 +897,7 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
           </div>
         </div>
       </section>
+      )}
 
       <footer className="ebls-footer">
         <div className="ebls-container ebls-footer-inner">

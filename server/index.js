@@ -4319,15 +4319,41 @@ app.post('/api/admin/broadcast', async (req, res) => {
         if (!academiaId) return;
         const sedeId = await resolveSedeForAcademy(req, academiaId);
         if (!sedeId) return res.status(403).json({ error: 'Sede no pertenece a esta academia.' });
-        const { subject, message } = req.body;
+        const { subject, message, audience } = req.body;
         if (!subject || !message) return res.status(400).json({ error: 'Asunto y mensaje requeridos' });
+
+        const cleanAudience = audience && typeof audience === 'object'
+            ? {
+                kind: ['all', 'active', 'plan', 'promo'].includes(String(audience.kind)) ? String(audience.kind) : 'all',
+                value: String(audience.value || '').trim().slice(0, 100),
+            }
+            : { kind: 'all', value: '' };
 
         await saveSystemNews('SYSTEM_GLOBAL_NOTICE', academiaId, sedeId, {
             subject,
             message,
+            audience: cleanAudience,
             date: new Date().toISOString(),
         });
-        res.json({ success: true, message: 'Aviso publicado en los portales de los alumnos de esta sede.' });
+        res.json({ success: true, message: 'Aviso publicado en el portal de alumnos.' });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.get('/api/public/fees', async (req, res) => {
+    try {
+        const academiaId = await publicAcademyId(req);
+        if (!academiaId) return res.json(DEFAULT_FEES);
+        const { data: sedes } = await supabase
+            .from('sedes')
+            .select('id')
+            .eq('academia_id', academiaId)
+            .order('id', { ascending: true })
+            .limit(1);
+        const primarySedeId = sedes?.[0]?.id || null;
+        const fees = await loadFeesForSede(academiaId, primarySedeId);
+        sendPublicJson(req, res, fees);
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
@@ -4363,7 +4389,11 @@ app.get('/api/global-notice', async (req, res) => {
                 return res.json(null);
             }
         }
-        return res.json({ subject: parsed.subject, message: parsed.message });
+        return res.json({
+            subject: parsed.subject,
+            message: parsed.message,
+            audience: parsed.audience || { kind: 'all', value: '' },
+        });
     } catch (e) { res.status(500).json({ error: e.message }); }
 });
 

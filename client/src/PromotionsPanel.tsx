@@ -80,6 +80,7 @@ type Props = {
   students: Student[];
   formatCLP: (n: number) => string;
   onRefreshStudents?: () => void;
+  onPromotionsChanged?: () => void;
 };
 
 type PlanOption = { key: string; label: string; defaultFee: number };
@@ -233,6 +234,7 @@ export default function PromotionsPanel({
   students,
   formatCLP,
   onRefreshStudents,
+  onPromotionsChanged,
 }: Props) {
   const planOptions = useMemo(() => plansForAcademy(academySlug, fees), [academySlug, fees]);
   const defaultPlanKey = planOptions[0]?.key || 'Plan Mensual Full';
@@ -440,6 +442,7 @@ export default function PromotionsPanel({
       if (!res.ok) throw new Error(data.error || 'No se pudo guardar.');
       setFormOpen(false);
       await loadPromotions();
+      onPromotionsChanged?.();
       showToast(isEdit ? 'Cambios guardados.' : 'Promoción creada.');
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Error guardando.');
@@ -464,6 +467,7 @@ export default function PromotionsPanel({
       });
       if (res.ok) {
         setPromotions((prev) => prev.map((x) => (x.id === p.id ? { ...x, is_active: !p.is_active } : x)));
+        onPromotionsChanged?.();
         showToast(!p.is_active ? 'Promoción activada.' : 'Promoción pausada.');
       }
     } catch {
@@ -484,6 +488,7 @@ export default function PromotionsPanel({
       const res = await fetch(`${apiUrl}/api/admin/promotions/${p.id}`, { method: 'DELETE' });
       if (res.ok) {
         setPromotions((prev) => prev.filter((x) => x.id !== p.id));
+        onPromotionsChanged?.();
         showToast('Eliminada.');
       }
     } catch {

@@ -9,15 +9,53 @@ export function normalizePlanKey(plan?: string | null): string {
     .toLowerCase();
 }
 
+export function formatVideoAccessLabel(
+  entry: string,
+  promotions?: Array<{ code: string; title: string }>
+): string {
+  if (entry.toLowerCase().startsWith('promo:')) {
+    const code = entry.slice(6).trim().toUpperCase();
+    const hit = promotions?.find((p) => String(p.code || '').toUpperCase() === code);
+    return hit ? `${hit.title} (${hit.code})` : `Promo ${code}`;
+  }
+  return entry;
+}
+
+function studentMatchesAllowedEntry(rawEntry: string, student: Student): boolean {
+  const entry = String(rawEntry || '').trim();
+  if (!entry) return false;
+  const ficha = student.ficha || {};
+  const activeCode = String(ficha.activePromo?.code || '').trim().toUpperCase();
+  const appliedCode = String(ficha.appliedPromo?.code || '').trim().toUpperCase();
+  const pendingCode = String(ficha.pendingPromo?.code || '').trim().toUpperCase();
+  const crossheroLow = String(ficha.crossheroPlan || '').trim().toLowerCase();
+
+  if (entry.toLowerCase().startsWith('promo:')) {
+    const targetCode = entry.slice(6).trim().toUpperCase();
+    if (!targetCode) return false;
+    if (activeCode === targetCode || appliedCode === targetCode || pendingCode === targetCode) return true;
+    if (targetCode.includes('3X2') && crossheroLow.includes('3x2')) return true;
+    return false;
+  }
+
+  const key = normalizePlanKey(entry);
+  if (normalizePlanKey(student.plan) === key) return true;
+  if (ficha.activePromo?.title && normalizePlanKey(ficha.activePromo.title) === key) return true;
+  if (ficha.appliedPromo?.title && normalizePlanKey(ficha.appliedPromo.title) === key) return true;
+  if (ficha.appliedPromo?.categoryLabel && normalizePlanKey(ficha.appliedPromo.categoryLabel) === key) return true;
+  if (crossheroLow && crossheroLow === key) return true;
+  return false;
+}
+
 export function isStudentEligibleForVideo(video: Video, student: Student): boolean {
-  const allowedPlans = (video.allowedPlans || []).map(normalizePlanKey).filter(Boolean);
+  const allowedEntries = (video.allowedPlans || []).map((x) => String(x || '').trim()).filter(Boolean);
   const allowedStudents = (video.allowedStudents || []).map((id) => String(id));
   const belts = (video.belts || []).filter((b) => String(b).toUpperCase() !== 'ALL');
 
   const isExplicitStudent = allowedStudents.includes(String(student.id));
-  if (allowedPlans.length > 0 || allowedStudents.length > 0) {
-    const planMatch = allowedPlans.length > 0 && allowedPlans.includes(normalizePlanKey(student.plan));
-    if (!isExplicitStudent && !planMatch) return false;
+  if (allowedEntries.length > 0 || allowedStudents.length > 0) {
+    const planOrPromoMatch = allowedEntries.some((entry) => studentMatchesAllowedEntry(entry, student));
+    if (!isExplicitStudent && !planOrPromoMatch) return false;
     if (video.authorizedOnly !== false && !isExplicitStudent && !student.isPaid) return false;
     return true;
   }

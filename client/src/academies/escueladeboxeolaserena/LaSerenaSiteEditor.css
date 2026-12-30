@@ -226,6 +226,128 @@
   justify-content: flex-end;
 }
 
+.lse-vis-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.lse-vis-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.lse-vis-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.lse-vis-head h3 {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--panel-text, var(--text-main, #161616));
+}
+
+.lse-vis-head span {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--panel-muted, #64748b);
+}
+
+.lse-vis-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.48rem;
+}
+
+.lse-vis-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 13px;
+  border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.1));
+  background: var(--panel-surface, #fafaf8);
+}
+
+.lse-vis-row.is-off {
+  opacity: 0.72;
+}
+
+.lse-vis-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+
+.lse-vis-name {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.lse-vis-info strong {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--panel-text, var(--text-main, #161616));
+}
+
+.lse-vis-tag {
+  font-size: 0.64rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  background: var(--panel-card, rgba(148, 163, 184, 0.16));
+  color: var(--panel-muted, #64748b);
+}
+
+.lse-vis-price {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--panel-muted, #64748b);
+}
+
+.lse-vis-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.38rem;
+  min-width: 96px;
+  min-height: 36px;
+  padding: 0.42rem 0.8rem;
+  border-radius: 999px;
+  border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.14));
+  background: var(--panel-card, #ffffff);
+  color: var(--panel-muted, #64748b);
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+  font-family: inherit;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.lse-vis-toggle.is-on {
+  background: rgba(22, 163, 74, 0.14);
+  border-color: rgba(22, 163, 74, 0.38);
+  color: #22c55e;
+}
+
+.lse-vis-toggle:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 .lse-card-box {
   padding: 1.15rem;
   border-radius: 16px;

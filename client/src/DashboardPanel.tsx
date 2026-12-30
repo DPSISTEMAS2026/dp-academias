@@ -140,12 +140,31 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
     if (discipline.usesBelts) return [];
     const counts = new Map<string, number>();
     for (const s of paidStudents) {
-      const k = String(s.plan || 'Sin plan').trim() || 'Sin plan';
+      const promoTitle = s.ficha?.activePromo?.title
+        || (String(s.ficha?.crossheroPlan || '').toLowerCase().includes('promo') ? s.ficha?.crossheroPlan : '');
+      const k = promoTitle
+        ? `${String(s.plan || 'Plan').trim()} · ${promoTitle}`
+        : (String(s.plan || 'Sin plan').trim() || 'Sin plan');
       counts.set(k, (counts.get(k) || 0) + 1);
     }
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
   }, [discipline.usesBelts, paidStudents]);
   const maxPlan = Math.max(1, ...planBreakdown.map(([, n]) => n));
+
+  const expiringSoon = useMemo(() => {
+    const nowParts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const todayMs = new Date(`${nowParts}T12:00:00Z`).getTime();
+    return paidStudents
+      .map((s) => {
+        const vu = s.ficha?.validUntil ? String(s.ficha.validUntil).slice(0, 10) : '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(vu)) return null;
+        const diff = Math.round((new Date(`${vu}T12:00:00Z`).getTime() - todayMs) / 86400000);
+        if (diff < 0 || diff > 7) return null;
+        return { student: s, validUntil: vu, daysLeft: diff };
+      })
+      .filter((x): x is { student: Student; validUntil: string; daysLeft: number } => Boolean(x))
+      .sort((a, b) => a.daysLeft - b.daysLeft);
+  }, [paidStudents]);
 
   const [tab, setTab] = useState<'hoy' | 'pagos' | 'academia'>('hoy');
   void studentSoftCap;
@@ -249,7 +268,26 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
         )}
         {tab === 'pagos' && (
           <div>
-            {pending.length === 0 && <div className="dash-empty">Nadie con pago pendiente.</div>}
+            {expiringSoon.length > 0 && (
+              <div style={{ padding: '0.65rem 1rem 0.35rem', borderBottom: '1px solid var(--panel-border-light, rgba(0,0,0,0.06))' }}>
+                <div style={{ fontSize: '0.68rem', fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#f59e0b', marginBottom: '0.35rem' }}>
+                  Vencen en los próximos 7 días ({expiringSoon.length})
+                </div>
+                {expiringSoon.slice(0, 6).map((row) => (
+                  <button key={row.student.id} type="button" className="dash-row" onClick={() => onOpenStudent(row.student)} style={{ paddingInline: 0 }}>
+                    <div className="dash-ava"><img src={avatarSrc(row.student.avatar)} alt="" /></div>
+                    <div className="dash-who">
+                      <strong>{row.student.name}</strong>
+                      <span>
+                        {row.student.ficha?.activePromo?.title || row.student.plan || 'Plan'} · {row.validUntil}
+                      </span>
+                    </div>
+                    <em style={{ color: '#f59e0b' }}>{row.daysLeft === 0 ? 'Vence hoy' : `En ${row.daysLeft}d`}</em>
+                  </button>
+                ))}
+              </div>
+            )}
+            {pending.length === 0 && expiringSoon.length === 0 && <div className="dash-empty">Nadie con pago pendiente.</div>}
             {pending.slice(0, 8).map((s) => (
               <button key={s.id} type="button" className="dash-row" onClick={() => onOpenStudent(s)}>
                 <div className="dash-ava"><img src={avatarSrc(s.avatar)} alt="" /></div>

@@ -1,8 +1,27 @@
 import { useEffect, useState } from 'react';
-import { Camera, Check, ExternalLink, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
+import { Camera, Check, ExternalLink, Eye, EyeOff, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
+import type { PlanFees } from '../../types';
 import PanelTabs from '../../PanelTabs';
 import { uploadAcademyFile } from '../../uploadAcademyImage';
 import './LaSerenaSiteEditor.css';
+
+export const LASERENA_DEFAULT_HIDDEN_PLANS = ['Plan Clientas Antiguas'];
+
+const LASERENA_WEB_PLANS: Array<{ key: string; label: string; defaultFee: number; tag?: string }> = [
+  { key: 'Plan Mensual Full', label: 'Plan Mensual Full', defaultFee: 42000 },
+  { key: 'Boxeo Online', label: 'Boxeo Online', defaultFee: 34990 },
+  { key: 'Boxeo Femenino', label: 'Boxeo Femenino', defaultFee: 35000 },
+  { key: 'Plan Clientas Antiguas', label: 'Plan Clientas Antiguas', defaultFee: 35000, tag: 'Interno' },
+  { key: 'Pase Diario', label: 'Pase Diario', defaultFee: 5000 },
+];
+
+const LASERENA_WEB_SECTIONS: Array<{ id: string; label: string }> = [
+  { id: 'planes', label: 'Planes y Tarifas' },
+  { id: 'horarios', label: 'Cartelera de Horarios' },
+  { id: 'clases', label: 'Modalidades en el Ring' },
+  { id: 'fundadora', label: 'Entrenadora (Ámbar)' },
+  { id: 'ubicacion', label: 'Comunidad y Ubicación' },
+];
 
 const ASSET = (file: string) => `/academies/escueladeboxeolaserena/${file}`;
 
@@ -114,6 +133,8 @@ export type LaSerenaSiteConfigState = {
   founderBio2?: string;
   founderQuote?: string;
   photos?: Record<string, string>;
+  hiddenPlans?: string[];
+  hiddenSections?: string[];
   heroSlides: Array<{
     id: string;
     tabTitle: string;
@@ -139,6 +160,7 @@ type Props = {
   apiUrl: string;
   siteUrl: string;
   siteConfig: LaSerenaSiteConfigState;
+  fees?: PlanFees;
   gallery: Array<{ img: string; size?: string }>;
   products: { enabled: boolean; whatsapp: string; items: ProductItem[] };
   onSaveSiteConfig: (next: LaSerenaSiteConfigState) => Promise<boolean>;
@@ -150,14 +172,16 @@ export default function LaSerenaSiteEditor({
   apiUrl,
   siteUrl,
   siteConfig,
+  fees,
   gallery,
   products,
   onSaveSiteConfig,
   onSaveGallery,
   onSaveProducts,
 }: Props) {
-  const [tab, setTab] = useState<'fotos' | 'textos' | 'galeria'>('fotos');
+  const [tab, setTab] = useState<'visibilidad' | 'fotos' | 'textos' | 'galeria'>('visibilidad');
   const [uploadingKey, setUploadingKey] = useState<string | null>(null);
+  const [savingVisibility, setSavingVisibility] = useState<string | null>(null);
   const [savingTexts, setSavingTexts] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
@@ -301,6 +325,61 @@ export default function LaSerenaSiteEditor({
     }
   };
 
+  const hiddenPlans = Array.isArray(siteConfig.hiddenPlans)
+    ? siteConfig.hiddenPlans
+    : LASERENA_DEFAULT_HIDDEN_PLANS;
+  const hiddenSections = Array.isArray(siteConfig.hiddenSections)
+    ? siteConfig.hiddenSections
+    : [];
+
+  const handleTogglePlanVisibility = async (planKey: string) => {
+    setSavingVisibility(`plan:${planKey}`);
+    setFeedback(null);
+    const isCurrentlyHidden = hiddenPlans.includes(planKey);
+    const nextHidden = isCurrentlyHidden
+      ? hiddenPlans.filter((k) => k !== planKey)
+      : [...hiddenPlans, planKey];
+    try {
+      const ok = await onSaveSiteConfig({
+        ...siteConfig,
+        hiddenPlans: nextHidden,
+        hiddenSections,
+      });
+      if (ok) {
+        setFeedback({
+          ok: true,
+          msg: isCurrentlyHidden ? `"${planKey}" visible en la web.` : `"${planKey}" oculto en la web.`,
+        });
+      }
+    } finally {
+      setSavingVisibility(null);
+    }
+  };
+
+  const handleToggleSectionVisibility = async (sectionId: string, label: string) => {
+    setSavingVisibility(`sec:${sectionId}`);
+    setFeedback(null);
+    const isCurrentlyHidden = hiddenSections.includes(sectionId);
+    const nextHidden = isCurrentlyHidden
+      ? hiddenSections.filter((k) => k !== sectionId)
+      : [...hiddenSections, sectionId];
+    try {
+      const ok = await onSaveSiteConfig({
+        ...siteConfig,
+        hiddenPlans,
+        hiddenSections: nextHidden,
+      });
+      if (ok) {
+        setFeedback({
+          ok: true,
+          msg: isCurrentlyHidden ? `Sección "${label}" visible.` : `Sección "${label}" oculta.`,
+        });
+      }
+    } finally {
+      setSavingVisibility(null);
+    }
+  };
+
   const sections = Array.from(new Set(LASERENA_PHOTO_SLOTS.map((s) => s.section)));
 
   return (
@@ -309,11 +388,13 @@ export default function LaSerenaSiteEditor({
         <div>
           <div className="dp-kicker">Sitio web</div>
           <h2>
-            {tab === 'fotos'
-              ? 'Fotos'
-              : tab === 'textos'
-                ? 'Textos y contacto'
-                : 'Galería y equipamiento'}
+            {tab === 'visibilidad'
+              ? 'Qué se muestra en la web'
+              : tab === 'fotos'
+                ? 'Fotos'
+                : tab === 'textos'
+                  ? 'Textos y contacto'
+                  : 'Galería y equipamiento'}
           </h2>
         </div>
         <a
@@ -334,9 +415,10 @@ export default function LaSerenaSiteEditor({
           setFeedback(null);
         }}
         items={[
-          { id: 'fotos', label: 'Fotos del sitio (9)' },
-          { id: 'textos', label: 'Textos y contacto' },
-          { id: 'galeria', label: 'Galería y equipamiento' },
+          { id: 'visibilidad', label: 'Qué mostrar' },
+          { id: 'fotos', label: 'Fotos (9)' },
+          { id: 'textos', label: 'Textos' },
+          { id: 'galeria', label: 'Galería y tienda' },
         ]}
       />
 
@@ -345,6 +427,73 @@ export default function LaSerenaSiteEditor({
           <div className={`lse-feedback ${feedback.ok ? 'is-ok' : 'is-err'}`}>
             {feedback.ok && <Check size={15} />}
             <span>{feedback.msg}</span>
+          </div>
+        )}
+
+        {tab === 'visibilidad' && (
+          <div className="lse-vis-stack">
+            <div className="lse-vis-group">
+              <div className="lse-vis-head">
+                <h3>Planes publicados</h3>
+                <span>El precio se actualiza desde Finanzas</span>
+              </div>
+              <div className="lse-vis-list">
+                {LASERENA_WEB_PLANS.map((pl) => {
+                  const visible = !hiddenPlans.includes(pl.key);
+                  const price = Number(fees?.adults?.[pl.key] ?? pl.defaultFee);
+                  const busy = savingVisibility === `plan:${pl.key}`;
+                  return (
+                    <div key={pl.key} className={`lse-vis-row${visible ? '' : ' is-off'}`}>
+                      <div className="lse-vis-info">
+                        <div className="lse-vis-name">
+                          <strong>{pl.label}</strong>
+                          {pl.tag && <span className="lse-vis-tag">{pl.tag}</span>}
+                        </div>
+                        <span className="lse-vis-price">${price.toLocaleString('es-CL')}</span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleTogglePlanVisibility(pl.key)}
+                        className={`lse-vis-toggle${visible ? ' is-on' : ''}`}
+                      >
+                        {visible ? <Eye size={14} /> : <EyeOff size={14} />}
+                        {busy ? 'Guardando…' : visible ? 'Visible' : 'Oculto'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="lse-vis-group">
+              <div className="lse-vis-head">
+                <h3>Secciones de la página</h3>
+                <span>Activa o apaga bloques completos</span>
+              </div>
+              <div className="lse-vis-list">
+                {LASERENA_WEB_SECTIONS.map((sec) => {
+                  const visible = !hiddenSections.includes(sec.id);
+                  const busy = savingVisibility === `sec:${sec.id}`;
+                  return (
+                    <div key={sec.id} className={`lse-vis-row${visible ? '' : ' is-off'}`}>
+                      <div className="lse-vis-info">
+                        <strong>{sec.label}</strong>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleToggleSectionVisibility(sec.id, sec.label)}
+                        className={`lse-vis-toggle${visible ? ' is-on' : ''}`}
+                      >
+                        {visible ? <Eye size={14} /> : <EyeOff size={14} />}
+                        {busy ? 'Guardando…' : visible ? 'Visible' : 'Oculta'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         )}
 

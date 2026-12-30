@@ -400,10 +400,28 @@ const App: React.FC = () => {
     if (savedMode === 'app' && hasSession) return 'app';
     return 'landing';
   });
-  const [noticeData, setNoticeData] = useState({ 
-    subject: '', 
-    message: ''
+  const [noticeData, setNoticeData] = useState<{
+    subject: string;
+    message: string;
+    audience?: { kind: 'all' | 'active' | 'plan' | 'promo'; value?: string };
+  }>({
+    subject: '',
+    message: '',
+    audience: { kind: 'all', value: '' },
   });
+  const [academyPromotions, setAcademyPromotions] = useState<Array<{
+    id: number;
+    code: string;
+    title: string;
+    promo_type: 'multimonth' | 'discount';
+    plan_name?: string | null;
+    pay_months?: number | null;
+    benefit_months?: number | null;
+    discount_mode?: 'percent' | 'fixed' | null;
+    discount_value?: number | null;
+    category_label?: string | null;
+    is_active: boolean;
+  }>>([]);
   const [role, setRole] = useState<UserRole>(() => localStorage.getItem('role') as UserRole || 'guest');
   const [activeSedeId, setActiveSedeId] = useState<number | null>(() => {
     const s = localStorage.getItem('activeSedeId');
@@ -921,6 +939,8 @@ const App: React.FC = () => {
     founderBio2?: string;
     founderQuote?: string;
     photos?: Record<string, string>;
+    hiddenPlans?: string[];
+    hiddenSections?: string[];
     heroSlides: Array<{
       id: string;
       tabTitle: string;
@@ -1386,12 +1406,24 @@ const App: React.FC = () => {
           founderBio2: siteConfigData.founderBio2 || '',
           founderQuote: siteConfigData.founderQuote || '',
           photos: (siteConfigData.photos && typeof siteConfigData.photos === 'object') ? siteConfigData.photos : {},
+          hiddenPlans: Array.isArray(siteConfigData.hiddenPlans) ? siteConfigData.hiddenPlans : undefined,
+          hiddenSections: Array.isArray(siteConfigData.hiddenSections) ? siteConfigData.hiddenSections : undefined,
           heroSlides: Array.isArray(siteConfigData.heroSlides) ? siteConfigData.heroSlides : [],
         });
       }
       if (feesRes.ok && feesData && typeof feesData === 'object' && feesData.adults) setFees(feesData);
       if (automationRes.ok && automationData && typeof automationData === 'object' && !automationData.error) setAutomation(automationData);
       if (discountCatRes.ok && Array.isArray(discountCatData)) setDiscountCategories(discountCatData);
+
+      // Cargar promociones activas para Biblioteca, Comunicaciones y Nuevo Alumno
+      if (role === 'admin' || role === 'superadmin') {
+        fetch(`${API_URL}/api/admin/promotions`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (d && Array.isArray(d.promotions)) setAcademyPromotions(d.promotions);
+          })
+          .catch(() => {});
+      }
 
       // Sync currentUser with fresh data from server (e.g. admin changed payment status)
       const cachedUser = localStorage.getItem('currentUser');
@@ -1778,7 +1810,25 @@ const App: React.FC = () => {
     const charged = Math.ceil(baseAmount / (1 - rate));
     return { charged, surcharge: charged - baseAmount, rate };
   };
-  const [newStudentData, setNewStudentData] = useState({ name: '', email: '', phone: '', birthDate: '', documentId: '', belt: 'WHITE' as Belt, plan: '3', monthlyFee: 40000, discountCategory: '', discountPercentage: 0, sedeId: '', chargeEnrollment: false });
+  const refreshPromotionsAndCategories = async () => {
+    try {
+      const queryParams = activeSedeId ? `?sedeId=${activeSedeId}` : '';
+      const [pRes, cRes] = await Promise.all([
+        fetch(`${API_URL}/api/admin/promotions`).catch(() => null),
+        fetch(`${API_URL}/api/discount-categories${queryParams}`).catch(() => null),
+      ]);
+      if (pRes?.ok) {
+        const pd = await pRes.json().catch(() => null);
+        if (pd && Array.isArray(pd.promotions)) setAcademyPromotions(pd.promotions);
+      }
+      if (cRes?.ok) {
+        const cd = await cRes.json().catch(() => null);
+        if (Array.isArray(cd)) setDiscountCategories(cd);
+      }
+    } catch { /* noop */ }
+  };
+
+  const [newStudentData, setNewStudentData] = useState({ name: '', email: '', phone: '', birthDate: '', documentId: '', belt: 'WHITE' as Belt, plan: '3', monthlyFee: 40000, discountCategory: '', discountPercentage: 0, promoId: '', sedeId: '', chargeEnrollment: false });
   const [discountCategories, setDiscountCategories] = useState<string[]>(['Convenio Bomberos', 'Profesor', 'Becados']);
   const [isAddingCategory, setIsAddingCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -1894,6 +1944,7 @@ const App: React.FC = () => {
                 : (fees.adults['3'] || 40000),
       discountCategory: '',
       discountPercentage: 0,
+      promoId: '',
       sedeId: activeSedeId ? activeSedeId.toString() : '',
       chargeEnrollment: false,
     });
@@ -2352,12 +2403,26 @@ const App: React.FC = () => {
         body: JSON.stringify(newStudent)
       });
       if (response.ok) {
-        const savedStudent = await response.json();
+        let savedStudent = await response.json();
         const capWarning = savedStudent.capWarning;
         delete savedStudent.capWarning;
+        if (newStudentData.promoId) {
+          try {
+            const pRes = await fetch(`${API_URL}/api/admin/promotions/${newStudentData.promoId}/assign-student`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ studentId: savedStudent.id, markPaidNow: false }),
+            });
+            if (pRes.ok) {
+              const pd = await pRes.json().catch(() => null);
+              if (pd?.student) savedStudent = pd.student;
+              refreshPromotionsAndCategories();
+            }
+          } catch { /* noop */ }
+        }
         setStudents([...students, savedStudent]);
         if (typeof capWarning?.count === 'number') setAcademyStudentCount(capWarning.count);
-        setNewStudentData({ name: '', email: '', phone: '', birthDate: '', documentId: '', belt: 'WHITE' as Belt, plan: isNsAdd ? 'BJJ' : '3', monthlyFee: 40000, discountCategory: '', discountPercentage: 0, sedeId: '', chargeEnrollment: false });
+        setNewStudentData({ name: '', email: '', phone: '', birthDate: '', documentId: '', belt: 'WHITE' as Belt, plan: isNsAdd ? 'BJJ' : '3', monthlyFee: 40000, discountCategory: '', discountPercentage: 0, promoId: '', sedeId: '', chargeEnrollment: false });
         setIsAddingStudent(false);
         if (existingStudentSameEmail) {
           alert(`Alumno familiar registrado. Se asignó la misma clave de acceso para vincular las cuentas.${capWarning ? `\n\nAviso: la academia tiene ${capWarning.count} alumnos (referencia ${capWarning.softCap}). El alta no se corta.` : ''}`);
@@ -3725,18 +3790,35 @@ const App: React.FC = () => {
           <AnimatePresence>
             {activeTab === 'dashboard' && (
               <motion.div key="dashboard" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} transition={{ duration: 0.3 }}>
-                {noticeData.subject && !isNoticeDismissed && (
+                {(() => {
+                  if (!noticeData.subject || isNoticeDismissed) return false;
+                  const aud = noticeData.audience;
+                  if (!aud || aud.kind === 'all') return true;
+                  if (aud.kind === 'active') return Boolean(currentUser?.isPaid);
+                  if (aud.kind === 'plan') {
+                    const target = String(aud.value || '').trim().toLowerCase();
+                    return !target || String(currentUser?.plan || '').trim().toLowerCase().includes(target);
+                  }
+                  if (aud.kind === 'promo') {
+                    const target = String(aud.value || '').trim().toUpperCase();
+                    if (!target) return true;
+                    const f = currentUser?.ficha || {};
+                    return [f.activePromo?.code, f.appliedPromo?.code, f.pendingPromo?.code]
+                      .some((c) => String(c || '').toUpperCase() === target)
+                      || (target.includes('3X2') && String(f.crossheroPlan || '').toLowerCase().includes('3x2'));
+                  }
+                  return true;
+                })() && (
                   <motion.div 
                     initial={{ opacity: 0, y: -15, scale: 0.98 }} 
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -15 }}
                     transition={{ type: 'spring', stiffness: 400, damping: 25 }}
                     style={{ 
-                      background: 'linear-gradient(135deg, rgba(0,105,112,0.1) 0%, rgba(26,163,171,0.14) 100%)', 
+                      background: 'var(--logo-green-soft, rgba(0,105,112,0.1))', 
                       backdropFilter: 'blur(12px)',
                       WebkitBackdropFilter: 'blur(12px)',
-                      border: '1.5px solid rgba(0,105,112,0.28)', 
-                      boxShadow: '0 12px 28px -8px rgba(0,105,112,0.18)',
+                      border: '1.5px solid var(--panel-green-border, rgba(0,105,112,0.28))', 
                       padding: '1.1rem 1.4rem', 
                       borderRadius: '1.4rem', 
                       marginBottom: '1.8rem', 
@@ -3748,16 +3830,12 @@ const App: React.FC = () => {
                       gap: '1rem'
                     }}
                   >
-                    {/* Glowing ambient background */}
-                    <div style={{ position: 'absolute', top: '-40px', left: '-20px', width: '120px', height: '120px', background: '#006970', filter: 'blur(45px)', opacity: 0.18, pointerEvents: 'none' }} />
-
                     <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flex: 1, minWidth: 0, position: 'relative', zIndex: 1 }}>
                       <div style={{ 
-                        background: 'linear-gradient(135deg, #006970, #1aa3ab)', 
+                        background: 'var(--logo-green, #006970)', 
                         padding: '0.7rem', 
                         borderRadius: '14px', 
                         color: '#fff',
-                        boxShadow: '0 4px 14px rgba(0,105,112,0.35)',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -3767,17 +3845,17 @@ const App: React.FC = () => {
                       </div>
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.15rem' }}>
-                          <span style={{ fontSize: '0.65rem', fontWeight: 900, color: '#006970', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
+                          <span style={{ fontSize: '0.65rem', fontWeight: 900, color: 'var(--logo-green, #006970)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
                             Aviso de la academia
                           </span>
                         </div>
-                        <h4 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 900, color: 'var(--text-main)', lineHeight: 1.3 }}>
+                        <h4 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 900, color: 'var(--panel-text, var(--text-main))', lineHeight: 1.3 }}>
                           {noticeData.subject}
                         </h4>
-                        <p style={{ margin: '0.2rem 0 0', fontSize: '0.85rem', color: 'var(--text-muted)', lineHeight: 1.45, wordBreak: 'break-word' }}>
+                        <p style={{ margin: '0.2rem 0 0', fontSize: '0.85rem', color: 'var(--panel-muted, var(--text-muted))', lineHeight: 1.45, wordBreak: 'break-word' }}>
                           {(noticeData.message ?? '').split(/(\*\*.*?\*\*)/g).map((part: string, index: number) => 
                             part.startsWith('**') && part.endsWith('**') ? 
-                              <strong key={index} style={{ color: '#006970', fontWeight: 800 }}>{part.slice(2, -2)}</strong> : 
+                              <strong key={index} style={{ color: 'var(--logo-green, #006970)', fontWeight: 800 }}>{part.slice(2, -2)}</strong> : 
                               part
                           )}
                         </p>
@@ -6041,6 +6119,7 @@ const App: React.FC = () => {
                 videos={videos}
                 students={students}
                 academySlug={publicAcademy?.slug}
+                promotions={academyPromotions}
                 onVideosChange={setVideos}
                 onPlayVideo={setPlayingVideo}
               />
@@ -6152,81 +6231,123 @@ const App: React.FC = () => {
                 />
                 <div className="dp-body">
               {commTab === 'aviso' && (
-              <div className="glass" style={{ padding: '2.5rem', borderRadius: '2rem', border: '1px solid var(--glass-border)', background: 'var(--panel-card)', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                  <div style={{ width: '45px', height: '45px', borderRadius: '12px', background: 'rgba(0,105,112,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#006970' }}>
-                    <Bell size={22} />
+              <div className="glass" style={{ padding: isMobile ? '1.2rem' : '1.8rem', borderRadius: '1.4rem', border: '1px solid var(--panel-border)', background: 'var(--panel-card)', display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+                  <div style={{ width: '42px', height: '42px', borderRadius: '12px', background: 'var(--logo-green-soft, rgba(0,105,112,0.12))', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--logo-green)' }}>
+                    <Bell size={20} />
                   </div>
                   <div>
-                    <h3 style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--text-main)' }}>Editor de aviso</h3>
-                    <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Redacta el mensaje para el portal y el email.</p>
+                    <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--panel-text)', margin: 0 }}>Aviso en el portal</h3>
+                    <p style={{ fontSize: '0.78rem', color: 'var(--panel-muted)', margin: '2px 0 0' }}>Se muestra destacado al entrar al portal de alumnos.</p>
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                  <label style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--text-muted)' }}>ASUNTO DEL MENSAJE</label>
-                  <input type="text" value={noticeData.subject} onChange={e => setNoticeData({ ...noticeData, subject: e.target.value })}
-                    placeholder="Ej: Cambio de horario este viernes"
-                    style={{ padding: '1rem', background: 'var(--panel-surface)', border: '1px solid var(--panel-border)', borderRadius: '1rem', color: 'var(--text-main)', outline: 'none', fontWeight: 700 }} />
-                  
-                  <label style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--text-muted)' }}>CUERPO DEL AVISO</label>
-                  <textarea rows={6} value={noticeData.message} onChange={e => setNoticeData({ ...noticeData, message: e.target.value })}
-                    placeholder="Escribe aquí el contenido de la notificación..."
-                    style={{ padding: '1rem', background: 'var(--panel-surface)', border: '1px solid var(--panel-border)', borderRadius: '1rem', color: 'var(--text-main)', outline: 'none', resize: 'none', fontSize: '0.9rem' }} />
+                <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '0.75rem' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                    <label style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)' }}>DIRIGIDO A</label>
+                    <select
+                      value={noticeData.audience?.kind || 'all'}
+                      onChange={(e) => setNoticeData({ ...noticeData, audience: { kind: e.target.value as any, value: '' } })}
+                      style={{ padding: '0.8rem 0.9rem', background: 'var(--panel-surface)', border: '1px solid var(--panel-border)', borderRadius: '0.85rem', color: 'var(--panel-text)', outline: 'none', fontWeight: 700, fontSize: '0.88rem' }}
+                    >
+                      <option value="all">Todos los alumnos</option>
+                      <option value="active">Solo alumnos al día</option>
+                      <option value="plan">Un plan específico</option>
+                      {academyPromotions.length > 0 && <option value="promo">Una promoción / convenio</option>}
+                    </select>
+                  </div>
+
+                  {noticeData.audience?.kind === 'plan' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                      <label style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)' }}>PLAN</label>
+                      <select
+                        value={noticeData.audience?.value || ''}
+                        onChange={(e) => setNoticeData({ ...noticeData, audience: { kind: 'plan', value: e.target.value } })}
+                        style={{ padding: '0.8rem 0.9rem', background: 'var(--panel-surface)', border: '1px solid var(--panel-border)', borderRadius: '0.85rem', color: 'var(--panel-text)', outline: 'none', fontWeight: 700, fontSize: '0.88rem' }}
+                      >
+                        <option value="">Selecciona un plan…</option>
+                        {(publicAcademy?.slug === 'escueladeboxeolaserena'
+                          ? ['Plan Mensual Full', 'Boxeo Online', 'Boxeo Femenino', 'Plan Clientas Antiguas', 'Pase Diario']
+                          : Array.from(new Set(students.map((s) => String(s.plan || '').trim()).filter(Boolean)))
+                        ).map((pl) => (
+                          <option key={pl} value={pl}>{pl}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {noticeData.audience?.kind === 'promo' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                      <label style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)' }}>PROMOCIÓN</label>
+                      <select
+                        value={noticeData.audience?.value || ''}
+                        onChange={(e) => setNoticeData({ ...noticeData, audience: { kind: 'promo', value: e.target.value } })}
+                        style={{ padding: '0.8rem 0.9rem', background: 'var(--panel-surface)', border: '1px solid var(--panel-border)', borderRadius: '0.85rem', color: 'var(--panel-text)', outline: 'none', fontWeight: 700, fontSize: '0.88rem' }}
+                      >
+                        <option value="">Selecciona una promoción…</option>
+                        {academyPromotions.map((pr) => (
+                          <option key={pr.id} value={pr.code}>{pr.title} ({pr.code})</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
 
-                <div style={{ padding: '1.2rem', background: 'rgba(0,105,112,0.06)', borderRadius: '1.2rem', border: '1px dashed #006970' }}>
-                  <p style={{ fontSize: '0.75rem', color: '#006970', fontWeight: 700, lineHeight: 1.5 }}>
-                    Este mensaje aparece como aviso en el portal de los alumnos. No consume créditos de email.
-                  </p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+                  <label style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)' }}>ASUNTO DEL AVISO</label>
+                  <input type="text" value={noticeData.subject} onChange={e => setNoticeData({ ...noticeData, subject: e.target.value })}
+                    placeholder="Ej: Cambio de horario este viernes"
+                    style={{ padding: '0.9rem 1rem', background: 'var(--panel-surface)', border: '1px solid var(--panel-border)', borderRadius: '0.9rem', color: 'var(--panel-text)', outline: 'none', fontWeight: 700 }} />
+                  
+                  <label style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-muted)' }}>MENSAJE</label>
+                  <textarea rows={5} value={noticeData.message} onChange={e => setNoticeData({ ...noticeData, message: e.target.value })}
+                    placeholder="Escribe el aviso para tus alumnos..."
+                    style={{ padding: '0.9rem 1rem', background: 'var(--panel-surface)', border: '1px solid var(--panel-border)', borderRadius: '0.9rem', color: 'var(--panel-text)', outline: 'none', resize: 'none', fontSize: '0.9rem' }} />
                 </div>
 
                 <button onClick={async () => {
-                  if(!noticeData.subject || !noticeData.message) return alert('Por favor escribe un asunto y un mensaje.');
-                  if(confirm('¿Enviar este aviso a todos los alumnos?')) {
+                  if(!noticeData.subject || !noticeData.message) return alert('Escribe un asunto y un mensaje.');
+                  if((noticeData.audience?.kind === 'plan' || noticeData.audience?.kind === 'promo') && !noticeData.audience?.value) {
+                    return alert('Selecciona el plan o promoción destino.');
+                  }
+                  if(confirm('¿Publicar este aviso en el portal?')) {
                     try {
                       setIsSendingNotice(true);
                       const queryParams = activeSedeId ? `?sedeId=${activeSedeId}` : '';
                       const res = await fetch(`${API_URL}/api/admin/broadcast${queryParams}`, { 
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ subject: noticeData.subject, message: noticeData.message })
+                        body: JSON.stringify({ subject: noticeData.subject, message: noticeData.message, audience: noticeData.audience })
                       });
                       const data = await res.json();
-                      alert(data.message || 'Notificación enviada');
-                    } catch(e) { alert('Error en el envío'); }
+                      alert(data.message || 'Aviso publicado');
+                    } catch(e) { alert('Error al publicar el aviso'); }
                     finally { setIsSendingNotice(false); }
                   }
                 }} disabled={isSendingNotice} className="btn-primary" 
-                  style={{ padding: '1.2rem', borderRadius: '1rem', fontWeight: 800, justifyContent: 'center', background: '#006970', boxShadow: '0 10px 20px rgba(0,105,112,0.22)' }}>
-                  {isSendingNotice ? 'Enviando...' : 'Enviar aviso'}
+                  style={{ padding: '1rem', borderRadius: '0.95rem', fontWeight: 800, justifyContent: 'center', background: 'var(--logo-green)' }}>
+                  {isSendingNotice ? 'Publicando...' : 'Publicar aviso'}
                 </button>
               </div>
               )}
 
               {commTab === 'cumple' && (
-              <div className="glass" style={{ padding: '1rem 0 0', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                  <div style={{ width: '45px', height: '45px', borderRadius: '12px', background: 'rgba(0,105,112,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#006970' }}>
-                    <Calendar size={22} />
+              <div className="glass" style={{ padding: '1rem 0 0', display: 'flex', flexDirection: 'column', gap: '1.2rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+                  <div style={{ width: '42px', height: '42px', borderRadius: '12px', background: 'var(--logo-green-soft, rgba(0,105,112,0.12))', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--logo-green)' }}>
+                    <Calendar size={20} />
                   </div>
                   <div>
-                    <h3 style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--text-main)' }}>Saludos de cumpleaños</h3>
-                    <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Envía felicitaciones a quienes cumplen hoy.</p>
+                    <h3 style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--panel-text)', margin: 0 }}>Saludos de cumpleaños</h3>
+                    <p style={{ fontSize: '0.78rem', color: 'var(--panel-muted)', margin: '2px 0 0' }}>Envía felicitaciones por correo a quienes cumplen hoy ({new Date().toLocaleDateString('es-CL', { day: 'numeric', month: 'long' })}).</p>
                   </div>
-                </div>
-
-                <div style={{ padding: '1.2rem', background: 'rgba(0,105,112,0.06)', borderRadius: '1.2rem', border: '1px dashed #006970' }}>
-                  <p style={{ fontSize: '0.75rem', color: '#006970', fontWeight: 700, lineHeight: 1.5 }}>
-                    El sistema busca a los alumnos que cumplen hoy ({new Date().toLocaleDateString('es-CL', { day: 'numeric', month: 'long' })}) y les envía un correo de la academia.
-                  </p>
                 </div>
 
                 <button 
                   onClick={handleSendBirthdayGreetings} 
                   disabled={isSendingBirthdays}
                   className="btn-primary" 
-                  style={{ padding: '1.2rem', borderRadius: '1rem', fontWeight: 800, justifyContent: 'center', background: '#006970', boxShadow: '0 10px 20px rgba(0,105,112,0.2)' }}
+                  style={{ padding: '1rem', borderRadius: '0.95rem', fontWeight: 800, justifyContent: 'center', background: 'var(--logo-green)' }}
                 >
                   <motion.div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
                     {isSendingBirthdays ? 'Procesando...' : 'Enviar saludos de hoy'}
@@ -6398,6 +6519,7 @@ const App: React.FC = () => {
                   students={students}
                   formatCLP={formatCLP}
                   onRefreshStudents={() => fetchDataForSede(activeSedeId, true)}
+                  onPromotionsChanged={refreshPromotionsAndCategories}
                 />
               </Suspense>
             </motion.div>
@@ -6411,6 +6533,7 @@ const App: React.FC = () => {
                     apiUrl={API_URL}
                     siteUrl={publicAcademy.customDomain ? `https://${publicAcademy.customDomain}` : `${window.location.origin}/?preview=laserena`}
                     siteConfig={liveSiteConfig}
+                    fees={fees}
                     gallery={liveGallery}
                     products={liveProducts}
                     onSaveSiteConfig={async (next) => {
@@ -7088,19 +7211,25 @@ const App: React.FC = () => {
               )}
 
               {effectiveSettingsTab === 'claves' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '2.5rem' }}>
-                  <div>
-                    <label style={{ display: 'block', marginBottom: '1rem', fontWeight: 800, fontSize: '0.8rem', color: 'var(--text-muted)' }}>DÍA DE COBRO (MENSUAL)</label>
-                    <input type="range" min="1" max="28" value={automation.reminderDay} onChange={e => {
-                      const newAuto = { ...automation, reminderDay: parseInt(e.target.value) };
-                      setAutomation(newAuto);
-                      handleSaveAutomation(newAuto);
-                    }} style={{ width: '100%', accentColor: 'var(--logo-green)' }} />
-                    <p style={{ marginTop: '1rem', fontSize: '1.2rem', fontWeight: 900 }}>Hoy es el día {automation.reminderDay}</p>
-                  </div>
-                  <button className="btn-primary" style={{ width: '100%', justifyContent: 'center', padding: '1.5rem', borderRadius: '2rem' }} onClick={() => setIsSendingNotice(true)}>ENVIAR COMUNICADO MASIVO</button>
-                  <button className="btn-secondary" style={{ width: '100%', justifyContent: 'center', padding: '1.5rem', borderRadius: '2rem', borderColor: 'var(--logo-green)', color: 'var(--logo-green)' }} onClick={handleGeneratePasswordsForAll}>GENERAR CLAVES A ALUMNOS ANTIGUOS</button>
-                  <button className="btn-primary" style={{ width: '100%', background: '#111', color: '#fff', border: '1px solid #333', justifyContent: 'center', padding: '1.2rem', borderRadius: '2rem' }} onClick={() => handleSendCredentialsByEmail('ALL')}>SOLO ENVIAR CREDENCIALES POR EMAIL (SIN NOTIFICACIÓN)</button>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1.4rem' }}>
+                  {automation.patCycleMode === '30_days_from_first_payment' ? (
+                    <div style={{ padding: '0.95rem 1.1rem', borderRadius: '1rem', background: 'var(--panel-surface)', border: '1px solid var(--panel-border)', fontSize: '0.84rem', color: 'var(--panel-muted)', fontWeight: 600 }}>
+                      <strong style={{ color: 'var(--panel-text)' }}>Ciclo de vencimiento activo:</strong> cada 30 días desde el primer pago (puedes cambiarlo en Finanzas → Automatización).
+                    </div>
+                  ) : (
+                    <div>
+                      <label style={{ display: 'block', marginBottom: '0.8rem', fontWeight: 800, fontSize: '0.8rem', color: 'var(--panel-muted)' }}>DÍA DE COBRO (MENSUAL)</label>
+                      <input type="range" min="1" max="28" value={automation.reminderDay} onChange={e => {
+                        const newAuto = { ...automation, reminderDay: parseInt(e.target.value) };
+                        setAutomation(newAuto);
+                        handleSaveAutomation(newAuto);
+                      }} style={{ width: '100%', accentColor: 'var(--logo-green)' }} />
+                      <p style={{ marginTop: '0.6rem', fontSize: '1.05rem', fontWeight: 900 }}>Día de vencimiento: {automation.reminderDay} de cada mes</p>
+                    </div>
+                  )}
+                  <button className="btn-primary" style={{ width: '100%', justifyContent: 'center', padding: '1rem', borderRadius: '1rem' }} onClick={() => setActiveTab('communications')}>IR A COMUNICACIONES</button>
+                  <button className="btn-secondary" style={{ width: '100%', justifyContent: 'center', padding: '1rem', borderRadius: '1rem', borderColor: 'var(--logo-green)', color: 'var(--logo-green)' }} onClick={handleGeneratePasswordsForAll}>GENERAR CLAVES A ALUMNOS SIN CLAVE</button>
+                  <button className="btn-primary" style={{ width: '100%', background: '#111', color: '#fff', border: '1px solid #333', justifyContent: 'center', padding: '1rem', borderRadius: '1rem' }} onClick={() => handleSendCredentialsByEmail('ALL')}>ENVIAR CREDENCIALES POR CORREO</button>
                 </div>
               )}
                 </div>
@@ -7253,6 +7382,33 @@ const App: React.FC = () => {
                     </div>
                   )}
                   
+                  {academyPromotions.some((p) => p.is_active) && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', width: '100%' }}>
+                      <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>PROMOCIÓN / CONVENIO ACTIVO (OPCIONAL)</label>
+                      <select
+                        style={{ width: '100%', boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#fff', color: '#111', fontWeight: 800, fontSize: '0.92rem', outline: 'none', cursor: 'pointer' }}
+                        value={newStudentData.promoId}
+                        onChange={(e) => {
+                          const pid = e.target.value;
+                          const hit = academyPromotions.find((p) => String(p.id) === pid);
+                          if (hit?.plan_name) {
+                            const autoFee = fees.adults[hit.plan_name] || newStudentData.monthlyFee;
+                            setNewStudentData({ ...newStudentData, promoId: pid, plan: hit.plan_name, monthlyFee: autoFee });
+                          } else {
+                            setNewStudentData({ ...newStudentData, promoId: pid });
+                          }
+                        }}
+                      >
+                        <option value="">Sin promoción</option>
+                        {academyPromotions.filter((p) => p.is_active).map((p) => (
+                          <option key={p.id} value={String(p.id)}>
+                            {p.title} ({p.promo_type === 'multimonth' ? `${p.benefit_months}x${p.pay_months}` : (p.discount_mode === 'fixed' ? `-$${p.discount_value}` : `${p.discount_value}% OFF`)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
                   <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'minmax(0, 2fr) minmax(0, 1fr)', gap: '0.75rem', width: '100%' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', minWidth: 0 }}>
                         <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>CATEGORÍA DESCUENTO</label>
@@ -7387,7 +7543,7 @@ const App: React.FC = () => {
                 setPhotoLightboxStudent(selectedStudent);
               }}
               onAddFamily={() => {
-                setNewStudentData({ name: '', email: selectedStudent.email || '', phone: selectedStudent.phone || '', birthDate: '', documentId: '', belt: 'WHITE', plan: selectedStudent.plan ? selectedStudent.plan.toString() : (publicAcademy?.slug === 'northsidefightclub' ? 'BJJ' : '3'), monthlyFee: selectedStudent.monthlyFee || 40000, discountCategory: '', discountPercentage: 0, sedeId: selectedStudent.sedeId?.toString() || selectedStudent.sede_id?.toString() || '', chargeEnrollment: false });
+                setNewStudentData({ name: '', email: selectedStudent.email || '', phone: selectedStudent.phone || '', birthDate: '', documentId: '', belt: 'WHITE', plan: selectedStudent.plan ? selectedStudent.plan.toString() : (publicAcademy?.slug === 'northsidefightclub' ? 'BJJ' : '3'), monthlyFee: selectedStudent.monthlyFee || 40000, discountCategory: '', discountPercentage: 0, promoId: '', sedeId: selectedStudent.sedeId?.toString() || selectedStudent.sede_id?.toString() || '', chargeEnrollment: false });
                 setSelectedStudent(null);
                 setIsAddingStudent(true);
               }}

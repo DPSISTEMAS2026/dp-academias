@@ -7,6 +7,7 @@ import PanelTabs from './PanelTabs';
 import { uploadAcademyFile, uploadAcademyImage } from './uploadAcademyImage';
 import {
   extractYouTubeId,
+  formatVideoAccessLabel,
   inspectLocalVideo,
   isDirectVideoUrl,
   isStudentEligibleForVideo,
@@ -25,11 +26,20 @@ type ProgressRow = {
   saved: boolean;
 };
 
+type PromotionSummary = {
+  id: number;
+  code: string;
+  title: string;
+  promo_type: 'multimonth' | 'discount';
+  is_active: boolean;
+};
+
 type Props = {
   apiUrl: string;
   videos: Video[];
   students: Student[];
   academySlug?: string;
+  promotions?: PromotionSummary[];
   onVideosChange: (next: Video[]) => void;
   onPlayVideo?: (video: Video) => void;
 };
@@ -60,12 +70,16 @@ const emptyForm = (defaultDiscipline = 'Jiu-Jitsu', usesBelts = true): Omit<Vide
   duration: '',
 });
 
-export default function LibraryPanel({ apiUrl, videos, students, academySlug, onVideosChange, onPlayVideo }: Props) {
+export default function LibraryPanel({ apiUrl, videos, students, academySlug, promotions = [], onVideosChange, onPlayVideo }: Props) {
   const discipline = getAcademyDiscipline(academySlug);
   const isLaSerena = String(academySlug || '').toLowerCase() === 'escueladeboxeolaserena';
   const beltChoices = beltOrderForAcademy(academySlug).map((id) => ({ id, label: BELT_LABELS[id] || id }));
 
   const orderedVideos = useMemo(() => sortVideosBySequence(videos), [videos]);
+  const promoChoices = useMemo(
+    () => (promotions || []).map((p) => ({ value: `promo:${p.code}`, label: p.title, code: p.code, active: p.is_active })),
+    [promotions]
+  );
 
   const planChoices = useMemo(() => {
     const base = isLaSerena ? [...LASERENA_PLANS] : [];
@@ -394,7 +408,7 @@ export default function LibraryPanel({ apiUrl, videos, students, academySlug, on
               </strong>
               <span>
                 {v.allowedPlans?.length
-                  ? v.allowedPlans.join(', ')
+                  ? v.allowedPlans.map((p) => formatVideoAccessLabel(p, promotions)).join(', ')
                   : v.allowedStudents?.length
                     ? `${v.allowedStudents.length} alumno${v.allowedStudents.length === 1 ? '' : 's'}`
                     : 'Todos'}
@@ -419,7 +433,7 @@ export default function LibraryPanel({ apiUrl, videos, students, academySlug, on
             {tab === 'seguimiento' && selected && (
               <div className="lb-access-tags">
                 {(selected.allowedPlans || []).map((p) => (
-                  <span key={p} className="lb-tag">{p}</span>
+                  <span key={p} className="lb-tag">{formatVideoAccessLabel(p, promotions)}</span>
                 ))}
                 {(selected.allowedStudents || []).length > 0 && (
                   <span className="lb-tag">
@@ -658,6 +672,26 @@ export default function LibraryPanel({ apiUrl, videos, students, academySlug, on
                 ))}
               </div>
 
+              {promoChoices.length > 0 && (
+                <>
+                  <div className="lb-access-head" style={{ marginTop: 10 }}>
+                    <span className="lb-kicker">Promociones y convenios</span>
+                  </div>
+                  <div className="lb-belts">
+                    {promoChoices.map((pr) => (
+                      <button
+                        type="button"
+                        key={pr.value}
+                        className={(form.allowedPlans || []).includes(pr.value) ? 'on' : ''}
+                        onClick={() => toggleFormPlan(pr.value)}
+                      >
+                        {pr.label}{!pr.active ? ' (pausada)' : ''}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+
               <div className="lb-access-head" style={{ marginTop: 10 }}>
                 <span className="lb-kicker">
                   Alumnos específicos {(form.allowedStudents || []).length > 0 ? `(${form.allowedStudents!.length})` : ''}
@@ -775,6 +809,33 @@ export default function LibraryPanel({ apiUrl, videos, students, academySlug, on
                       </button>
                     ))}
                   </div>
+
+                  {promoChoices.length > 0 && (
+                    <>
+                      <div className="lb-access-head" style={{ marginTop: 10 }}>
+                        <span className="lb-kicker">Promociones y convenios</span>
+                      </div>
+                      <div className="lb-belts">
+                        {promoChoices.map((pr) => (
+                          <button
+                            type="button"
+                            key={pr.value}
+                            className={editDraft.allowedPlans.includes(pr.value) ? 'on' : ''}
+                            onClick={() =>
+                              setEditDraft((prev) => ({
+                                ...prev,
+                                allowedPlans: prev.allowedPlans.includes(pr.value)
+                                  ? prev.allowedPlans.filter((p) => p !== pr.value)
+                                  : [...prev.allowedPlans, pr.value],
+                              }))
+                            }
+                          >
+                            {pr.label}{!pr.active ? ' (pausada)' : ''}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
 
                   <div className="lb-access-head" style={{ marginTop: 10 }}>
                     <span className="lb-kicker">

@@ -15,6 +15,7 @@
   - `kodomosensei.cl` (`kodomosensei`, Netlify DNS `p02`, NS guardados en NIC Chile)
   - `boxingclubnavarrete.cl` (`boxingclubnavarrete`, Netlify DNS `p09`, NS guardados en NIC Chile, `academias.custom_domain` actualizado en Supabase)
 - **Infraestructura:**
+  - **WhatsApp Cloud API (Meta · listo para enchufar chip prepago):** tabla `whatsapp_reminder_logs` creada en Supabase (candado único `(academia_id, student_id, cycle_key)` = máx. 1 mensaje por alumno por ciclo), cron diario `09:30 Chile` en `server/index.js` con plantilla `UTILITY` `dp_recordatorio_mensualidad` (6 variables: nombre, academia, plan, monto, vencimiento, link al portal/app), control + prueba + historial en `PaymentsPanel.tsx`, y guía paso a paso en `docs/whatsapp-meta-setup.md`. Solo falta conectar el chip prepago en Meta Developers y cargar `WHATSAPP_API_TOKEN` + `WHATSAPP_PHONE_NUMBER_ID` en Render.
   - **Supabase Free (`ydbefwfqkimznydpybss`):** ~13 MB / 500 MB, 100% cache hit. *Plan:* subir a Supabase Pro (\$25/mes) cuando cierre Alliance Providencia (backups diarios y PITR).
   - **Render Starter (`dp-academias-api`):** <0.5% CPU, ~91–126 MB / 512 MB RAM.
   - **Cloudflare R2:** ~2.32 MB usados de techo duro 8 GB gratis (`POST /api/media/upload-video` con streaming a archivo temporal y tope de 50 MB por video / 500 MB por academia).

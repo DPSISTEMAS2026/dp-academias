@@ -405,6 +405,134 @@
   color: var(--panel-text, #161616);
 }
 
+.pay-wa-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.95rem 1rem;
+  border-radius: 14px;
+  border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.1));
+  background: var(--panel-surface, #f8fafc);
+}
+
+.pay-wa-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.pay-wa-head strong {
+  display: block;
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--panel-text, #161616);
+}
+
+.pay-wa-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--panel-muted, #64748b);
+}
+
+.pay-wa-pill {
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 0.2rem 0.58rem;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.pay-wa-pill.is-ok {
+  background: rgba(22, 163, 74, 0.14);
+  color: #22c55e;
+}
+
+.pay-wa-pill.is-wait {
+  background: rgba(217, 119, 6, 0.14);
+  color: #f59e0b;
+}
+
+.pay-wa-preview {
+  padding: 0.7rem 0.82rem;
+  border-radius: 11px;
+  background: var(--panel-card, #ffffff);
+  border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.08));
+}
+
+.pay-wa-preview span {
+  display: block;
+  font-size: 0.64rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--panel-muted, #64748b);
+  margin-bottom: 0.25rem;
+}
+
+.pay-wa-preview p {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--panel-text, #161616);
+  word-break: break-word;
+}
+
+.pay-wa-test-row {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.pay-wa-test-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.55rem 0.72rem;
+  border-radius: 10px;
+  border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.14));
+  background: var(--panel-card, #ffffff);
+  color: var(--panel-text, #161616);
+  font-size: 0.82rem;
+  font-family: inherit;
+}
+
+.pay-wa-logs-toggle {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--logo-green, #006970);
+  font-size: 0.74rem;
+  font-weight: 800;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.pay-wa-logs {
+  margin-top: 0.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+}
+
+.pay-wa-log-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.74rem;
+  padding: 0.42rem 0.6rem;
+  border-radius: 8px;
+  background: var(--panel-card, #ffffff);
+  border: 1px solid var(--panel-border, rgba(22, 22, 22, 0.06));
+}
+
+.pay-wa-log-row span {
+  color: var(--panel-muted, #64748b);
+  white-space: nowrap;
+}
+
 .pay-wa-metrics {
   display: grid;
   grid-template-columns: 1fr 1fr;

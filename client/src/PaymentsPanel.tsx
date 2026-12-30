@@ -140,7 +140,7 @@ export default function PaymentsPanel({
     transfer: true,
     patEnabled: isKodomo || isLaSerena,
     patCycleMode: isKodomo || isLaSerena ? '30_days_from_first_payment' : 'fixed_day',
-    whatsappMonthlyReminder: true,
+    whatsappMonthlyReminder: false,
     whatsappExcludeInactiveDays: INACTIVE_DAYS_THRESHOLD,
     ...automation,
   });
@@ -166,6 +166,18 @@ export default function PaymentsPanel({
     chargeAmount: number;
     initPoint: string;
   } | null>(null);
+  const [waSummary, setWaSummary] = useState<{
+    configured: boolean;
+    templateName: string;
+    candidatesCount: number;
+    alreadySentThisCycle: number;
+    samplePreview: string;
+    logs: Array<{ id: number; student_name?: string; phone: string; due_date?: string; status: string; sent_at: string }>;
+  } | null>(null);
+  const [waTestPhone, setWaTestPhone] = useState('');
+  const [waTestBusy, setWaTestBusy] = useState(false);
+  const [waTestMsg, setWaTestMsg] = useState('');
+  const [showWaLogs, setShowWaLogs] = useState(false);
 
   useEffect(() => { setDraftFees(fees); }, [fees]);
   useEffect(() => {
@@ -198,10 +210,47 @@ export default function PaymentsPanel({
       .finally(() => setSubsLoading(false));
   };
 
+  const loadWaSummary = () => {
+    if (!apiUrl) return;
+    const qs = sedeId ? `?sedeId=${encodeURIComponent(String(sedeId))}` : '';
+    fetch(`${apiUrl}/api/admin/whatsapp/summary${qs}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && typeof data === 'object' && !data.error) setWaSummary(data);
+      })
+      .catch(() => {});
+  };
+
   useEffect(() => {
     loadMpStatus();
+    loadWaSummary();
     if (isLaSerena) loadSubscriptions();
   }, [apiUrl, sedeId, isLaSerena]);
+
+  const handleSendWaTest = async () => {
+    if (!apiUrl || !waTestPhone.trim() || waTestBusy) return;
+    setWaTestBusy(true);
+    setWaTestMsg('');
+    try {
+      const res = await fetch(`${apiUrl}/api/admin/whatsapp/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: waTestPhone.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'No se pudo enviar la prueba.');
+      setWaTestMsg(
+        data.mode === 'LIVE_API'
+          ? '✓ WhatsApp de prueba enviado por Meta API.'
+          : '✓ Simulación lista (falta conectar el chip prepago en Meta/Render).'
+      );
+      loadWaSummary();
+    } catch (err) {
+      setWaTestMsg(err instanceof Error ? err.message : 'Error al probar WhatsApp.');
+    } finally {
+      setWaTestBusy(false);
+    }
+  };
 
   const handleSelectSubStudent = (sid: string) => {
     setSubStudentId(sid);
@@ -619,6 +668,112 @@ export default function PaymentsPanel({
                 {draftAuto.transfer !== false ? 'Habilitado' : 'Off'}
               </button>
             </div>
+
+            {apiUrl && (
+              <div className="pay-wa-box">
+                <div className="pay-wa-head">
+                  <div>
+                    <strong>Recordatorio WhatsApp (1 por ciclo)</strong>
+                    <span className="pay-wa-sub">Plantilla Meta · 09:30 hrs · Excluye becados, PAT e inactivos</span>
+                  </div>
+                  <span className={`pay-wa-pill ${waSummary?.configured ? 'is-ok' : 'is-wait'}`}>
+                    {waSummary?.configured ? 'API conectada' : 'Pendiente chip Meta'}
+                  </span>
+                </div>
+
+                <div className="pay-row" style={{ padding: 0, border: 'none' }}>
+                  <label>Envío automático</label>
+                  <button
+                    type="button"
+                    className={`pay-toggle ${draftAuto.whatsappMonthlyReminder === true ? 'on' : 'off'}`}
+                    onClick={() =>
+                      setDraftAuto({ ...draftAuto, whatsappMonthlyReminder: draftAuto.whatsappMonthlyReminder !== true })
+                    }
+                  >
+                    {draftAuto.whatsappMonthlyReminder === true ? 'Activo' : 'Off'}
+                  </button>
+                </div>
+
+                <div className="pay-row" style={{ padding: 0, border: 'none' }}>
+                  <label>Excluir inactivos (&gt; días sin pago)</label>
+                  <input
+                    type="number"
+                    min={15}
+                    max={180}
+                    value={draftAuto.whatsappExcludeInactiveDays ?? INACTIVE_DAYS_THRESHOLD}
+                    onChange={(e) =>
+                      setDraftAuto({
+                        ...draftAuto,
+                        whatsappExcludeInactiveDays: Math.min(180, Math.max(15, parseInt(e.target.value, 10) || 60)),
+                      })
+                    }
+                  />
+                </div>
+
+                {waSummary && (
+                  <>
+                    <div className="pay-wa-metrics">
+                      <div className="pay-wa-metric ok">
+                        <span>Por avisar hoy</span>
+                        <strong>{waSummary.candidatesCount}</strong>
+                      </div>
+                      <div className="pay-wa-metric muted">
+                        <span>Enviados en ciclo</span>
+                        <strong>{waSummary.alreadySentThisCycle}</strong>
+                      </div>
+                    </div>
+
+                    <div className="pay-wa-preview">
+                      <span>Vista previa del mensaje</span>
+                      <p>{waSummary.samplePreview}</p>
+                    </div>
+
+                    <div className="pay-wa-test-row">
+                      <input
+                        type="tel"
+                        placeholder="Tu WhatsApp de prueba (+56 9 ...)"
+                        value={waTestPhone}
+                        onChange={(e) => setWaTestPhone(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="pay-mp-btn-ghost"
+                        disabled={waTestBusy || !waTestPhone.trim()}
+                        onClick={handleSendWaTest}
+                      >
+                        {waTestBusy ? 'Enviando…' : 'Probar'}
+                      </button>
+                    </div>
+                    {waTestMsg && <div className="pay-mp-msg">{waTestMsg}</div>}
+
+                    {waSummary.logs.length > 0 && (
+                      <div>
+                        <button
+                          type="button"
+                          className="pay-wa-logs-toggle"
+                          onClick={() => setShowWaLogs((v) => !v)}
+                        >
+                          {showWaLogs ? 'Ocultar historial' : `Ver últimos envíos (${waSummary.logs.length})`}
+                        </button>
+                        {showWaLogs && (
+                          <div className="pay-wa-logs">
+                            {waSummary.logs.slice(0, 8).map((l) => (
+                              <div key={l.id} className="pay-wa-log-row">
+                                <strong>{l.student_name || l.phone}</strong>
+                                <span>
+                                  {formatShortDateCL(l.sent_at)} · {l.status === 'sent' ? 'Enviado' : l.status}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
             <button type="button" className="pay-save" onClick={save}>Guardar configuración</button>
             {hint ? <div className="pay-hint">{hint}</div> : null}
           </div>

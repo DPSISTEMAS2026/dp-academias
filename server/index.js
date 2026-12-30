@@ -225,9 +225,14 @@ function mapMaterialProgress(row) {
     };
 }
 
+function normalizeIsoDateOnly(val) {
+    const clean = typeof val === 'string' ? val.trim().slice(0, 10) : '';
+    return /^\d{4}-\d{2}-\d{2}$/.test(clean) ? clean : '';
+}
+
 function normalizeFicha(raw) {
     const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
-    return {
+    const out = {
         ...src,
         tutorName: src.tutorName || '',
         tutorEmail: src.tutorEmail || '',
@@ -238,16 +243,34 @@ function normalizeFicha(raw) {
         emergencyRelation: src.emergencyRelation || '',
         allergies: src.allergies || '',
         discipline: src.discipline || '',
-        ...(typeof src.enrollmentPaid === 'boolean' ? { enrollmentPaid: src.enrollmentPaid } : {}),
-        ...(typeof src.validUntil === 'string' && src.validUntil ? { validUntil: src.validUntil } : {}),
-        ...(typeof src.discountCategory === 'string' && src.discountCategory ? { discountCategory: src.discountCategory } : {}),
-        ...(src.discountPercent !== undefined && src.discountPercent !== null && src.discountPercent !== '' ? { discountPercent: Number(src.discountPercent) } : {}),
-        ...(src.discountFixed !== undefined && src.discountFixed !== null && src.discountFixed !== '' ? { discountFixed: Number(src.discountFixed) } : {}),
-        ...(src.discountBaseFee !== undefined && src.discountBaseFee !== null && src.discountBaseFee !== '' ? { discountBaseFee: Number(src.discountBaseFee) } : {}),
-        ...(src.pendingPromo && typeof src.pendingPromo === 'object' ? { pendingPromo: src.pendingPromo } : {}),
-        ...(src.activePromo && typeof src.activePromo === 'object' ? { activePromo: src.activePromo } : {}),
-        ...(src.appliedPromo && typeof src.appliedPromo === 'object' ? { appliedPromo: src.appliedPromo } : {}),
     };
+    const validUntilIso = normalizeIsoDateOnly(src.validUntil);
+    if (validUntilIso) out.validUntil = validUntilIso;
+    else delete out.validUntil;
+
+    const billingStartIso = normalizeIsoDateOnly(src.billingStartDate);
+    if (billingStartIso) out.billingStartDate = billingStartIso;
+    else delete out.billingStartDate;
+
+    if (typeof src.enrollmentPaid === 'boolean') out.enrollmentPaid = src.enrollmentPaid;
+    else delete out.enrollmentPaid;
+
+    if (typeof src.discountCategory === 'string' && src.discountCategory) out.discountCategory = src.discountCategory;
+    else delete out.discountCategory;
+
+    if (src.discountPercent !== undefined && src.discountPercent !== null && src.discountPercent !== '') out.discountPercent = Number(src.discountPercent);
+    else delete out.discountPercent;
+
+    if (src.discountFixed !== undefined && src.discountFixed !== null && src.discountFixed !== '') out.discountFixed = Number(src.discountFixed);
+    else delete out.discountFixed;
+
+    if (src.discountBaseFee !== undefined && src.discountBaseFee !== null && src.discountBaseFee !== '') out.discountBaseFee = Number(src.discountBaseFee);
+    else delete out.discountBaseFee;
+
+    if (!(src.pendingPromo && typeof src.pendingPromo === 'object')) delete out.pendingPromo;
+    if (!(src.activePromo && typeof src.activePromo === 'object')) delete out.activePromo;
+    if (!(src.appliedPromo && typeof src.appliedPromo === 'object')) delete out.appliedPromo;
+    return out;
 }
 
 function pickFicha(s) {
@@ -1817,7 +1840,15 @@ app.get('/api/site-config', async (req, res) => {
                     const clean = slimMedia(String(v || '').trim());
                     if (clean) photos[k] = clean;
                 }
-                return sendPublicJson(req, res, {
+                const rawTexts = (parsed?.texts && typeof parsed.texts === 'object' && !Array.isArray(parsed.texts))
+                    ? parsed.texts
+                    : {};
+                const texts = {};
+                for (const [k, v] of Object.entries(rawTexts)) {
+                    const safeKey = String(k || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 50);
+                    if (safeKey && typeof v === 'string') texts[safeKey] = v;
+                }
+                const result = {
                     instagram: String(parsed?.instagram || ''),
                     motto: String(parsed?.motto || ''),
                     aboutTitle: String(parsed?.aboutTitle || ''),
@@ -1829,8 +1860,16 @@ app.get('/api/site-config', async (req, res) => {
                     founderBio2: String(parsed?.founderBio2 || ''),
                     founderQuote: String(parsed?.founderQuote || ''),
                     photos,
+                    texts,
                     heroSlides,
-                });
+                };
+                if (Array.isArray(parsed?.hiddenPlans)) {
+                    result.hiddenPlans = parsed.hiddenPlans.map((x) => String(x || '').trim()).filter(Boolean);
+                }
+                if (Array.isArray(parsed?.hiddenSections)) {
+                    result.hiddenSections = parsed.hiddenSections.map((x) => String(x || '').trim()).filter(Boolean);
+                }
+                return sendPublicJson(req, res, result);
             } catch { /* fallback */ }
         }
         sendPublicJson(req, res, {});
@@ -1856,6 +1895,14 @@ app.post('/api/site-config', async (req, res) => {
             const cleanUrl = persistMedia(String(v || '').trim());
             if (safeKey && cleanUrl) sanitizedPhotos[safeKey] = cleanUrl;
         }
+        const rawTexts = (payload.texts && typeof payload.texts === 'object' && !Array.isArray(payload.texts))
+            ? payload.texts
+            : {};
+        const sanitizedTexts = {};
+        for (const [k, v] of Object.entries(rawTexts)) {
+            const safeKey = String(k || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 50);
+            if (safeKey && typeof v === 'string') sanitizedTexts[safeKey] = v.trim().slice(0, 2000);
+        }
         const sanitized = {
             instagram: String(payload.instagram || '').trim(),
             motto: String(payload.motto || '').trim(),
@@ -1868,6 +1915,7 @@ app.post('/api/site-config', async (req, res) => {
             founderBio2: String(payload.founderBio2 || '').trim(),
             founderQuote: String(payload.founderQuote || '').trim(),
             photos: sanitizedPhotos,
+            texts: sanitizedTexts,
             heroSlides: rawSlides.map((s, idx) => ({
                 id: String(s?.id || `slide-${Date.now()}-${idx}`),
                 tabTitle: String(s?.tabTitle || `Slide ${idx + 1}`).trim(),
@@ -1880,6 +1928,12 @@ app.post('/api/site-config', async (req, res) => {
                 igLabel: String(s?.igLabel || '').trim(),
             })),
         };
+        if (Array.isArray(payload.hiddenPlans)) {
+            sanitized.hiddenPlans = payload.hiddenPlans.map((x) => String(x || '').trim()).filter(Boolean);
+        }
+        if (Array.isArray(payload.hiddenSections)) {
+            sanitized.hiddenSections = payload.hiddenSections.map((x) => String(x || '').trim()).filter(Boolean);
+        }
         await saveSystemNews('SYSTEM_SITE_CONFIG', academiaId, sedeId, sanitized);
         const publicPhotos = {};
         for (const [k, v] of Object.entries(sanitizedPhotos)) {
@@ -2130,6 +2184,28 @@ app.post('/api/students', async (req, res) => {
         const { count } = await supabase.from('students').select('id', { count: 'exact', head: true }).eq('academia_id', academiaId);
         const newId = await nextStudentIdForAcademy(academiaId);
 
+        const rawFichaPost = (req.body.ficha && typeof req.body.ficha === 'object' && !Array.isArray(req.body.ficha))
+            ? {
+                ...req.body.ficha,
+                ...(req.body.billingStartDate !== undefined && req.body.ficha.billingStartDate === undefined
+                    ? { billingStartDate: req.body.billingStartDate }
+                    : {}),
+            }
+            : {
+                tutorName: req.body.tutorName,
+                tutorEmail: req.body.tutorEmail,
+                tutorPhone: req.body.tutorPhone,
+                tutorRelation: req.body.tutorRelation,
+                emergencyName: req.body.emergencyName,
+                emergencyPhone: req.body.emergencyPhone,
+                emergencyRelation: req.body.emergencyRelation,
+                allergies: req.body.allergies,
+                discipline: req.body.discipline,
+                ...(req.body.billingStartDate !== undefined ? { billingStartDate: req.body.billingStartDate } : {}),
+                ...(req.body.validUntil !== undefined ? { validUntil: req.body.validUntil } : {}),
+            };
+        const normalizedPostFicha = normalizeFicha(rawFichaPost);
+
         const newStudent = { 
             id: newId,
             academia_id: academiaId,
@@ -2147,11 +2223,11 @@ app.post('/api/students', async (req, res) => {
             birthdate: req.body.birthDate || null,
             history: Array.isArray(req.body.history) ? req.body.history : [],
             scheduledclasses: Array.isArray(req.body.scheduledClasses) ? req.body.scheduledClasses : [],
-            joindate: req.body.joinDate || null,
+            joindate: req.body.joinDate || chileDateStr(),
             lastgrade: req.body.lastGrade || null,
             graduationdate: req.body.graduationDate || null,
             sede_id: req.body.sedeId ? Number(req.body.sedeId) : (await resolveSedeForAcademy(req, academiaId)),
-            ficha: normalizeFicha(req.body.ficha || req.body)
+            ficha: normalizedPostFicha
         };
         const { error } = await supabase.from('students').insert(newStudent);
         if (error) throw error;
@@ -2169,6 +2245,9 @@ app.post('/api/students', async (req, res) => {
         res.status(201).json({
             ...req.body,
             id: newId,
+            joinDate: newStudent.joindate,
+            ficha: normalizedPostFicha,
+            ...normalizedPostFicha,
             capWarning: (count || 0) + 1 >= STUDENT_SOFT_CAP
                 ? { count: (count || 0) + 1, softCap: STUDENT_SOFT_CAP }
                 : null,
@@ -2208,12 +2287,27 @@ app.put('/api/students/:id', async (req, res) => {
         if (req.body.sedeId !== undefined) updateData.sede_id = req.body.sedeId ? Number(req.body.sedeId) : null;
         if (req.body.sede_id !== undefined) updateData.sede_id = req.body.sede_id ? Number(req.body.sede_id) : null;
 
-        const incomingFicha = req.body.ficha !== undefined
-            ? normalizeFicha(req.body.ficha)
-            : (req.body.tutorName !== undefined || req.body.emergencyName !== undefined || req.body.allergies !== undefined || req.body.discipline !== undefined
-                ? normalizeFicha(req.body)
+        const rawIncomingFicha = (req.body.ficha && typeof req.body.ficha === 'object' && !Array.isArray(req.body.ficha))
+            ? {
+                ...req.body.ficha,
+                ...(req.body.billingStartDate !== undefined && req.body.ficha.billingStartDate === undefined
+                    ? { billingStartDate: req.body.billingStartDate }
+                    : {}),
+            }
+            : (req.body.tutorName !== undefined || req.body.emergencyName !== undefined || req.body.allergies !== undefined || req.body.discipline !== undefined || req.body.billingStartDate !== undefined
+                ? {
+                    ...(req.body.tutorName !== undefined ? { tutorName: req.body.tutorName } : {}),
+                    ...(req.body.tutorEmail !== undefined ? { tutorEmail: req.body.tutorEmail } : {}),
+                    ...(req.body.tutorPhone !== undefined ? { tutorPhone: req.body.tutorPhone } : {}),
+                    ...(req.body.tutorRelation !== undefined ? { tutorRelation: req.body.tutorRelation } : {}),
+                    ...(req.body.emergencyName !== undefined ? { emergencyName: req.body.emergencyName } : {}),
+                    ...(req.body.emergencyPhone !== undefined ? { emergencyPhone: req.body.emergencyPhone } : {}),
+                    ...(req.body.emergencyRelation !== undefined ? { emergencyRelation: req.body.emergencyRelation } : {}),
+                    ...(req.body.allergies !== undefined ? { allergies: req.body.allergies } : {}),
+                    ...(req.body.discipline !== undefined ? { discipline: req.body.discipline } : {}),
+                    ...(req.body.billingStartDate !== undefined ? { billingStartDate: req.body.billingStartDate } : {}),
+                }
                 : null);
-        if (incomingFicha) updateData.ficha = incomingFicha;
 
         const incomingProgress = req.body.progress !== undefined ? normalizeProgress(req.body.progress) : null;
         if (incomingProgress) updateData.progress = incomingProgress;
@@ -2261,8 +2355,10 @@ app.put('/api/students/:id', async (req, res) => {
                         const isBecado = Number(currentSt.monthlyfee) === 0;
                         const rawValidUntil = stFicha?.validUntil ? String(stFicha.validUntil).slice(0, 10) : '';
                         const hasActiveValidUntil = /^\d{4}-\d{2}-\d{2}$/.test(rawValidUntil) && todayIso <= rawValidUntil;
+                        const rawBillingStart = stFicha?.billingStartDate ? String(stFicha.billingStartDate).slice(0, 10) : '';
+                        const isBeforeBillingStart = /^\d{4}-\d{2}-\d{2}$/.test(rawBillingStart) && todayIso < rawBillingStart;
 
-                        if (!isBecado && !hasActiveValidUntil) {
+                        if (!isBecado && !hasActiveValidUntil && !isBeforeBillingStart) {
                             const rawLastPay = currentSt.lastpaymentdate ? String(currentSt.lastpaymentdate).slice(0, 10) : '';
                             let overdue = !currentSt.ispaid;
                             if (rawLastPay && /^\d{4}-\d{2}-\d{2}$/.test(rawLastPay)) {
@@ -2332,8 +2428,8 @@ app.put('/api/students/:id', async (req, res) => {
             });
         }
         const existingFicha = pickFicha({ ficha: currentSt?.ficha, history: currentSt?.history });
-        const persistedFicha = incomingFicha ? normalizeFicha({ ...existingFicha, ...incomingFicha }) : existingFicha;
-        if (incomingFicha) updateData.ficha = persistedFicha;
+        const persistedFicha = rawIncomingFicha ? normalizeFicha({ ...existingFicha, ...rawIncomingFicha }) : existingFicha;
+        if (rawIncomingFicha) updateData.ficha = persistedFicha;
         currentHist.push({ _ficha: true, ...persistedFicha });
         const persistedProgress = incomingProgress || pickProgress({ progress: currentSt?.progress, history: currentSt?.history });
         if (persistedProgress) currentHist.push({ _progress: true, ...persistedProgress });
@@ -2406,12 +2502,14 @@ app.put('/api/students/:id', async (req, res) => {
             console.error('Supabase update error:', error);
             throw error;
         }
+        const finalFicha = updateData.ficha || persistedFicha;
         res.json({ 
             ...req.body, 
             id: req.params.id, 
             weight: finalWeight, 
             gender: finalGender,
-            ...persistedFicha,
+            ficha: finalFicha,
+            ...finalFicha,
             progress: persistedProgress || undefined,
             history: currentHist.filter(h => h && !h._competition_info && !h._ficha && !h._progress) 
         });
@@ -3223,7 +3321,7 @@ app.post('/api/mp/create-subscription', async (req, res) => {
         if (studentId) {
             const { data } = await supabase
                 .from('students')
-                .select('id, name, email, sede_id, academia_id, plan, monthlyfee')
+                .select('id, name, email, sede_id, academia_id, plan, monthlyfee, ficha, history')
                 .eq('id', String(studentId))
                 .eq('academia_id', academiaId)
                 .maybeSingle();
@@ -3285,6 +3383,13 @@ app.post('/api/mp/create-subscription', async (req, res) => {
         const resolvedPlanLabel = String(planLabel || student?.plan || 'Suscripción Mensual PAT').trim();
         const reason = `${brand.name} · ${resolvedPlanLabel}${student?.name ? ` (${student.name})` : ''}`.slice(0, 240);
 
+        const studentFichaForPat = student ? pickFicha(student) : null;
+        const rawPatStart = normalizeIsoDateOnly(req.body?.billingStartDate || studentFichaForPat?.billingStartDate);
+        const todayIsoChile = chileDateStr();
+        const patStartDateIso = rawPatStart && rawPatStart > todayIsoChile
+            ? `${rawPatStart}T12:00:00.000-03:00`
+            : null;
+
         const payload = {
             reason,
             external_reference: `pat:${academiaId}:${targetSedeId}:${student?.id || 'general'}`,
@@ -3293,6 +3398,7 @@ app.post('/api/mp/create-subscription', async (req, res) => {
                 frequency_type: 'months',
                 transaction_amount: chargeAmount,
                 currency_id: 'CLP',
+                ...(patStartDateIso ? { start_date: patStartDateIso } : {}),
             },
             back_url: `${returnOrigin}/acceso?pat=ok${student?.id ? `&sid=${encodeURIComponent(String(student.id))}` : ''}`,
             status: 'pending',
@@ -5075,7 +5181,7 @@ async function lookupSignupInvite(token, academiaId) {
     if (!clean) return { valid: false, status: 'missing', row: null };
     const { data, error } = await supabase
         .from('student_signup_invites')
-        .select('id, token, academia_id, sede_id, invitee_name, invitee_email, invitee_phone, plan_name, expires_at, used_at, used_by_student_id, revoked_at, created_at')
+        .select('id, token, academia_id, sede_id, invitee_name, invitee_email, invitee_phone, plan_name, billing_start_date, expires_at, used_at, used_by_student_id, revoked_at, created_at')
         .eq('token', clean)
         .eq('academia_id', Number(academiaId))
         .maybeSingle();
@@ -5124,6 +5230,7 @@ app.get('/api/public/enrollment-info', async (req, res) => {
                 inviteeEmail: check.valid ? (check.row?.invitee_email || '') : '',
                 inviteePhone: check.valid ? (check.row?.invitee_phone || '') : '',
                 planName: check.valid ? (check.row?.plan_name || '') : '',
+                billingStartDate: check.valid ? normalizeIsoDateOnly(check.row?.billing_start_date) : '',
                 expiresAt: check.row?.expires_at || null,
             };
         }
@@ -5155,7 +5262,7 @@ app.get('/api/admin/signup-invites', async (req, res) => {
         }
         const { data, error } = await supabase
             .from('student_signup_invites')
-            .select('id, token, sede_id, invitee_name, invitee_email, invitee_phone, plan_name, created_by, expires_at, used_at, used_by_student_id, revoked_at, created_at')
+            .select('id, token, sede_id, invitee_name, invitee_email, invitee_phone, plan_name, billing_start_date, created_by, expires_at, used_at, used_by_student_id, revoked_at, created_at')
             .eq('academia_id', academiaId)
             .order('created_at', { ascending: false })
             .limit(40);
@@ -5178,6 +5285,7 @@ app.post('/api/admin/signup-invites', async (req, res) => {
         const inviteeEmail = String(b.inviteeEmail || '').trim().toLowerCase().slice(0, 140);
         const inviteePhone = String(b.inviteePhone || '').trim().slice(0, 40);
         const planName = String(b.planName || '').trim().slice(0, 80);
+        const billingStartDate = normalizeIsoDateOnly(b.billingStartDate);
         const sendEmail = b.sendEmail !== false && Boolean(inviteeEmail && inviteeEmail.includes('@'));
         const expiresDays = Math.min(30, Math.max(1, Number(b.expiresDays) || 7));
         const sedeId = await resolveSedeForAcademy(req, academiaId);
@@ -5195,10 +5303,11 @@ app.post('/api/admin/signup-invites', async (req, res) => {
                 invitee_email: inviteeEmail || null,
                 invitee_phone: inviteePhone || null,
                 plan_name: planName || null,
+                billing_start_date: billingStartDate || null,
                 created_by: req.auth?.email || 'admin',
                 expires_at: expiresAt,
             })
-            .select('id, token, sede_id, invitee_name, invitee_email, invitee_phone, plan_name, created_by, expires_at, used_at, used_by_student_id, revoked_at, created_at')
+            .select('id, token, sede_id, invitee_name, invitee_email, invitee_phone, plan_name, billing_start_date, created_by, expires_at, used_at, used_by_student_id, revoked_at, created_at')
             .single();
         if (error) throw error;
 
@@ -5730,6 +5839,7 @@ app.post('/api/public/students/register', async (req, res) => {
             activePromoRow = promoCheck.row;
         }
 
+        let inviteBillingStartDate = '';
         if (isInviteOnlySignupAcademy(academy.slug) || String(b.inviteToken || '').trim()) {
             const inviteCheck = await lookupSignupInvite(b.inviteToken, academiaId);
             if (isInviteOnlySignupAcademy(academy.slug) && !inviteCheck.valid && !activePromoRow) {
@@ -5742,6 +5852,7 @@ app.post('/api/public/students/register', async (req, res) => {
             }
             if (inviteCheck.valid && inviteCheck.row?.id) {
                 consumedInviteId = inviteCheck.row.id;
+                inviteBillingStartDate = normalizeIsoDateOnly(inviteCheck.row.billing_start_date);
             }
         }
 
@@ -5937,6 +6048,7 @@ app.post('/api/public/students/register', async (req, res) => {
             emergencyRelation: b.emergencyRelation,
             allergies: b.allergies,
             discipline: isStrictNorthside ? strictDiscipline : b.discipline,
+            ...(inviteBillingStartDate ? { billingStartDate: inviteBillingStartDate } : {}),
             ...promoFichaExtra,
         });
 
@@ -6075,6 +6187,7 @@ app.post('/api/public/students/register', async (req, res) => {
                     emergencyRelation: b.emergencyRelation || 'Familiar titular',
                     allergies: fm.allergies || '',
                     discipline: isStrictNorthside ? fmStrictDisc : (fm.discipline || b.discipline || ''),
+                    ...(inviteBillingStartDate ? { billingStartDate: inviteBillingStartDate } : {}),
                     ...(isStrictNorthside ? { enrollmentPaid: !chargeEnrollmentFee } : {}),
                 }),
             };
@@ -7477,13 +7590,20 @@ async function computeDueWhatsAppCandidates({ academiaId, sedeId, autoCfg, req =
             ? s.lastpaymentdate.slice(0, 10)
             : null;
 
-        // Excluir inactivos (> N días sin pago y sin validUntil vigente)
+        // Excluir inactivos (> N días sin pago y sin validUntil vigente ni cobro programado futuro)
         const rawValidUntil = ficha?.validUntil ? String(ficha.validUntil).slice(0, 10) : '';
         const validUntilDt = /^\d{4}-\d{2}-\d{2}$/.test(rawValidUntil)
             ? DateTime.fromISO(rawValidUntil, { zone: 'America/Santiago' }).startOf('day')
             : null;
+        const rawBillingStart = normalizeIsoDateOnly(ficha?.billingStartDate);
+        const billingStartDt = rawBillingStart
+            ? DateTime.fromISO(rawBillingStart, { zone: 'America/Santiago' }).startOf('day')
+            : null;
+        const usesBillingStartForFirstCycle = Boolean(
+            billingStartDt?.isValid && (!lastPayIso || lastPayIso < rawBillingStart)
+        );
 
-        if (!validUntilDt?.isValid) {
+        if (!validUntilDt?.isValid && !(usesBillingStartForFirstCycle && todayDt < billingStartDt)) {
             if (!lastPayIso) {
                 const joinDt = s.joindate ? DateTime.fromISO(String(s.joindate).slice(0, 10), { zone: 'America/Santiago' }).startOf('day') : null;
                 if (ficha?.crossheroStatus === 'Inactivo' || (joinDt?.isValid && todayDt.diff(joinDt, 'days').days >= excludeInactiveDays)) {
@@ -7505,6 +7625,11 @@ async function computeDueWhatsAppCandidates({ academiaId, sedeId, autoCfg, req =
             dueIso = validUntilDt.toISODate();
             cycleKey = dueIso;
             const daysUntil = Math.round(validUntilDt.diff(todayDt, 'days').days);
+            isDueNow = daysUntil <= 3 && daysUntil >= -7;
+        } else if (usesBillingStartForFirstCycle && !s.ispaid) {
+            dueIso = billingStartDt.toISODate();
+            cycleKey = dueIso;
+            const daysUntil = Math.round(billingStartDt.diff(todayDt, 'days').days);
             isDueNow = daysUntil <= 3 && daysUntil >= -7;
         } else if (cycleMode === '30_days_from_first_payment') {
             if (lastPayIso) {

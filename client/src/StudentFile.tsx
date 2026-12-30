@@ -7,6 +7,7 @@ import { RANAS_PLANS, normalizeRanasPlan } from './data/plans';
 import BeltPath from './BeltPath';
 import { beltOrderForAcademy, currentRankLabel, formatShortDate, withProgress } from './data/grades';
 import { getAcademyDiscipline } from './data/academyDiscipline';
+import { getBillingStartDateIso, todayChileIso } from './data/studentStatus';
 import './StudentFile.css';
 
 type Tab = 'datos' | 'pagos' | 'agenda' | 'progreso';
@@ -307,11 +308,20 @@ export default function StudentFile({
                   || draft.ficha?.appliedPromo?.categoryLabel
                   || (String(draft.ficha?.crossheroPlan || '').toLowerCase().includes('promo') ? draft.ficha?.crossheroPlan : '');
                 const vu = draft.ficha?.validUntil ? formatDate(draft.ficha.validUntil) : '';
-                if (!promoName && !vu) return null;
+                const bStart = getBillingStartDateIso(draft);
                 return (
-                  <span style={{ background: 'var(--logo-green-soft, rgba(0,105,112,0.14))', color: 'var(--logo-green)', fontWeight: 800 }}>
-                    {promoName ? `${promoName}${vu ? ` · Hasta ${vu}` : ''}` : `Vigente hasta ${vu}`}
-                  </span>
+                  <>
+                    {(promoName || vu) && (
+                      <span style={{ background: 'var(--logo-green-soft, rgba(0,105,112,0.14))', color: 'var(--logo-green)', fontWeight: 800 }}>
+                        {promoName ? `${promoName}${vu ? ` · Hasta ${vu}` : ''}` : `Vigente hasta ${vu}`}
+                      </span>
+                    )}
+                    {bStart && (
+                      <span style={{ background: 'rgba(14,165,233,0.12)', color: '#0369a1', fontWeight: 800 }}>
+                        Cobro desde {formatDate(bStart)}
+                      </span>
+                    )}
+                  </>
                 );
               })()}
             </div>
@@ -464,23 +474,36 @@ export default function StudentFile({
                 </div>
               )}
               <div className="sf-status">
-                <div className={draft.isPaid ? 'ok' : 'warn'}>
-                  {Number(draft.monthlyFee) === 0
-                    ? 'Becado / Exento de pago'
-                    : (draft.isPaid ? 'Mensualidad al día' : 'Pago pendiente')}
-                </div>
-                <p>
-                  {(() => {
-                    const parsed = parsePlanDiscount(draft.plan);
-                    const baseLabel = planLabels[parsed.basePlan] || parsed.basePlan || 'Sin plan';
-                    const discTag = parsed.category ? ` · Desc. ${parsed.percent}% (${parsed.category})` : '';
-                    return `${baseLabel}${discTag} · ${formatCLP(draft.monthlyFee || 0)}`;
-                  })()}
-                </p>
-                <p>
-                  Último pago: {formatDate(draft.lastPaymentDate)}
-                  {draft.ficha?.validUntil ? ` · Vigente hasta: ${formatDate(draft.ficha.validUntil)}` : ''}
-                </p>
+                {(() => {
+                  const bStart = getBillingStartDateIso(draft);
+                  const isScheduledFuture = Boolean(!draft.isPaid && Number(draft.monthlyFee) > 0 && bStart && todayChileIso() < bStart);
+                  return (
+                    <>
+                      <div className={draft.isPaid || isScheduledFuture || Number(draft.monthlyFee) === 0 ? 'ok' : 'warn'}>
+                        {Number(draft.monthlyFee) === 0
+                          ? 'Becado / Exento de pago'
+                          : draft.isPaid
+                            ? 'Mensualidad al día'
+                            : isScheduledFuture && bStart
+                              ? `Cobro programado · Desde ${formatDate(bStart)}`
+                              : 'Pago pendiente'}
+                      </div>
+                      <p>
+                        {(() => {
+                          const parsed = parsePlanDiscount(draft.plan);
+                          const baseLabel = planLabels[parsed.basePlan] || parsed.basePlan || 'Sin plan';
+                          const discTag = parsed.category ? ` · Desc. ${parsed.percent}% (${parsed.category})` : '';
+                          return `${baseLabel}${discTag} · ${formatCLP(draft.monthlyFee || 0)}`;
+                        })()}
+                      </p>
+                      <p>
+                        Último pago: {formatDate(draft.lastPaymentDate)}
+                        {bStart ? ` · Cobrar desde: ${formatDate(bStart)}` : ''}
+                        {draft.ficha?.validUntil ? ` · Vigente hasta: ${formatDate(draft.ficha.validUntil)}` : ''}
+                      </p>
+                    </>
+                  );
+                })()}
               </div>
               {isAdmin && (
                 <div className="sf-grid">
@@ -615,6 +638,24 @@ export default function StudentFile({
                   <label>
                     Mensualidad
                     <input type="number" value={draft.monthlyFee || 0} onChange={(e) => setField('monthlyFee', parseInt(e.target.value, 10) || 0)} />
+                  </label>
+                  <label>
+                    Comenzar a cobrar desde
+                    <input
+                      type="date"
+                      value={getBillingStartDateIso(draft) || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraft((prev) => ({
+                          ...prev,
+                          billingStartDate: val,
+                          ficha: {
+                            ...(prev.ficha || {}),
+                            billingStartDate: val,
+                          },
+                        }));
+                      }}
+                    />
                   </label>
                 </div>
               )}

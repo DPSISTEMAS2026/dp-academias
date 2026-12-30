@@ -81,13 +81,17 @@ export function evaluateStudentBookingAccess(
   const planLow = String(student.plan || '').trim().toLowerCase();
   const todayIso = todayChileIso(now);
 
-  // 1. Bloqueo por pago vencido (>30 días desde último pago) — respeta becados ($0) y vigencias exactas (ej. Promo 3x2)
+  // 1. Bloqueo por pago vencido (>30 días desde último pago) — respeta becados ($0), vigencias exactas (ej. Promo 3x2) y fecha futura de inicio de cobro
   if (isLaSerena) {
     const isBecado = Number(student.monthlyFee) === 0;
     const rawValidUntil = student.ficha?.validUntil ? String(student.ficha.validUntil).slice(0, 10) : '';
     const hasActiveValidUntil = /^\d{4}-\d{2}-\d{2}$/.test(rawValidUntil) && todayIso <= rawValidUntil;
+    const rawBillingStart = (student.ficha?.billingStartDate ?? student.billingStartDate)
+      ? String(student.ficha?.billingStartDate ?? student.billingStartDate).slice(0, 10)
+      : '';
+    const isBeforeBillingStart = /^\d{4}-\d{2}-\d{2}$/.test(rawBillingStart) && todayIso < rawBillingStart;
 
-    if (!isBecado && !hasActiveValidUntil) {
+    if (!isBecado && !hasActiveValidUntil && !isBeforeBillingStart) {
       const rawLastPay = student.lastPaymentDate ? String(student.lastPaymentDate).slice(0, 10) : '';
       const daysSincePay = rawLastPay && /^\d{4}-\d{2}-\d{2}$/.test(rawLastPay)
         ? diffDaysIso(rawLastPay, todayIso)

@@ -40,7 +40,6 @@ type CmsGalleryItem = {
   mediaType?: string;
 };
 
-const WHATSAPP_URL = 'https://wa.me/56939601560?text=Hola%20Ranas%20Jiu-Jitsu%2C%20quiero%20consultar%20por%20clases%20y%20horarios%20en%20Concepci%C3%B3n.';
 const INSTAGRAM_URL = 'https://www.instagram.com/ranasjiujitsu/';
 const PLAYSTORE_URL = 'https://play.google.com/store/apps/details?id=cl.ranasjiujitsu.ranapp';
 
@@ -165,6 +164,14 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
 
   const [showRanapp, setShowRanapp] = useState(false);
   const [legalModal, setLegalModal] = useState<'terms' | 'privacy' | null>(null);
+  const [siteCfg, setSiteCfg] = useState<{
+    instagram?: string;
+    whatsapp?: string;
+    address?: string;
+    heroSubtitle?: string;
+    texts?: Record<string, string>;
+    hiddenSections?: string[];
+  }>({});
 
   useEffect(() => {
     document.title = 'Ranas Jiu Jitsu | Academia de Brazilian Jiu Jitsu en Concepción';
@@ -226,8 +233,10 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
       fetch(`${apiUrl}/api/news`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
       fetchIg(),
       fetch(`${apiUrl}/api/gallery`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
-    ]).then(([heroVidData, newsData, igData, galData]) => {
+      fetch(`${apiUrl}/api/site-config`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([heroVidData, newsData, igData, galData, cfgData]) => {
       if (!active) return;
+      if (cfgData && typeof cfgData === 'object') setSiteCfg(cfgData);
       if (Array.isArray(heroVidData) && heroVidData.length > 0) {
         const valid = heroVidData.filter((u: any) => typeof u === 'string' && /^https?:\/\//i.test(u));
         if (valid.length > 0) setReels(valid);
@@ -262,6 +271,31 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
 
   const currentNews = news[newsIdx % news.length] || FALLBACK_NEWS[0];
 
+  const cfgTexts = siteCfg.texts || {};
+  const hiddenSections = new Set(Array.isArray(siteCfg.hiddenSections) ? siteCfg.hiddenSections : []);
+  const isSectionVisible = (id: string) => !hiddenSections.has(id);
+
+  const activeAddress = siteCfg.address?.trim() || 'Orompello 1421, Concepción';
+  const activeHeroLocation = cfgTexts.heroLocation?.trim() || 'Concepción • Chile • Orompello 1421';
+  const activeHeroSubtitle = siteCfg.heroSubtitle?.trim() || '';
+  const activeAppDesc =
+    cfgTexts.appDesc?.trim() ||
+    'Horarios, pagos de mensualidad, grados y biblioteca privada de técnicas desde la app oficial de Ranas Jiu-Jitsu.';
+  const activeFooterDesc =
+    cfgTexts.footerDesc?.trim() ||
+    'El epicentro del Jiu Jitsu de alto nivel en Concepción. Orompello 1421. Maestría técnica y comunidad.';
+  const activeWaDisplay = siteCfg.whatsapp?.trim() || '+56 9 3960 1560';
+  const activeWaDigits = activeWaDisplay.replace(/\D/g, '') || '56939601560';
+  const activeWaUrl = `https://wa.me/${activeWaDigits}?text=${encodeURIComponent(
+    'Hola, quiero información sobre las clases en Ranas Jiu-Jitsu Concepción.'
+  )}`;
+  const activeEmail = cfgTexts.email?.trim() || 'manuelplazaarenas@gmail.com';
+  const activeIgUrl = siteCfg.instagram?.trim() || INSTAGRAM_URL;
+  const activeIgLabel = (() => {
+    const m = activeIgUrl.match(/instagram\.com\/([^/?#]+)/i);
+    return m && m[1] ? `Instagram @${m[1]}` : 'Instagram @ranasjiujitsu';
+  })();
+
   return (
     <div className="rn-root">
       {/* Navbar Web + Compacta Móvil */}
@@ -276,9 +310,9 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
 
           <div className="rn-nav-links">
             <a href="#inicio">Inicio</a>
-            <a href="#noticias">Noticias</a>
-            <a href="#galeria">Galería</a>
-            <a href="#contacto">Contacto</a>
+            {isSectionVisible('noticias') && <a href="#noticias">Noticias</a>}
+            {isSectionVisible('galeria') && <a href="#galeria">Galería</a>}
+            {isSectionVisible('contacto') && <a href="#contacto">Contacto</a>}
           </div>
 
           <div className="rn-nav-actions">
@@ -311,7 +345,7 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
             <img src={logo} alt="Ranas Jiu Jitsu" />
             <div>
               <div className="rn-brand-text">RANAS <span>JIU JITSU</span></div>
-              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b' }}>Orompello 1421, Concepción</div>
+              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b' }}>{activeAddress}</div>
             </div>
           </div>
           <button
@@ -329,18 +363,24 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
             <span className="rn-drawer-link-icon"><Home size={18} /></span>
             Inicio
           </a>
+          {isSectionVisible('noticias') && (
           <a href="#noticias" className="rn-drawer-link" onClick={() => setDrawerOpen(false)}>
             <span className="rn-drawer-link-icon"><Newspaper size={18} /></span>
             Noticias
           </a>
+          )}
+          {isSectionVisible('galeria') && (
           <a href="#galeria" className="rn-drawer-link" onClick={() => setDrawerOpen(false)}>
             <span className="rn-drawer-link-icon"><ImageIcon size={18} /></span>
             Galería
           </a>
+          )}
+          {isSectionVisible('contacto') && (
           <a href="#contacto" className="rn-drawer-link" onClick={() => setDrawerOpen(false)}>
             <span className="rn-drawer-link-icon"><MessageCircle size={18} /></span>
             Contacto
           </a>
+          )}
         </nav>
 
         <div className="rn-drawer-foot">
@@ -361,10 +401,10 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
             <Smartphone size={16} /> Descargar Ranapp
           </button>
           <div className="rn-drawer-social">
-            <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer">
+            <a href={activeWaUrl} target="_blank" rel="noopener noreferrer">
               <MessageCircle size={15} color="#05a86a" /> WhatsApp
             </a>
-            <a href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">
+            <a href={activeIgUrl} target="_blank" rel="noopener noreferrer">
               <Instagram size={15} color="#05a86a" /> Instagram
             </a>
           </div>
@@ -376,21 +416,23 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
         <div className="rn-container">
           <div className="rn-hero-grid">
             <div>
-              <span className="rn-hero-loc">Concepción • Chile • Orompello 1421</span>
+              <span className="rn-hero-loc">{activeHeroLocation}</span>
               <h1 className="rn-hero-title">
                 ÚNETE AL <br />
                 <span className="is-green">PODER</span> <br />
                 <span className="is-outline">ANFIBIO.</span>
               </h1>
               <p className="rn-hero-sub">
-                Domina el arte suave bajo el linaje de <strong>Manuel Plaza</strong>. Excelencia técnica y el máximo rendimiento deportivo en el corazón de Concepción.
+                {activeHeroSubtitle || (
+                  <>Domina el arte suave bajo el linaje de <strong>Manuel Plaza</strong>. Excelencia técnica y el máximo rendimiento deportivo en el corazón de Concepción.</>
+                )}
               </p>
 
               <div className="rn-hero-ctas">
-                <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer" className="rn-btn-cartoon">
+                <a href={activeWaUrl} target="_blank" rel="noopener noreferrer" className="rn-btn-cartoon">
                   <MessageCircle size={18} /> Contacto
                 </a>
-                <a href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer" className="rn-btn-outline">
+                <a href={activeIgUrl} target="_blank" rel="noopener noreferrer" className="rn-btn-outline">
                   <Instagram size={17} /> Instagram
                 </a>
               </div>
@@ -503,6 +545,7 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
       </section>
 
       {/* 2. NOTICIAS — DIARIO DEPORTIVO (Aislado: /api/news) */}
+      {isSectionVisible('noticias') && (
       <section id="noticias" className="rn-section is-alt">
         <div className="rn-container">
           <div className="rn-news-grid">
@@ -547,8 +590,10 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
           </div>
         </div>
       </section>
+      )}
 
       {/* 3. GALERÍA DE ACCIÓN (Aislado: /api/gallery + Lightbox) */}
+      {isSectionVisible('galeria') && (
       <section id="galeria" className="rn-section">
         <div className="rn-container">
           <div className="rn-sec-head is-center">
@@ -595,8 +640,10 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
           </div>
         </div>
       </section>
+      )}
 
       {/* 4. APP OFICIAL — RANAPP DESARROLLADA POR DP SISTEMAS */}
+      {isSectionVisible('contacto') && (
       <section id="contacto" className="rn-section is-alt">
         <div className="rn-container">
           <div className="rn-cartoon-card rn-app-showcase">
@@ -606,7 +653,7 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
                 Tu academia en tu <span>celular.</span>
               </h2>
               <p>
-                Horarios, pagos de mensualidad, grados y biblioteca privada de técnicas desde la app oficial de Ranas Jiu-Jitsu.
+                {activeAppDesc}
               </p>
               <div className="rn-hero-ctas">
                 <button type="button" className="rn-btn-cartoon" onClick={() => setShowRanapp(true)}>
@@ -647,6 +694,7 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
           </div>
         </div>
       </section>
+      )}
 
       {/* FOOTER clásico negro de Ranas */}
       <footer className="rn-footer">
@@ -660,7 +708,7 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
                 </span>
               </div>
               <p style={{ margin: 0, color: 'rgba(255,255,255,0.65)', fontSize: '0.88rem', lineHeight: 1.6, maxWidth: 340 }}>
-                El epicentro del Jiu Jitsu de alto nivel en Concepción. Orompello 1421. Maestría técnica y comunidad.
+                {activeFooterDesc}
               </p>
             </div>
 
@@ -668,8 +716,8 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
               <h4>COMUNIDAD</h4>
               <div className="rn-footer-list">
                 <a href="#inicio">Inicio</a>
-                <a href="#noticias">Noticias</a>
-                <a href="#galeria">Galería</a>
+                {isSectionVisible('noticias') && <a href="#noticias">Noticias</a>}
+                {isSectionVisible('galeria') && <a href="#galeria">Galería</a>}
                 <button type="button" onClick={onLogin}>Portal Alumnos</button>
               </div>
             </div>
@@ -677,10 +725,10 @@ export default function RanasSite({ academy, apiUrl, onLogin }: AcademySiteProps
             <div>
               <h4>CONTACTO</h4>
               <div className="rn-footer-list">
-                <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer">+56 9 3960 1560</a>
-                <a href="mailto:manuelplazaarenas@gmail.com">manuelplazaarenas@gmail.com</a>
-                <span>Orompello 1421, Concepción</span>
-                <a href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">Instagram @ranasjiujitsu</a>
+                <a href={activeWaUrl} target="_blank" rel="noopener noreferrer">{activeWaDisplay}</a>
+                <a href={`mailto:${activeEmail}`}>{activeEmail}</a>
+                <span>{activeAddress}</span>
+                <a href={activeIgUrl} target="_blank" rel="noopener noreferrer">{activeIgLabel}</a>
               </div>
             </div>
 

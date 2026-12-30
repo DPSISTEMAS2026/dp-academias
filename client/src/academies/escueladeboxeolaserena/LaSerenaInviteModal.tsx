@@ -9,6 +9,7 @@ type SignupInvite = {
   invitee_email?: string | null;
   invitee_phone?: string | null;
   plan_name?: string | null;
+  billing_start_date?: string | null;
   expires_at: string;
   used_at?: string | null;
   used_by_student_id?: string | null;
@@ -76,6 +77,7 @@ export default function LaSerenaInviteModal({
   const [inviteePhone, setInviteePhone] = useState('');
   const [inviteeEmail, setInviteeEmail] = useState('');
   const [planName, setPlanName] = useState<string>('Plan Mensual Full');
+  const [billingStartDate, setBillingStartDate] = useState('');
   const [sendEmail, setSendEmail] = useState(true);
 
   const [creating, setCreating] = useState(false);
@@ -133,6 +135,7 @@ export default function LaSerenaInviteModal({
           inviteePhone: inviteePhone.trim(),
           inviteeEmail: inviteeEmail.trim(),
           planName,
+          billingStartDate: billingStartDate.trim() || undefined,
           sendEmail: Boolean(sendEmail && inviteeEmail.trim()),
         }),
       });
@@ -147,6 +150,7 @@ export default function LaSerenaInviteModal({
       setInviteeName('');
       setInviteePhone('');
       setInviteeEmail('');
+      setBillingStartDate('');
       loadInvites();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error generando invitación.');
@@ -172,41 +176,23 @@ export default function LaSerenaInviteModal({
 
   return (
     <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 9999,
-        background: 'rgba(10, 10, 12, 0.72)',
-        backdropFilter: 'blur(8px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '1rem',
-      }}
+      className="nsm-overlay"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        style={{
-          width: '100%',
-          maxWidth: '580px',
-          maxHeight: '90vh',
-          overflowY: 'auto',
-          background: 'var(--panel-card-surface, var(--panel-card, #ffffff))',
-          color: 'var(--panel-text, #0f172a)',
-          border: '1px solid var(--panel-border, #e2e8f0)',
-          borderRadius: '18px',
-          padding: '1.4rem',
-          boxShadow: 'var(--panel-card-shadow, 0 24px 60px rgba(0, 0, 0, 0.35))',
-        }}
+        className="nsm-sheet"
+        style={{ maxWidth: '540px' }}
+        onClick={(e) => e.stopPropagation()}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginBottom: '1rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+        <div className="nsm-handle" aria-hidden="true" />
+        <div className="nsm-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0 }}>
             <div
               style={{
-                width: 38,
-                height: 38,
+                width: 34,
+                height: 34,
                 borderRadius: 10,
                 background: 'var(--logo-green-soft, rgba(200, 30, 43, 0.14))',
                 color: 'var(--logo-green, #c95d65)',
@@ -215,126 +201,77 @@ export default function LaSerenaInviteModal({
                 flexShrink: 0,
               }}
             >
-              <UserPlus size={19} />
+              <UserPlus size={17} />
             </div>
-            <div>
-              <h3 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 900, color: 'var(--panel-text, #0f172a)' }}>
-                Invitación individual de registro
-              </h3>
-              <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: 'var(--panel-muted, #64748b)' }}>
-                Enlace personal de un solo uso · Vigencia 7 días · Sin registro abierto en la web
-              </p>
+            <div style={{ minWidth: 0 }}>
+              <div className="nsm-kicker">Enlace de un solo uso · 7 días</div>
+              <h2 style={{ fontSize: '1.08rem' }}>Invitación individual</h2>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cerrar"
-            style={{
-              width: 34,
-              height: 34,
-              borderRadius: 10,
-              border: '1px solid var(--panel-border, #e2e8f0)',
-              background: 'transparent',
-              color: 'var(--panel-muted, #64748b)',
-              display: 'grid',
-              placeItems: 'center',
-              cursor: 'pointer',
-            }}
-          >
+          <button type="button" className="nsm-close" onClick={onClose} aria-label="Cerrar">
             <X size={16} />
           </button>
         </div>
 
-        <form onSubmit={handleCreate} style={{ display: 'grid', gap: '0.8rem' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.75rem' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, marginBottom: '0.3rem', color: 'var(--panel-muted, #475569)' }}>
-                Nombre del alumno (opcional)
-              </label>
+        <div className="nsm-body">
+        <form onSubmit={handleCreate} style={{ display: 'grid', gap: '0.72rem' }}>
+          <div className="nsm-row-2">
+            <div className="nsm-field">
+              <label>Nombre (opcional)</label>
               <input
+                className="nsm-input"
                 value={inviteeName}
                 onChange={(e) => setInviteeName(e.target.value)}
                 placeholder="Ej: Camila Rojas"
-                style={{
-                  width: '100%',
-                  boxSizing: 'border-box',
-                  padding: '0.68rem 0.85rem',
-                  borderRadius: '10px',
-                  border: '1px solid var(--panel-border, #cbd5e1)',
-                  background: 'var(--panel-surface, #f8fafc)',
-                  color: 'var(--panel-text, #0f172a)',
-                  fontSize: '0.88rem',
-                }}
               />
             </div>
 
-            <div>
-              <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, marginBottom: '0.3rem', color: 'var(--panel-muted, #475569)' }}>
-                Plan preseleccionado
-              </label>
+            <div className="nsm-field">
+              <label>Plan preseleccionado</label>
               <select
+                className="nsm-select"
                 value={planName}
                 onChange={(e) => setPlanName(e.target.value)}
-                style={{
-                  width: '100%',
-                  boxSizing: 'border-box',
-                  padding: '0.68rem 0.85rem',
-                  borderRadius: '10px',
-                  border: '1px solid var(--panel-border, #cbd5e1)',
-                  background: 'var(--panel-surface, #f8fafc)',
-                  color: 'var(--panel-text, #0f172a)',
-                  fontSize: '0.88rem',
-                }}
               >
                 {LA_SERENA_PLANS.map((p) => (
                   <option key={p} value={p}>{p}</option>
                 ))}
               </select>
             </div>
+          </div>
 
-            <div>
-              <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, marginBottom: '0.3rem', color: 'var(--panel-muted, #475569)' }}>
-                WhatsApp (opcional)
-              </label>
+          <div className="nsm-row-2">
+            <div className="nsm-field">
+              <label>WhatsApp (opcional)</label>
               <input
+                className="nsm-input"
+                type="tel"
                 value={inviteePhone}
                 onChange={(e) => setInviteePhone(e.target.value)}
                 placeholder="+56 9 1234 5678"
-                style={{
-                  width: '100%',
-                  boxSizing: 'border-box',
-                  padding: '0.68rem 0.85rem',
-                  borderRadius: '10px',
-                  border: '1px solid var(--panel-border, #cbd5e1)',
-                  background: 'var(--panel-surface, #f8fafc)',
-                  color: 'var(--panel-text, #0f172a)',
-                  fontSize: '0.88rem',
-                }}
               />
             </div>
 
-            <div>
-              <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, marginBottom: '0.3rem', color: 'var(--panel-muted, #475569)' }}>
-                Correo (opcional)
-              </label>
+            <div className="nsm-field">
+              <label>Correo (opcional)</label>
               <input
+                className="nsm-input"
                 type="email"
                 value={inviteeEmail}
                 onChange={(e) => setInviteeEmail(e.target.value)}
                 placeholder="alumno@correo.cl"
-                style={{
-                  width: '100%',
-                  boxSizing: 'border-box',
-                  padding: '0.68rem 0.85rem',
-                  borderRadius: '10px',
-                  border: '1px solid var(--panel-border, #cbd5e1)',
-                  background: 'var(--panel-surface, #f8fafc)',
-                  color: 'var(--panel-text, #0f172a)',
-                  fontSize: '0.88rem',
-                }}
               />
             </div>
+          </div>
+
+          <div className="nsm-field">
+            <label>Comenzar a cobrar desde (opcional)</label>
+            <input
+              className="nsm-input"
+              type="date"
+              value={billingStartDate}
+              onChange={(e) => setBillingStartDate(e.target.value)}
+            />
           </div>
 
           {inviteeEmail.trim().includes('@') && (
@@ -508,7 +445,9 @@ export default function LaSerenaInviteModal({
                         </span>
                       </div>
                       <div style={{ fontSize: '0.72rem', color: 'var(--panel-muted, #64748b)', marginTop: 2 }}>
-                        {inv.plan_name || 'Plan por elegir'} · {new Date(inv.created_at).toLocaleDateString('es-CL')}
+                        {inv.plan_name || 'Plan por elegir'}
+                        {inv.billing_start_date ? ` · Cobro desde ${String(inv.billing_start_date).slice(0, 10).split('-').reverse().join('/')}` : ''}
+                        {' · '}{new Date(inv.created_at).toLocaleDateString('es-CL')}
                       </div>
                     </div>
 
@@ -575,6 +514,7 @@ export default function LaSerenaInviteModal({
               })}
             </div>
           )}
+        </div>
         </div>
       </div>
     </div>

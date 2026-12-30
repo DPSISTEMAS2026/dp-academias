@@ -21,6 +21,12 @@ type CmsSiteConfig = {
   motto?: string;
   aboutTitle?: string;
   aboutBody?: string;
+  address?: string;
+  whatsapp?: string;
+  photos?: Record<string, string>;
+  texts?: Record<string, string>;
+  hiddenPlans?: string[];
+  hiddenSections?: string[];
   heroSlides?: Array<{
     id: string;
     tabTitle?: string;
@@ -206,6 +212,8 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
   const [cmsEvents, setCmsEvents] = useState<CmsEventItem[]>([]);
   const [cmsProducts, setCmsProducts] = useState<CmsProductsPayload>({ enabled: false, whatsapp: '', items: [] });
   const [cmsSiteConfig, setCmsSiteConfig] = useState<CmsSiteConfig>({});
+  const [cmsFees, setCmsFees] = useState<Record<string, number>>({});
+  const [cmsSchedule, setCmsSchedule] = useState<Array<{ day: string; startTime: string; endTime?: string; name: string }>>([]);
   const [productIdx, setProductIdx] = useState(0);
   const galleryRailRef = useRef<HTMLDivElement | null>(null);
   const scrollGallery = (dir: -1 | 1) => {
@@ -251,20 +259,25 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
 
   useEffect(() => {
     let active = true;
+    const headers = { 'X-Academy-Slug': academy.slug || 'northsidefightclub' };
     Promise.all([
-      fetch(`${apiUrl}/api/gallery`).then((r) => (r.ok ? r.json() : [])).catch(() => []),
-      fetch(`${apiUrl}/api/news`).then((r) => (r.ok ? r.json() : [])).catch(() => []),
-      fetch(`${apiUrl}/api/hero-videos`).then((r) => (r.ok ? r.json() : [])).catch(() => []),
-      fetch(`${apiUrl}/api/products`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-      fetch(`${apiUrl}/api/events/public`).then((r) => (r.ok ? r.json() : [])).catch(() => []),
-      fetch(`${apiUrl}/api/site-config`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    ]).then(([gallery, news, videos, products, events, siteCfg]) => {
+      fetch(`${apiUrl}/api/gallery`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
+      fetch(`${apiUrl}/api/news`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
+      fetch(`${apiUrl}/api/hero-videos`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
+      fetch(`${apiUrl}/api/products`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(`${apiUrl}/api/events/public`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
+      fetch(`${apiUrl}/api/site-config`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(`${apiUrl}/api/public/fees`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(`${apiUrl}/api/schedule`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
+    ]).then(([gallery, news, videos, products, events, siteCfg, feesData, scheduleData]) => {
       if (!active) return;
       if (Array.isArray(gallery)) setCmsGallery(gallery);
       if (Array.isArray(news)) setCmsNews(news);
       if (Array.isArray(videos)) setCmsVideos(videos);
       if (Array.isArray(events)) setCmsEvents(events);
       if (siteCfg && typeof siteCfg === 'object') setCmsSiteConfig(siteCfg);
+      if (feesData?.adults && typeof feesData.adults === 'object') setCmsFees(feesData.adults);
+      if (Array.isArray(scheduleData) && scheduleData.length > 0) setCmsSchedule(scheduleData);
       if (products && typeof products === 'object') {
         setCmsProducts({
           enabled: Boolean(products.enabled),
@@ -274,7 +287,7 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
       }
     });
     return () => { active = false; };
-  }, [apiUrl]);
+  }, [apiUrl, academy.slug]);
 
   const activeSlides =
     cmsSiteConfig.heroSlides && cmsSiteConfig.heroSlides.length > 0
@@ -313,7 +326,46 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
     'Northside Fight Club reúne a quienes buscan aprender Jiu-Jitsu Brasileño (Kimono y NoGi) y MMA en un ambiente serio, cercano y exigente. Ya sea para empezar desde cero, entrenar en familia o prepararte para competir, aquí encuentras un equipo real en el tatami y en la jaula.';
   const productItems = cmsProducts.items.length > 0 ? cmsProducts.items : DEFAULT_PRODUCTS;
   const activeProduct = productItems[productIdx % productItems.length];
-  const hasWhatsapp = Boolean(cmsProducts.whatsapp.replace(/\D/g, ''));
+  const effectiveWhatsapp = cmsProducts.whatsapp.trim() || cmsSiteConfig.whatsapp?.trim() || '';
+  const hasWhatsapp = Boolean(effectiveWhatsapp.replace(/\D/g, ''));
+
+  const cfgPhotos = cmsSiteConfig.photos || {};
+  const photo = (key: string, fallback: string) => resolveMediaUrl(cfgPhotos[key], apiUrl) || fallback;
+  const hiddenSections = new Set(Array.isArray(cmsSiteConfig.hiddenSections) ? cmsSiteConfig.hiddenSections : []);
+  const hiddenPlans = new Set(Array.isArray(cmsSiteConfig.hiddenPlans) ? cmsSiteConfig.hiddenPlans : []);
+  const isSectionVisible = (id: string) => !hiddenSections.has(id);
+  const isPlanVisible = (planKey: string) => !hiddenPlans.has(planKey);
+  const activeAddress = cmsSiteConfig.address?.trim() || 'Antofagasta, Chile';
+  const fmtFee = (planKey: string, fallback: number) => {
+    const raw = Number(cmsFees?.[planKey]);
+    const val = Number.isFinite(raw) && raw > 0 ? raw : fallback;
+    return `$${val.toLocaleString('es-CL')}`;
+  };
+
+  const liveScheduleDays = (() => {
+    if (cmsSchedule.length === 0) return WEEKLY_SCHEDULE;
+    const order = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+    const norm = (s: string) =>
+      String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+    const mapped = order
+      .map((dayLabel) => {
+        const key = norm(dayLabel);
+        const daySlots = cmsSchedule
+          .filter((sl) => norm(sl.day) === key)
+          .sort((a, b) => String(a.startTime || '').localeCompare(String(b.startTime || '')))
+          .map((sl) => ({
+            time: sl.endTime ? `${sl.startTime} – ${sl.endTime}` : sl.startTime,
+            name: sl.name,
+            type: /bjj|jiu/i.test(sl.name) ? ('bjj' as const) : ('mma' as const),
+          }));
+        return { day: dayLabel, classes: daySlots };
+      })
+      .filter((d) => d.classes.length > 0);
+    return mapped.length > 0 ? mapped : WEEKLY_SCHEDULE;
+  })();
 
   return (
     <div className="ns-site" style={{ ['--ns-red' as string]: accent }}>
@@ -326,12 +378,12 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
           </a>
 
           <nav className="ns-nav" aria-label="Navegación principal">
-            <a href="#identidad">Academia</a>
-            <a href="#galeria">Galería</a>
-            <a href="#horarios">Horarios</a>
-            <a href="#app-alumnos">App</a>
-            <a href="#eventos">Eventos</a>
-            <a href="#indumentaria">Productos</a>
+            {isSectionVisible('identidad') && <a href="#identidad">Academia</a>}
+            {isSectionVisible('galeria') && <a href="#galeria">Galería</a>}
+            {isSectionVisible('horarios') && <a href="#horarios">Horarios</a>}
+            {isSectionVisible('app') && <a href="#app-alumnos">App</a>}
+            {isSectionVisible('eventos') && <a href="#eventos">Eventos</a>}
+            {isSectionVisible('indumentaria') && <a href="#indumentaria">Productos</a>}
           </nav>
 
           <div className="ns-nav-cta">
@@ -444,11 +496,12 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
       </section>
 
       {/* SECCIÓN 2: IDENTIDAD / ACADEMIA */}
+      {isSectionVisible('identidad') && (
       <section id="identidad" className="ns-brand-band">
         <div className="ns-brand-band-inner">
           <div className="ns-editorial-bar">
             <span>La Academia</span>
-            <span>Antofagasta · BJJ &amp; MMA</span>
+            <span>{activeAddress} · BJJ &amp; MMA</span>
           </div>
 
           <div className="ns-identity-grid">
@@ -465,7 +518,7 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
                 />
                 <div className="ns-emblem-motto">
                   <strong>{mottoText}</strong>
-                  <span>{name} · Antofagasta, Chile</span>
+                  <span>{name} · {activeAddress}</span>
                 </div>
               </div>
             </div>
@@ -521,9 +574,11 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
           </div>
         </div>
       </section>
+      )}
 
       <main className="ns-container">
         {/* SECCIÓN 3: GALERÍA, VIDEOS Y NOTICIAS (CONECTADA AL PANEL DE GESTIÓN) */}
+        {isSectionVisible('galeria') && (
         <section id="galeria" className="ns-section">
           <div className="ns-editorial-bar">
             <span>Galería y Noticias</span>
@@ -573,7 +628,7 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
                   rel="noopener noreferrer"
                   style={{ textDecoration: 'none' }}
                 >
-                  <img src="/academies/northsidefightclub/media/ns-foto-a-2.jpg" alt="Anthony Tircio Ganador Open Fight Latam" style={{ objectPosition: 'center 18%' }} />
+                  <img src={photo('gal_1', '/academies/northsidefightclub/media/ns-foto-a-2.jpg')} alt="Anthony Tircio Ganador Open Fight Latam" style={{ objectPosition: 'center 18%' }} />
                   <div className="ns-gal-overlay">
                     <span className="ns-gal-tag">Instagram · Open Fight Latam ↗</span>
                     <div className="ns-gal-caption">
@@ -588,11 +643,11 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
                   onClick={() =>
                     setLightbox({
                       title: 'En la jaula — Northside Fight Club',
-                      src: '/academies/northsidefightclub/media/ns-foto-a-1.jpg',
+                      src: photo('gal_2', '/academies/northsidefightclub/media/ns-foto-a-1.jpg'),
                     })
                   }
                 >
-                  <img src="/academies/northsidefightclub/media/ns-foto-a-1.jpg" alt="Jaula MMA Northside Fight Club" style={{ objectPosition: 'center 25%' }} />
+                  <img src={photo('gal_2', '/academies/northsidefightclub/media/ns-foto-a-1.jpg')} alt="Jaula MMA Northside Fight Club" style={{ objectPosition: 'center 25%' }} />
                   <div className="ns-gal-overlay">
                     <span className="ns-gal-tag">MMA · Competencia</span>
                     <div className="ns-gal-caption">
@@ -607,11 +662,11 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
                   onClick={() =>
                     setLightbox({
                       title: 'Equipo de competencia Northside',
-                      src: '/academies/northsidefightclub/media/ns-foto-a-4.jpg',
+                      src: photo('gal_3', '/academies/northsidefightclub/media/ns-foto-a-4.jpg'),
                     })
                   }
                 >
-                  <img src="/academies/northsidefightclub/media/ns-foto-a-4.jpg" alt="Equipo Northside Fight Club" style={{ objectPosition: 'center 22%' }} />
+                  <img src={photo('gal_3', '/academies/northsidefightclub/media/ns-foto-a-4.jpg')} alt="Equipo Northside Fight Club" style={{ objectPosition: 'center 22%' }} />
                   <div className="ns-gal-overlay">
                     <span className="ns-gal-tag">Equipo Northside</span>
                     <div className="ns-gal-caption">
@@ -626,11 +681,11 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
                   onClick={() =>
                     setLightbox({
                       title: 'Competencia BJJ NoGi — Northside',
-                      src: '/academies/northsidefightclub/media/ns-foto-b-2.jpg',
+                      src: photo('gal_4', '/academies/northsidefightclub/media/ns-foto-b-2.jpg'),
                     })
                   }
                 >
-                  <img src="/academies/northsidefightclub/media/ns-foto-b-2.jpg" alt="Competencia NoGi Northside" style={{ objectPosition: 'center 20%' }} />
+                  <img src={photo('gal_4', '/academies/northsidefightclub/media/ns-foto-b-2.jpg')} alt="Competencia NoGi Northside" style={{ objectPosition: 'center 20%' }} />
                   <div className="ns-gal-overlay">
                     <span className="ns-gal-tag">BJJ NoGi</span>
                     <div className="ns-gal-caption">
@@ -645,11 +700,11 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
                   onClick={() =>
                     setLightbox({
                       title: 'Jiu-Jitsu Fest — Northside Fight Club',
-                      src: '/academies/northsidefightclub/media/ns-foto-b-3.jpg',
+                      src: photo('gal_5', '/academies/northsidefightclub/media/ns-foto-b-3.jpg'),
                     })
                   }
                 >
-                  <img src="/academies/northsidefightclub/media/ns-foto-b-3.jpg" alt="Jiu-Jitsu Fest Northside" style={{ objectPosition: 'center 22%' }} />
+                  <img src={photo('gal_5', '/academies/northsidefightclub/media/ns-foto-b-3.jpg')} alt="Jiu-Jitsu Fest Northside" style={{ objectPosition: 'center 22%' }} />
                   <div className="ns-gal-overlay">
                     <span className="ns-gal-tag">Jiu-Jitsu Fest</span>
                     <div className="ns-gal-caption">
@@ -746,8 +801,10 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
             </div>
           )}
         </section>
+        )}
 
         {/* SECCIÓN 4: HORARIOS Y VALORES */}
+        {isSectionVisible('horarios') && (
         <section id="horarios" className="ns-section">
           <div className="ns-editorial-bar">
             <span>Horarios y Valores</span>
@@ -766,13 +823,13 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
 
           {/* Selector compacto por día en móvil (evita scroll largo) */}
           <div className="ns-mobile-days" role="tablist" aria-label="Días de la semana">
-            {WEEKLY_SCHEDULE.map((d, idx) => (
+            {liveScheduleDays.map((d, idx) => (
               <button
                 key={d.day}
                 type="button"
                 role="tab"
-                aria-selected={idx === mobileDayIdx}
-                className={`ns-mobile-day-btn${idx === mobileDayIdx ? ' is-active' : ''}`}
+                aria-selected={idx === (mobileDayIdx % liveScheduleDays.length)}
+                className={`ns-mobile-day-btn${idx === (mobileDayIdx % liveScheduleDays.length) ? ' is-active' : ''}`}
                 onClick={() => setMobileDayIdx(idx)}
               >
                 {d.day.slice(0, 3)}
@@ -781,12 +838,12 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
           </div>
 
           <div className="ns-schedule-board">
-            {WEEKLY_SCHEDULE.map((d, idx) => (
-              <div key={d.day} className={`ns-day-col${idx === mobileDayIdx ? ' is-mobile-active' : ''}`}>
+            {liveScheduleDays.map((d, idx) => (
+              <div key={d.day} className={`ns-day-col${idx === (mobileDayIdx % liveScheduleDays.length) ? ' is-mobile-active' : ''}`}>
                 <div className="ns-day-head">{d.day}</div>
                 <div className="ns-day-body">
                   {d.classes.map((c) => (
-                    <div key={`${d.day}-${c.time}`} className={`ns-class-chip${c.type === 'bjj' ? ' is-bjj' : ''}`}>
+                    <div key={`${d.day}-${c.time}-${c.name}`} className={`ns-class-chip${c.type === 'bjj' ? ' is-bjj' : ''}`}>
                       <small>{c.time}</small>
                       <strong>{c.name}</strong>
                     </div>
@@ -797,35 +854,40 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
           </div>
 
           <div className="ns-prices-grid">
+            {isPlanVisible('BJJ') && (
             <article className="ns-price-card">
               <div>
                 <span className="ns-price-tag">Mensualidad</span>
                 <h3>Brazilian Jiu-Jitsu</h3>
-                <div className="ns-price-val">$40.000 <small>/ mes</small></div>
+                <div className="ns-price-val">{fmtFee('BJJ', 40000)} <small>/ mes</small></div>
                 <p>Clases de BJJ con kimono, NoGi y sesiones de sparring semanal.</p>
               </div>
               <a href={appPath('/registro')} className="ns-ig-subtle">
                 Elegir BJJ <ArrowUpRight size={13} />
               </a>
             </article>
+            )}
 
+            {isPlanVisible('MMA') && (
             <article className="ns-price-card">
               <div>
                 <span className="ns-price-tag">Mensualidad</span>
                 <h3>MMA</h3>
-                <div className="ns-price-val">$40.000 <small>/ mes</small></div>
+                <div className="ns-price-val">{fmtFee('MMA', 40000)} <small>/ mes</small></div>
                 <p>Clases de Artes Marciales Mixtas de lunes a jueves más sparring de sábado.</p>
               </div>
               <a href={appPath('/registro')} className="ns-ig-subtle">
                 Elegir MMA <ArrowUpRight size={13} />
               </a>
             </article>
+            )}
 
+            {isPlanVisible('Ambas') && (
             <article className="ns-price-card is-featured">
               <div>
                 <span className="ns-price-tag">Promoción</span>
                 <h3>Ambas Disciplinas</h3>
-                <div className="ns-price-val">$60.000 <small>/ mes</small></div>
+                <div className="ns-price-val">{fmtFee('Ambas', 60000)} <small>/ mes</small></div>
                 <p>Entrena BJJ y MMA en todos los horarios semanales de la academia.</p>
               </div>
               <a href={appPath('/registro')} className="ns-action-link">
@@ -835,34 +897,41 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
                 </span>
               </a>
             </article>
+            )}
 
+            {isPlanVisible('Inscripción') && (
             <article className="ns-price-card">
               <div>
                 <span className="ns-price-tag">Ingreso inicial</span>
                 <h3>Inscripción</h3>
-                <div className="ns-price-val">$15.000 <small>único</small></div>
+                <div className="ns-price-val">{fmtFee('Inscripción', 15000)} <small>único</small></div>
                 <p>Matrícula inicial y activación de tu ficha oficial en nuestra app de alumnos.</p>
               </div>
               <a href={appPath('/registro')} className="ns-ig-subtle">
                 Crear ficha <ArrowUpRight size={13} />
               </a>
             </article>
+            )}
 
+            {isPlanVisible('Clase Libre') && (
             <article className="ns-price-card">
               <div>
                 <span className="ns-price-tag">Pago en la academia</span>
                 <h3>Clase Libre</h3>
-                <div className="ns-price-val">$7.000 <small>/ clase</small></div>
+                <div className="ns-price-val">{fmtFee('Clase Libre', 7000)} <small>/ clase</small></div>
                 <p>Asiste a una clase suelta de BJJ o MMA sin compromiso mensual. Se paga directamente en la academia.</p>
               </div>
               <span className="ns-ig-subtle" style={{ cursor: 'default' }}>
                 Pago presencial en la academia
               </span>
             </article>
+            )}
           </div>
         </section>
+        )}
 
         {/* SECCIÓN 5: APP DE ALUMNOS */}
+        {isSectionVisible('app') && (
         <section id="app-alumnos" className="ns-section">
           <div className="ns-editorial-bar">
             <span>App Alumnos</span>
@@ -928,8 +997,10 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
             </div>
           </div>
         </section>
+        )}
 
         {/* SECCIÓN 6: EVENTOS Y SEMINARIOS (CONECTADO AL PANEL DE GESTIÓN) */}
+        {isSectionVisible('eventos') && (
         <section id="eventos" className="ns-section">
           <div className="ns-editorial-bar">
             <span>Eventos</span>
@@ -997,8 +1068,10 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
             )}
           </div>
         </section>
+        )}
 
         {/* SECCIÓN 7: CARRUSEL DE PRODUCTOS / INDUMENTARIA (CONECTADO AL PANEL DE GESTIÓN) */}
+        {isSectionVisible('indumentaria') && (
         <section id="indumentaria" className="ns-section" style={{ borderBottom: 0 }}>
           <div className="ns-editorial-bar">
             <span>Productos</span>
@@ -1062,7 +1135,7 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
 
               <div className="ns-identity-foot">
                 <a
-                  href={buildWhatsappUrl(cmsProducts.whatsapp, activeProduct.name)}
+                  href={buildWhatsappUrl(effectiveWhatsapp, activeProduct.name)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="ns-action-link"
@@ -1084,13 +1157,14 @@ export default function NorthsideSite({ academy, apiUrl, onLogin }: AcademySiteP
             </div>
           </div>
         </section>
+        )}
       </main>
 
       {/* CTA FINAL EDITORIAL */}
       <section className="ns-final-cta">
         <h2 className="ns-editorial-h2">¿Listo para entrenar en Northside?</h2>
         <p>
-          Completa tu registro en 2 minutos, elige BJJ, MMA o la promoción de ambas disciplinas por $60.000/mes y deja tu perfil de alumno listo.
+          Completa tu registro en 2 minutos, elige BJJ, MMA o la promoción de ambas disciplinas por {fmtFee('Ambas', 60000)}/mes y deja tu perfil de alumno listo.
         </p>
         <div className="ns-final-actions">
           <a href={appPath('/registro')} className="ns-action-link">

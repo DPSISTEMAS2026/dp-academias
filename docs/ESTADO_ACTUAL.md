@@ -77,6 +77,18 @@ Fundadora: **Ámbar Herrera** (Exseleccionada Nacional, Campeona Nacional 2018) 
 - Revisión final de Alliance Providencia con cliente.
 - **No commitear nunca:** siguen existiendo archivos modificados locales no relacionados en `client/android/`, carpeta `apps/` y archivos sueltos en la raíz (`WhatsApp Image 2026-12-27 at 4.45.50 PM.jpeg`, `logo sin fondo -12.png`).
 
+### D. Conexión Web ↔ Panel Sitio Web en TODAS las academias custom + Fecha «Comenzar a cobrar desde» & Pulido Móvil
+- **Regla permanente en `GEMINI.md`:** quedó fijado como paso final obligatorio en toda página web custom (manteniendo 100% único el diseño visual de cada academia).
+- **Backend `/api/site-config` (`server/index.js`):** ahora persiste y devuelve `hiddenSections`, `hiddenPlans` y el diccionario flexible `texts` (antes `hiddenPlans`/`hiddenSections` se descartaban al guardar, incluyendo La Serena).
+- **Editor modular por manifiesto (`client/src/academies/siteManifests.ts` + `client/src/AcademySiteEditor.tsx`):** cada academia declara exclusivamente sus secciones, fotos, textos/contacto, planes y módulos reales (cero pestañas muertas) y se integra en `App.tsx`.
+- **Sitios conectados (conservando 100% su diseño visual y fallbacks):**
+  - `KodomoSite.tsx`, `NavarreteSite.tsx`, `RanasSite.tsx`, `NorthsideSite.tsx`, `LaSerenaSite.tsx`.
+- **Fecha «Comenzar a cobrar desde» (`ficha.billingStartDate` + `student_signup_invites.billing_start_date`):**
+  - Migración `add_billing_start_date_to_signup_invites` aplicada en Supabase.
+  - Disponible en **Nuevo Alumno**, **Invitación individual** (`/registro?invite=...`) y editable en **Ficha del alumno → Pagos**.
+  - Estado `SCHEDULED` en Alumnos, Finanzas, Resumen (próximos 7 días) y Portal del alumno; respetada por reservas de clases (La Serena), recordatorios automáticos WhatsApp y suscripción PAT Mercado Pago (`auto_recurring.start_date`).
+- **Pulido móvil / Android:** modales **Nuevo alumno**, **Ficha del alumno** e **Invitación individual** unificados como bottom-sheet limpio con cabecera/pie fijos, inputs de `42px` sin textos cortados, Sede oculta cuando hay 1 sola sede, bloque colapsable de Promoción/Descuento y tabla/KPIs compactos en Finanzas.
+
 ---
 
 ## 3. Reglas de Higiene de Chats (para mantener Antigravity rápido)

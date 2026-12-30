@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Award, Cake, Calendar, Clock, CreditCard, Users } from 'lucide-react';
 import type { Belt, ClassSlot, Student } from './types';
 import { chileWeekday } from './data/attendance';
-import { getStudentBillingStatus, INACTIVE_DAYS_THRESHOLD } from './data/studentStatus';
+import { getBillingStartDateIso, getStudentBillingStatus, INACTIVE_DAYS_THRESHOLD } from './data/studentStatus';
 import { getAcademyDiscipline } from './data/academyDiscipline';
 import { BELT_LABELS, beltOrderForAcademy } from './data/grades';
 import { avatarSrc } from './brand';
@@ -166,6 +166,22 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
       .sort((a, b) => a.daysLeft - b.daysLeft);
   }, [paidStudents]);
 
+  const startingBillingSoon = useMemo(() => {
+    const nowParts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const todayMs = new Date(`${nowParts}T12:00:00Z`).getTime();
+    return students
+      .map((s) => {
+        if (s.isPaid) return null;
+        const bStart = getBillingStartDateIso(s);
+        if (!bStart) return null;
+        const diff = Math.round((new Date(`${bStart}T12:00:00Z`).getTime() - todayMs) / 86400000);
+        if (diff < 0 || diff > 7) return null;
+        return { student: s, billingStartDate: bStart, daysLeft: diff };
+      })
+      .filter((x): x is { student: Student; billingStartDate: string; daysLeft: number } => Boolean(x))
+      .sort((a, b) => a.daysLeft - b.daysLeft);
+  }, [students]);
+
   const [tab, setTab] = useState<'hoy' | 'pagos' | 'academia'>('hoy');
   void studentSoftCap;
   void academyStudentCount;
@@ -287,7 +303,26 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
                 ))}
               </div>
             )}
-            {pending.length === 0 && expiringSoon.length === 0 && <div className="dash-empty">Nadie con pago pendiente.</div>}
+            {startingBillingSoon.length > 0 && (
+              <div style={{ padding: '0.65rem 1rem 0.35rem', borderBottom: '1px solid var(--panel-border-light, rgba(0,0,0,0.06))' }}>
+                <div style={{ fontSize: '0.68rem', fontWeight: 800, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#0369a1', marginBottom: '0.35rem' }}>
+                  Inician cobro en los próximos 7 días ({startingBillingSoon.length})
+                </div>
+                {startingBillingSoon.slice(0, 6).map((row) => (
+                  <button key={row.student.id} type="button" className="dash-row" onClick={() => onOpenStudent(row.student)} style={{ paddingInline: 0 }}>
+                    <div className="dash-ava"><img src={avatarSrc(row.student.avatar)} alt="" /></div>
+                    <div className="dash-who">
+                      <strong>{row.student.name}</strong>
+                      <span>
+                        {row.student.plan || 'Plan'} · Desde {row.billingStartDate}
+                      </span>
+                    </div>
+                    <em style={{ color: '#0369a1' }}>{row.daysLeft === 0 ? 'Desde hoy' : `En ${row.daysLeft}d`}</em>
+                  </button>
+                ))}
+              </div>
+            )}
+            {pending.length === 0 && expiringSoon.length === 0 && startingBillingSoon.length === 0 && <div className="dash-empty">Nadie con pago pendiente.</div>}
             {pending.slice(0, 8).map((s) => (
               <button key={s.id} type="button" className="dash-row" onClick={() => onOpenStudent(s)}>
                 <div className="dash-ava"><img src={avatarSrc(s.avatar)} alt="" /></div>

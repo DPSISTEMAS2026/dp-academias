@@ -3,6 +3,7 @@ import type { AutomationConfig, PlanFees, Student } from './types';
 import { DEMO_PLANS, RANAS_PLANS, planLabel } from './data/plans';
 import {
   INACTIVE_DAYS_THRESHOLD,
+  getBillingStartDateIso,
   getStudentBillingStatus,
 } from './data/studentStatus';
 import PanelTabs from './PanelTabs';
@@ -450,6 +451,7 @@ export default function PaymentsPanel({
 
   const inactiveThreshold = draftAuto.whatsappExcludeInactiveDays || INACTIVE_DAYS_THRESHOLD;
   const paid = students.filter((s) => getStudentBillingStatus(s, inactiveThreshold).state === 'PAID');
+  const scheduled = students.filter((s) => getStudentBillingStatus(s, inactiveThreshold).state === 'SCHEDULED');
   const pending = students.filter((s) => getStudentBillingStatus(s, inactiveThreshold).state === 'PENDING');
   const inactive = students.filter((s) => getStudentBillingStatus(s, inactiveThreshold).state === 'INACTIVE');
 
@@ -1063,11 +1065,17 @@ export default function PaymentsPanel({
 
         {tab === 'cobros' && (
           <div>
-            <div className="pay-stats pay-stats-3">
+            <div className="pay-stats pay-stats-3" style={scheduled.length > 0 ? { gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' } : undefined}>
               <div className="pay-stat ok">
                 <span>Al día</span>
                 <strong>{paid.length}</strong>
               </div>
+              {scheduled.length > 0 && (
+                <div className="pay-stat">
+                  <span>Programados</span>
+                  <strong style={{ color: '#0369a1' }}>{scheduled.length}</strong>
+                </div>
+              )}
               <div className="pay-stat bad">
                 <span>Pendientes</span>
                 <strong>{pending.length}</strong>
@@ -1114,9 +1122,12 @@ export default function PaymentsPanel({
                         })()}
                       </td>
                       <td>
-                        {s.ficha?.validUntil
-                          ? formatShortDateCL(String(s.ficha.validUntil))
-                          : dueLabel(draftAuto.reminderDay, draftAuto.patCycleMode)}
+                        {(() => {
+                          const bStart = getBillingStartDateIso(s);
+                          if (s.ficha?.validUntil) return formatShortDateCL(String(s.ficha.validUntil));
+                          if (bStart && !s.isPaid) return `Desde ${formatShortDateCL(bStart)}`;
+                          return dueLabel(draftAuto.reminderDay, draftAuto.patCycleMode);
+                        })()}
                       </td>
                       <td>{formatCLP(s.monthlyFee || 0)}</td>
                       <td>
@@ -1124,16 +1135,20 @@ export default function PaymentsPanel({
                           className={`pay-pill ${
                             billing.state === 'PAID'
                               ? 'ok'
-                              : billing.state === 'INACTIVE'
-                                ? 'muted'
-                                : 'bad'
+                              : billing.state === 'SCHEDULED'
+                                ? 'note'
+                                : billing.state === 'INACTIVE'
+                                  ? 'muted'
+                                  : 'bad'
                           }`}
                         >
                           {billing.state === 'PAID'
                             ? 'Al día'
-                            : billing.state === 'INACTIVE'
-                              ? `Inactivo${billing.daysWithoutPayment ? ` · ${billing.daysWithoutPayment}d` : ''}`
-                              : 'Pendiente'}
+                            : billing.state === 'SCHEDULED' && billing.billingStartDate
+                              ? `Cobro ${formatShortDateCL(billing.billingStartDate)}`
+                              : billing.state === 'INACTIVE'
+                                ? `Inactivo${billing.daysWithoutPayment ? ` · ${billing.daysWithoutPayment}d` : ''}`
+                                : 'Pendiente'}
                         </span>
                       </td>
                       <td>

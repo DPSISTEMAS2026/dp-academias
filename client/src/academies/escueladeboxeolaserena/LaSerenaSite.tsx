@@ -246,6 +246,7 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
   const [bioExpanded, setBioExpanded] = useState(false);
   const [remoteCfg, setRemoteCfg] = useState<RemoteSiteConfig>({});
   const [remoteFees, setRemoteFees] = useState<Record<string, number>>({});
+  const [remoteSchedule, setRemoteSchedule] = useState<Array<{ day: string; startTime: string; name: string; capacity?: number }>>([]);
   const [extraGallery, setExtraGallery] = useState<RemoteGalleryItem[]>([]);
   const [remoteProducts, setRemoteProducts] = useState<RemoteProducts>({ enabled: false, whatsapp: '', items: [] });
 
@@ -258,12 +259,16 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
       fetch(`${apiUrl}/api/gallery`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       fetch(`${apiUrl}/api/products`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       fetch(`${apiUrl}/api/public/fees`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    ]).then(([cfg, gal, prod, feesData]) => {
+      fetch(`${apiUrl}/api/schedule`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
+    ]).then(([cfg, gal, prod, feesData, schedData]) => {
       if (cancelled) return;
       if (cfg && typeof cfg === 'object') setRemoteCfg(cfg);
       if (Array.isArray(gal)) setExtraGallery(gal.filter((g) => g && g.img));
       if (feesData?.adults && typeof feesData.adults === 'object') {
         setRemoteFees(feesData.adults);
+      }
+      if (Array.isArray(schedData) && schedData.length > 0) {
+        setRemoteSchedule(schedData);
       }
       if (prod && typeof prod === 'object' && Array.isArray(prod.items)) {
         setRemoteProducts({
@@ -321,9 +326,49 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
     };
   }, []);
 
+  const liveDays = (() => {
+    if (remoteSchedule.length === 0) return DAYS;
+    const norm = (s: string) =>
+      String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+    const inferKind = (name: string): ClassKind => {
+      const n = norm(name);
+      if (n.includes('femenin') || n.includes('mujer')) return 'femenino';
+      if (n.includes('cardio')) return 'cardio';
+      if (n.includes('training') || n.includes('funcional') || n.includes('fisic')) return 'training';
+      if (n.includes('combate') || n.includes('sparring')) return 'combate';
+      return 'boxeo';
+    };
+    const built = DAYS.map((baseDay) => {
+      const matched = remoteSchedule
+        .filter((sl) => norm(sl.day) === baseDay.id)
+        .sort((a, b) => String(a.startTime || '').localeCompare(String(b.startTime || '')))
+        .map((sl) => ({
+          time: String(sl.startTime || '').slice(0, 5),
+          name: String(sl.name || 'Boxeo').trim(),
+          capacity: Number(sl.capacity) > 0 ? Number(sl.capacity) : 16,
+          kind: inferKind(sl.name),
+        }))
+        .filter((c) => Boolean(c.time));
+      return { ...baseDay, classes: matched };
+    });
+    const hasAny = built.some((d) => d.classes.length > 0);
+    return hasAny ? built : DAYS;
+  })();
+
+  const liveTimeRows = (() => {
+    if (remoteSchedule.length === 0) return [...TIME_ROWS];
+    const times = Array.from(
+      new Set(liveDays.flatMap((d) => d.classes.map((c) => c.time)))
+    ).sort();
+    return times.length > 0 ? times : [...TIME_ROWS];
+  })();
+
   const currentDiscipline =
     DISCIPLINES.find((d) => d.id === activeDiscipline) || DISCIPLINES[0];
-  const activeMobileDay = DAYS.find((d) => d.id === mobileDay) || DAYS[0];
+  const activeMobileDay = liveDays.find((d) => d.id === mobileDay) || liveDays[0];
 
   const hiddenPlansSet = new Set(
     Array.isArray(remoteCfg.hiddenPlans) ? remoteCfg.hiddenPlans : ['Plan Clientas Antiguas']
@@ -597,17 +642,17 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
           <div className="ebls-board-desktop">
             <div className="ebls-board-grid ebls-board-header">
               <div className="ebls-board-corner">HORA</div>
-              {DAYS.map((day) => (
+              {liveDays.map((day) => (
                 <div key={day.id} className="ebls-board-day">
                   {day.label}
                 </div>
               ))}
             </div>
 
-            {TIME_ROWS.map((time) => (
+            {liveTimeRows.map((time) => (
               <div key={time} className="ebls-board-grid ebls-board-row">
                 <div className="ebls-board-hour">{time}</div>
-                {DAYS.map((day) => {
+                {liveDays.map((day) => {
                   const slot = day.classes.find((c) => c.time === time);
                   const dimmed =
                     Boolean(slot && scheduleFilter !== 'all' && slot.kind !== scheduleFilter);
@@ -633,7 +678,7 @@ export default function LaSerenaSite({ apiUrl, onLogin }: AcademySiteProps) {
           {/* Vista Móvil — Selector de día + lista limpia */}
           <div className="ebls-board-mobile">
             <div className="ebls-day-tabs" role="tablist">
-              {DAYS.map((d) => (
+              {liveDays.map((d) => (
                 <button
                   key={d.id}
                   type="button"

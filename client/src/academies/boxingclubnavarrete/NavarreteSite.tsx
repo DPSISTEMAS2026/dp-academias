@@ -45,7 +45,6 @@ type CmsEventItem = {
 };
 
 const INSTAGRAM_URL = 'https://www.instagram.com/team._navarrete?knvt=OG1sMWNtajh1OWtn';
-const MAPS_URL = 'https://www.google.com/maps/search/?api=1&query=Francisco+Bilbao+1557+Arica+Chile';
 const FAVICON_URL = '/academies/boxingclubnavarrete/Logos/Navarrete-Favicon.png';
 const HEADER_MARK_URL = '/academies/boxingclubnavarrete/Logos/Navarrete-N.png';
 const MAIN_LOGO_URL = '/academies/boxingclubnavarrete/Logos/Navarrete.png';
@@ -87,6 +86,16 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
 
   const [slots, setSlots] = useState<ClassSlot[]>(FALLBACK_SLOTS);
   const [monthlyFee, setMonthlyFee] = useState<number>(15000);
+  const [siteCfg, setSiteCfg] = useState<{
+    instagram?: string;
+    whatsapp?: string;
+    address?: string;
+    heroSubtitle?: string;
+    photos?: Record<string, string>;
+    texts?: Record<string, string>;
+    hiddenPlans?: string[];
+    hiddenSections?: string[];
+  }>({});
   const [gallery, setGallery] = useState<CmsGalleryItem[]>(FALLBACK_GALLERY);
   const [igUsername, setIgUsername] = useState<string | null>(null);
   const igRailRef = useRef<HTMLDivElement | null>(null);
@@ -148,13 +157,16 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
       fetch(`${apiUrl}/api/gallery`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
       fetch(`${apiUrl}/api/news`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
       fetch(`${apiUrl}/api/events/public`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
-    ]).then(([schedData, enrollData, igData, galData, newsData, evData]) => {
+      fetch(`${apiUrl}/api/site-config`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(`${apiUrl}/api/public/fees`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([schedData, enrollData, igData, galData, newsData, evData, cfgData, feesData]) => {
       if (!active) return;
 
+      if (cfgData && typeof cfgData === 'object') setSiteCfg(cfgData);
       if (Array.isArray(schedData) && schedData.length > 0) {
         setSlots(schedData);
       }
-      const feeObj = enrollData?.fees?.adults;
+      const feeObj = feesData?.adults || enrollData?.fees?.adults;
       if (feeObj && typeof feeObj === 'object') {
         const firstFee = Number(feeObj['Ilimitado'] || feeObj['3'] || feeObj['2'] || feeObj['1'] || 15000);
         if (firstFee > 0) setMonthlyFee(firstFee);
@@ -194,6 +206,31 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
 
   const resetTilt = () => setTilt({ x: 0, y: 0 });
 
+  const cfgPhotos = siteCfg.photos || {};
+  const cfgTexts = siteCfg.texts || {};
+  const hiddenSections = new Set(Array.isArray(siteCfg.hiddenSections) ? siteCfg.hiddenSections : []);
+  const hiddenPlans = new Set(Array.isArray(siteCfg.hiddenPlans) ? siteCfg.hiddenPlans : []);
+  const isSectionVisible = (id: string) => !hiddenSections.has(id);
+  const showPlanCard = !hiddenPlans.has('Ilimitado');
+  const photo = (key: string, fallback: string) => resolveImg(cfgPhotos[key], apiUrl) || fallback;
+
+  const activeIgUrl = siteCfg.instagram?.trim() || INSTAGRAM_URL;
+  const activeIgHandle = (() => {
+    const m = activeIgUrl.match(/instagram\.com\/([^/?#]+)/i);
+    return m && m[1] ? `@${m[1]}` : '@team._navarrete';
+  })();
+  const activeHeroTagline = siteCfg.heroSubtitle?.trim() || 'Creando Guerreros · Boxeo en Arica';
+  const activePlanTitle = cfgTexts.planTitle?.trim() || 'Plan Mensual Único';
+  const activeScheduleSummary = cfgTexts.scheduleSummary?.trim() || 'Martes, Jueves y Sábado · 20:00 a 22:30 hrs';
+  const activePlanLevel = cfgTexts.planLevel?.trim() || 'Boxeo · Todos los niveles';
+  const activeAddress = siteCfg.address?.trim() || 'Francisco Bilbao 1557, esquina Chapiquiña, Arica';
+  const activeEmail = cfgTexts.email?.trim() || 'navarreteaguileramatias@gmail.com';
+  const activeMapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(activeAddress)}`;
+  const activeWaDigits = (siteCfg.whatsapp || '').replace(/\D/g, '');
+  const activeWaUrl = activeWaDigits
+    ? `https://wa.me/${activeWaDigits}?text=${encodeURIComponent('Hola Boxing Club Navarrete, quiero consultar por clases y mensualidad.')}`
+    : '';
+
   return (
     <div className="nv-root">
       {/* Header minimalista propio */}
@@ -205,16 +242,16 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
           </a>
 
           <nav className="nv-nav" aria-label="Secciones">
-            <a href="#horarios">Horarios</a>
-            <a href="#galeria">Galería</a>
-            <a href="#app">App</a>
-            {(news.length > 0 || events.length > 0) && <a href="#novedades">Novedades</a>}
-            <a href="#ubicacion">Ubicación</a>
+            {isSectionVisible('horarios') && <a href="#horarios">Horarios</a>}
+            {isSectionVisible('galeria') && <a href="#galeria">Galería</a>}
+            {isSectionVisible('app') && <a href="#app">App</a>}
+            {isSectionVisible('novedades') && (news.length > 0 || events.length > 0) && <a href="#novedades">Novedades</a>}
+            {isSectionVisible('ubicacion') && <a href="#ubicacion">Ubicación</a>}
           </nav>
 
           <div className="nv-header-actions">
             <a
-              href={INSTAGRAM_URL}
+              href={activeIgUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="nv-link-ig"
@@ -261,27 +298,29 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
 
         <nav className="nv-drawer-links">
           <a href="#inicio" onClick={() => setDrawerOpen(false)}>Inicio</a>
-          <a href="#horarios" onClick={() => setDrawerOpen(false)}>Horarios y Mensualidad</a>
-          <a href="#galeria" onClick={() => setDrawerOpen(false)}>Galería</a>
-          {(news.length > 0 || events.length > 0) && (
+          {isSectionVisible('horarios') && <a href="#horarios" onClick={() => setDrawerOpen(false)}>Horarios y Mensualidad</a>}
+          {isSectionVisible('galeria') && <a href="#galeria" onClick={() => setDrawerOpen(false)}>Galería</a>}
+          {isSectionVisible('novedades') && (news.length > 0 || events.length > 0) && (
             <a href="#novedades" onClick={() => setDrawerOpen(false)}>Novedades</a>
           )}
-          <a href="#ubicacion" onClick={() => setDrawerOpen(false)}>Ubicación</a>
+          {isSectionVisible('ubicacion') && <a href="#ubicacion" onClick={() => setDrawerOpen(false)}>Ubicación</a>}
         </nav>
 
         <div className="nv-drawer-body">
           <div className="nv-info-row">
             <MapPin size={17} />
-            <span>Francisco Bilbao 1557, esquina Chapiquiña, Arica</span>
+            <span>{activeAddress}</span>
           </div>
           <div className="nv-info-row">
             <Clock size={17} />
-            <span>Martes, Jueves y Sábado · 20:00 a 22:30 hrs</span>
+            <span>{activeScheduleSummary}</span>
           </div>
+          {showPlanCard && (
           <div className="nv-info-row">
             <CreditCard size={17} />
             <span>Mensualidad {formatCLP(monthlyFee)}</span>
           </div>
+          )}
         </div>
 
         <div className="nv-drawer-foot">
@@ -294,13 +333,13 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
             <LogIn size={16} /> Acceso Gestión / Alumnos
           </button>
           <a
-            href={INSTAGRAM_URL}
+            href={activeIgUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="nv-btn-access"
             style={{ width: '100%', justifyContent: 'center', padding: '0.75rem 1rem' }}
           >
-            <Instagram size={16} /> @team._navarrete
+            <Instagram size={16} /> {activeIgHandle}
           </a>
         </div>
       </aside>
@@ -319,7 +358,7 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
             transform: `translate3d(${(-tilt.x * 16).toFixed(1)}px, ${(-tilt.y * 10).toFixed(1)}px, 0) scale(1.04)`,
           }}
         >
-          <img src={RING_HERO_BG} alt="" className="nv-ring-photo" />
+          <img src={photo('hero_ring', RING_HERO_BG)} alt="" className="nv-ring-photo" />
         </div>
 
         <div className="nv-ring-vignette" aria-hidden="true" />
@@ -333,25 +372,26 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
         >
           <div className="nv-logo-stage">
             <img
-              src={MAIN_LOGO_URL}
+              src={photo('logo_main', MAIN_LOGO_URL)}
               alt="Boxing Club Navarrete · Arica"
               className="nv-logo-main"
             />
             <div className="nv-logo-shadow" aria-hidden="true" />
           </div>
-          <p className="nv-ring-tagline">Creando Guerreros · Boxeo en Arica</p>
+          <p className="nv-ring-tagline">{activeHeroTagline}</p>
         </div>
       </section>
 
       {/* ROUND 01 — Horarios en Vivo + Mensualidad (Conectados al panel) */}
+      {isSectionVisible('horarios') && (
       <section id="horarios" className="nv-section is-alt">
         <div className="nv-container">
           <div className="nv-sec-head">
             <span className="nv-round-tag">Round 01 · Entrenamiento</span>
-            <h2 className="nv-h2">Horarios y Mensualidad</h2>
+            <h2 className="nv-h2">{showPlanCard ? 'Horarios y Mensualidad' : 'Horarios de Entrenamiento'}</h2>
           </div>
 
-          <div className="nv-schedule-layout">
+          <div className="nv-schedule-layout" style={showPlanCard ? undefined : { gridTemplateColumns: '1fr' }}>
             <div className="nv-slots-list">
               {slots.map((slot) => (
                 <div key={slot.id} className="nv-slot-row">
@@ -368,27 +408,28 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
               ))}
             </div>
 
+            {showPlanCard && (
             <div className="nv-fee-card">
               <div>
-                <div className="nv-fee-kicker">Plan Mensual Único</div>
+                <div className="nv-fee-kicker">{activePlanTitle}</div>
                 <div className="nv-fee-amount">
                   {formatCLP(monthlyFee)} <span>/ mes</span>
                 </div>
                 <ul className="nv-fee-list">
-                  <li>Martes, Jueves y Sábado · 20:00 – 22:30</li>
-                  <li>Boxeo · Todos los niveles</li>
-                  <li>Francisco Bilbao 1557 esq. Chapiquiña</li>
+                  <li>{activeScheduleSummary}</li>
+                  <li>{activePlanLevel}</li>
+                  <li>{activeAddress}</li>
                 </ul>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
                 <a
-                  href={INSTAGRAM_URL}
+                  href={activeWaUrl || activeIgUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="nv-btn-access is-red"
                   style={{ width: '100%', justifyContent: 'center', padding: '0.78rem 1rem' }}
                 >
-                  <Instagram size={16} /> Consultar por Instagram
+                  <Instagram size={16} /> {activeWaUrl ? 'Consultar por WhatsApp' : 'Consultar por Instagram'}
                 </a>
                 <button
                   type="button"
@@ -400,11 +441,14 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
                 </button>
               </div>
             </div>
+            )}
           </div>
         </div>
       </section>
+      )}
 
       {/* ROUND 02 — Galería del Gimnasio (Conectada a /api/instagram con fallback a /api/gallery) */}
+      {isSectionVisible('galeria') && (
       <section id="galeria" className="nv-section">
         <div className="nv-container">
           <div className="nv-sec-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: '1rem', flexWrap: 'wrap' }}>
@@ -442,9 +486,10 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
           </div>
         </div>
       </section>
+      )}
 
       {/* ROUND 03 — Novedades y Veladas (Aparece en vivo al publicar desde el panel) */}
-      {(news.length > 0 || events.length > 0) && (
+      {isSectionVisible('novedades') && (news.length > 0 || events.length > 0) && (
         <section id="novedades" className="nv-section is-alt">
           <div className="nv-container">
             <div className="nv-sec-head">
@@ -491,6 +536,7 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
       )}
 
       {/* Sección App / Portal Móvil con Mockup */}
+      {isSectionVisible('app') && (
       <section id="app" className="nv-section is-alt">
         <div className="nv-container">
           <div className="nv-app-grid">
@@ -511,7 +557,7 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
 
             <div className="nv-app-mockup-wrap">
               <img
-                src={APP_MOCKUP_URL}
+                src={photo('app_mockup', APP_MOCKUP_URL)}
                 alt="App móvil Boxing Club Navarrete"
                 className="nv-app-mockup"
                 loading="lazy"
@@ -520,8 +566,10 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
           </div>
         </div>
       </section>
+      )}
 
       {/* Ubicación & Contacto */}
+      {isSectionVisible('ubicacion') && (
       <section id="ubicacion" className="nv-section">
         <div className="nv-container">
           <div className="nv-contact-grid">
@@ -530,7 +578,7 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
               <h2 className="nv-h2" style={{ marginTop: '0.5rem' }}>Boxing Club Navarrete</h2>
               <div className="nv-contact-actions">
                 <a
-                  href={MAPS_URL}
+                  href={activeMapsUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="nv-btn-access is-red"
@@ -538,12 +586,12 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
                   <MapPin size={15} /> Cómo llegar (Maps)
                 </a>
                 <a
-                  href={INSTAGRAM_URL}
+                  href={activeIgUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="nv-btn-access"
                 >
-                  <Instagram size={15} /> @team._navarrete
+                  <Instagram size={15} /> {activeIgHandle}
                 </a>
               </div>
             </div>
@@ -553,33 +601,34 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
                 <MapPin size={18} />
                 <div>
                   <strong style={{ color: '#fff', display: 'block' }}>Dirección</strong>
-                  <span>Francisco Bilbao 1557, esquina Chapiquiña, Arica</span>
+                  <span>{activeAddress}</span>
                 </div>
               </div>
               <div className="nv-info-row">
                 <Clock size={18} />
                 <div>
                   <strong style={{ color: '#fff', display: 'block' }}>Horarios</strong>
-                  <span>Martes, Jueves y Sábado · 20:00 a 22:30 hrs</span>
+                  <span>{activeScheduleSummary}</span>
                 </div>
               </div>
               <div className="nv-info-row">
                 <Mail size={18} />
                 <div>
                   <strong style={{ color: '#fff', display: 'block' }}>Correo</strong>
-                  <span>navarreteaguileramatias@gmail.com</span>
+                  <span>{activeEmail}</span>
                 </div>
               </div>
             </div>
           </div>
         </div>
       </section>
+      )}
 
       {/* Pie editorial */}
       <footer className="nv-foot">
         <div className="nv-foot-inner">
           <div>
-            <strong>Boxing Club Navarrete</strong> · Francisco Bilbao 1557 esq. Chapiquiña, Arica
+            <strong>Boxing Club Navarrete</strong> · {activeAddress}
           </div>
           <div>
             Plataforma de gestión desarrollada por{' '}

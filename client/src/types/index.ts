@@ -47,6 +47,7 @@ export interface Student {
     plan?: string;
     monthlyFee?: number;
     joinDate?: string;
+    billingStartDate?: string;
     lastGrade?: string;
     graduationDate?: string;
     evaluationDate?: string;

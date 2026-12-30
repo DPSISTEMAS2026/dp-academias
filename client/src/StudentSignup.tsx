@@ -86,6 +86,7 @@ type InviteMeta = {
   inviteeEmail?: string;
   inviteePhone?: string;
   planName?: string;
+  billingStartDate?: string;
   expiresAt?: string | null;
 };
 
@@ -877,6 +878,11 @@ export default function StudentSignup({ apiUrl, onSuccessLogin, onGoLogin }: Pro
             <div className="ss-club-note" style={{ marginTop: '0.75rem', marginBottom: '0.75rem' }}>
               <strong>Invitación individual verificada{info.invite.inviteeName ? ` para ${info.invite.inviteeName}` : ''}.</strong>{' '}
               Completa tus datos una sola vez para activar tu acceso al portal de {academyName}.
+              {info.invite.billingStartDate ? (
+                <>
+                  {' '}Inicio de cobro asignado: <strong>{info.invite.billingStartDate.split('-').reverse().join('/')}</strong>.
+                </>
+              ) : null}
             </div>
           )}
           {!activePromo && (

@@ -1,6 +1,6 @@
 import type { Student } from '../types';
 
-export type StudentBillingState = 'PAID' | 'PENDING' | 'INACTIVE';
+export type StudentBillingState = 'PAID' | 'SCHEDULED' | 'PENDING' | 'INACTIVE';
 
 export const INACTIVE_DAYS_THRESHOLD = 60;
 
@@ -11,6 +11,23 @@ function parseIsoDate(raw?: string | null): Date | null {
   if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
   const dt = new Date(parts[0], parts[1] - 1, parts[2]);
   return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
+export function todayChileIso(now = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Santiago',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+}
+
+export function getBillingStartDateIso(student: Student | null | undefined): string | null {
+  if (!student) return null;
+  const raw = student.ficha?.billingStartDate ?? student.billingStartDate;
+  if (!raw) return null;
+  const clean = String(raw).trim().slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(clean) ? clean : null;
 }
 
 export function getLastPaymentIso(student: Student): string | null {
@@ -44,23 +61,30 @@ export function getStudentBillingStatus(
   state: StudentBillingState;
   daysWithoutPayment: number | null;
   referenceDate: string | null;
+  billingStartDate: string | null;
 } {
   const lastPay = getLastPaymentIso(student);
   const days = daysSinceIso(lastPay);
+  const billingStartDate = getBillingStartDateIso(student);
+  const todayIso = todayChileIso();
 
   if (student.isPaid) {
-    return { state: 'PAID', daysWithoutPayment: 0, referenceDate: lastPay };
+    return { state: 'PAID', daysWithoutPayment: 0, referenceDate: lastPay, billingStartDate };
+  }
+  if (billingStartDate && todayIso < billingStartDate && (!lastPay || lastPay < billingStartDate)) {
+    return { state: 'SCHEDULED', daysWithoutPayment: 0, referenceDate: billingStartDate, billingStartDate };
   }
   if (days !== null && days >= inactiveDays) {
-    return { state: 'INACTIVE', daysWithoutPayment: days, referenceDate: lastPay };
+    return { state: 'INACTIVE', daysWithoutPayment: days, referenceDate: lastPay, billingStartDate };
   }
   if (lastPay === null) {
-    const joinDays = daysSinceIso(student.joinDate);
-    if (student.ficha?.crossheroStatus === 'Inactivo' || (joinDays !== null && joinDays >= inactiveDays)) {
-      return { state: 'INACTIVE', daysWithoutPayment: joinDays, referenceDate: student.joinDate || null };
+    const refIso = billingStartDate || student.joinDate || null;
+    const refDays = daysSinceIso(refIso);
+    if (student.ficha?.crossheroStatus === 'Inactivo' || (refDays !== null && refDays >= inactiveDays)) {
+      return { state: 'INACTIVE', daysWithoutPayment: refDays, referenceDate: refIso, billingStartDate };
     }
   }
-  return { state: 'PENDING', daysWithoutPayment: days, referenceDate: lastPay };
+  return { state: 'PENDING', daysWithoutPayment: days, referenceDate: lastPay || billingStartDate, billingStartDate };
 }
 
 export function isEligibleForMonthlyReminder(

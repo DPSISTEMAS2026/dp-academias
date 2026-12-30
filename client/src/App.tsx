@@ -47,7 +47,7 @@ import type {
 } from './types';
 import { BRAND, avatarSrc, academyLogoSrc, appPath, studentWhatsappHref } from './brand';
 import { BELT_LABELS, beltOrderForAcademy } from './data/grades';
-import { getStudentBillingStatus, INACTIVE_DAYS_THRESHOLD } from './data/studentStatus';
+import { getBillingStartDateIso, getStudentBillingStatus, INACTIVE_DAYS_THRESHOLD, todayChileIso } from './data/studentStatus';
 import {
   evaluateBookingWindow,
   getBookingWindowRule,
@@ -58,6 +58,7 @@ import { fetchPublicAcademy, isTenantAcademy, readCachedHostAcademy, readSavedMo
 import AcademyLanding from './AcademyLanding';
 import AcademyComingSoon from './AcademyComingSoon';
 import { getCustomAcademySite } from './academies';
+import { getAcademySiteManifest } from './academies/siteManifests';
 import { isAllianceSlug } from './academies/allianceprovidencia/alliancePlans';
 
 const AllianceAutoPayPanel = React.lazy(() => import('./academies/allianceprovidencia/AllianceAutoPayPanel'));
@@ -65,6 +66,7 @@ const AlliancePosPanel = React.lazy(() => import('./academies/allianceprovidenci
 const AllianceStudentBillingModal = React.lazy(() => import('./academies/allianceprovidencia/AllianceStudentBillingModal'));
 const LaSerenaInviteModal = React.lazy(() => import('./academies/escueladeboxeolaserena/LaSerenaInviteModal'));
 const LaSerenaSiteEditor = React.lazy(() => import('./academies/escueladeboxeolaserena/LaSerenaSiteEditor'));
+const AcademySiteEditor = React.lazy(() => import('./AcademySiteEditor'));
 const PromotionsPanel = React.lazy(() => import('./PromotionsPanel'));
 import { saveAuthToken } from './authFetch';
 import { extractYouTubeId, isDirectVideoUrl } from './videoMedia';
@@ -939,6 +941,7 @@ const App: React.FC = () => {
     founderBio2?: string;
     founderQuote?: string;
     photos?: Record<string, string>;
+    texts?: Record<string, string>;
     hiddenPlans?: string[];
     hiddenSections?: string[];
     heroSlides: Array<{
@@ -952,7 +955,7 @@ const App: React.FC = () => {
       igUrl: string;
       igLabel: string;
     }>;
-  }>({ instagram: '', motto: '', aboutTitle: '', aboutBody: '', photos: {}, heroSlides: [] });
+  }>({ instagram: '', motto: '', aboutTitle: '', aboutBody: '', photos: {}, texts: {}, heroSlides: [] });
   const [newSlideDraft, setNewSlideDraft] = useState({
     tabTitle: '',
     kicker: '',
@@ -965,7 +968,7 @@ const App: React.FC = () => {
   });
   const [studentSearchTerm, setStudentSearchTerm] = useState('');
   const [studentFilterAge, setStudentFilterAge] = useState<'ALL' | 'KIDS' | 'ADULTS'>('ALL');
-  const [studentFilterPayment, setStudentFilterPayment] = useState<'ALL' | 'PAID' | 'PENDING' | 'INACTIVE'>('ALL');
+  const [studentFilterPayment, setStudentFilterPayment] = useState<'ALL' | 'PAID' | 'SCHEDULED' | 'PENDING' | 'INACTIVE'>('ALL');
   const [studentFilterBelt, setStudentFilterBelt] = useState<Belt | 'ALL'>('ALL');
   const [studentFilterIBJJFCategory, setStudentFilterIBJJFCategory] = useState<string>('ALL');
   const [studentFilterDiscipline, setStudentFilterDiscipline] = useState<'ALL' | 'BJJ' | 'MMA' | 'BOTH'>('ALL');
@@ -1406,6 +1409,7 @@ const App: React.FC = () => {
           founderBio2: siteConfigData.founderBio2 || '',
           founderQuote: siteConfigData.founderQuote || '',
           photos: (siteConfigData.photos && typeof siteConfigData.photos === 'object') ? siteConfigData.photos : {},
+          texts: (siteConfigData.texts && typeof siteConfigData.texts === 'object') ? siteConfigData.texts : {},
           hiddenPlans: Array.isArray(siteConfigData.hiddenPlans) ? siteConfigData.hiddenPlans : undefined,
           hiddenSections: Array.isArray(siteConfigData.hiddenSections) ? siteConfigData.hiddenSections : undefined,
           heroSlides: Array.isArray(siteConfigData.heroSlides) ? siteConfigData.heroSlides : [],
@@ -1579,6 +1583,11 @@ const App: React.FC = () => {
       if (updatedStudent.sede_id !== undefined) payload.sedeId = updatedStudent.sede_id;
       if (updatedStudent.progress !== undefined) payload.progress = updatedStudent.progress;
       const prevStudent = students.find((s) => String(s.id) === String(updatedStudent.id));
+      const hasExplicitBillingStart = Boolean(updatedStudent.ficha && Object.prototype.hasOwnProperty.call(updatedStudent.ficha, 'billingStartDate'))
+        || Object.prototype.hasOwnProperty.call(updatedStudent, 'billingStartDate');
+      const nextBillingStart = hasExplicitBillingStart
+        ? String(updatedStudent.ficha?.billingStartDate ?? updatedStudent.billingStartDate ?? '').trim()
+        : undefined;
       payload.ficha = {
         tutorName: updatedStudent.tutorName ?? prevStudent?.tutorName ?? '',
         tutorEmail: updatedStudent.tutorEmail ?? prevStudent?.tutorEmail ?? '',
@@ -1589,6 +1598,7 @@ const App: React.FC = () => {
         emergencyRelation: updatedStudent.emergencyRelation ?? prevStudent?.emergencyRelation ?? '',
         allergies: updatedStudent.allergies ?? prevStudent?.allergies ?? '',
         discipline: updatedStudent.discipline ?? prevStudent?.discipline ?? '',
+        ...(nextBillingStart !== undefined ? { billingStartDate: nextBillingStart } : {}),
       };
 
       const response = await fetch(`${API_URL}/api/students/${updatedStudent.id}`, {
@@ -1828,7 +1838,8 @@ const App: React.FC = () => {
     } catch { /* noop */ }
   };
 
-  const [newStudentData, setNewStudentData] = useState({ name: '', email: '', phone: '', birthDate: '', documentId: '', belt: 'WHITE' as Belt, plan: '3', monthlyFee: 40000, discountCategory: '', discountPercentage: 0, promoId: '', sedeId: '', chargeEnrollment: false });
+  const [newStudentData, setNewStudentData] = useState({ name: '', email: '', phone: '', birthDate: '', documentId: '', belt: 'WHITE' as Belt, plan: '3', monthlyFee: 40000, discountCategory: '', discountPercentage: 0, promoId: '', sedeId: '', chargeEnrollment: false, billingStartDate: '' });
+  const [showNewStudentExtras, setShowNewStudentExtras] = useState(false);
   const [discountCategories, setDiscountCategories] = useState<string[]>(['Convenio Bomberos', 'Profesor', 'Becados']);
   const [isAddingCategory, setIsAddingCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -1945,9 +1956,11 @@ const App: React.FC = () => {
       discountCategory: '',
       discountPercentage: 0,
       promoId: '',
-      sedeId: activeSedeId ? activeSedeId.toString() : '',
+      sedeId: activeSedeId ? activeSedeId.toString() : (sedes[0]?.id ? sedes[0].id.toString() : ''),
       chargeEnrollment: false,
+      billingStartDate: '',
     });
+    setShowNewStudentExtras(false);
     setIsAddingStudent(true);
   };
 
@@ -2352,8 +2365,8 @@ const App: React.FC = () => {
     }
 
     const finalSedeId = role === 'superadmin'
-      ? (newStudentData.sedeId ? Number(newStudentData.sedeId) : (activeSedeId || null))
-      : (activeSedeId || 1);
+      ? (newStudentData.sedeId ? Number(newStudentData.sedeId) : (activeSedeId || sedes[0]?.id || null))
+      : (activeSedeId || sedes[0]?.id || 1);
 
     if (!finalSedeId) {
       alert("Por favor selecciona una Sede para el nuevo alumno.");
@@ -2372,6 +2385,7 @@ const App: React.FC = () => {
     }
 
     const isNsAdd = publicAcademy?.slug === 'northsidefightclub';
+    const cleanBillingStart = newStudentData.billingStartDate ? newStudentData.billingStartDate.trim().slice(0, 10) : '';
     const newStudent = { 
       name: newStudentData.name, 
       email: newStudentData.email, 
@@ -2388,10 +2402,13 @@ const App: React.FC = () => {
       lastPaymentMonth: '', 
       password: generatedPassword,
       sedeId: finalSedeId,
-      ...(isNsAdd ? {
+      ...(isNsAdd || cleanBillingStart ? {
         ficha: {
-          discipline: newStudentData.plan,
-          enrollmentPaid: !newStudentData.chargeEnrollment,
+          ...(isNsAdd ? {
+            discipline: newStudentData.plan,
+            enrollmentPaid: !newStudentData.chargeEnrollment,
+          } : {}),
+          ...(cleanBillingStart ? { billingStartDate: cleanBillingStart } : {}),
         }
       } : {}),
     };
@@ -2422,7 +2439,8 @@ const App: React.FC = () => {
         }
         setStudents([...students, savedStudent]);
         if (typeof capWarning?.count === 'number') setAcademyStudentCount(capWarning.count);
-        setNewStudentData({ name: '', email: '', phone: '', birthDate: '', documentId: '', belt: 'WHITE' as Belt, plan: isNsAdd ? 'BJJ' : '3', monthlyFee: 40000, discountCategory: '', discountPercentage: 0, promoId: '', sedeId: '', chargeEnrollment: false });
+        setNewStudentData({ name: '', email: '', phone: '', birthDate: '', documentId: '', belt: 'WHITE' as Belt, plan: isNsAdd ? 'BJJ' : '3', monthlyFee: 40000, discountCategory: '', discountPercentage: 0, promoId: '', sedeId: '', chargeEnrollment: false, billingStartDate: '' });
+        setShowNewStudentExtras(false);
         setIsAddingStudent(false);
         if (existingStudentSameEmail) {
           alert(`Alumno familiar registrado. Se asignó la misma clave de acceso para vincular las cuentas.${capWarning ? `\n\nAviso: la academia tiene ${capWarning.count} alumnos (referencia ${capWarning.softCap}). El alta no se corta.` : ''}`);
@@ -3950,68 +3968,72 @@ const App: React.FC = () => {
                       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}
                         style={{ display: 'grid', gridTemplateColumns: shouldShowIndividualPayment ? '1fr 1fr' : '1fr', gap: '0.9rem', marginBottom: '1.2rem' }}>
                         
-                        {shouldShowIndividualPayment && (
-                          <motion.div 
-                            whileTap={{ scale: 0.95 }}
-                            onClick={() => {
-                              if (currentUser?.isPaid) return;
-                              openPaymentModal(currentUser!);
-                            }}
-                            style={{ 
-                              background: currentUser?.isPaid ? 'var(--panel-green-bg)' : 'var(--panel-red-bg)', 
-                              border: `1px solid ${currentUser?.isPaid ? 'var(--panel-green-border)' : 'var(--panel-red-border)'}`, 
-                              borderRadius: '1.1rem', 
-                              padding: '1.3rem', 
-                              textAlign: 'center',
-                              cursor: currentUser?.isPaid ? 'default' : 'pointer',
-                              position: 'relative'
-                            }}>
-                            <CreditCard size={22} style={{ color: currentUser?.isPaid ? 'var(--panel-ok-text, var(--logo-green))' : 'var(--panel-red-text, #ef4444)', marginBottom: '0.6rem' }} />
-                            <div style={{ fontSize: '0.6rem', color: 'var(--panel-muted)', fontWeight: 800, letterSpacing: '0.1em', marginBottom: '0.2rem' }}>MENSUALIDAD {new Date().toLocaleDateString('es-CL', { month: 'long' }).toUpperCase()}</div>
-                            <div style={{ fontWeight: 900, color: currentUser?.isPaid ? 'var(--panel-ok-text, var(--logo-green))' : 'var(--panel-red-text, #ef4444)', fontSize: '0.85rem' }}>{currentUser?.isPaid ? 'Al día' : 'Pendiente'}</div>
-                            {(() => {
-                              const pp = !currentUser?.isPaid ? currentUser?.ficha?.pendingPromo : null;
-                              const ap = currentUser?.ficha?.activePromo || (String(currentUser?.ficha?.crossheroPlan || '').toLowerCase().includes('promo') ? { title: currentUser?.ficha?.crossheroPlan } : null);
-                              const vu = currentUser?.ficha?.validUntil ? String(currentUser.ficha.validUntil).slice(0, 10) : null;
-                              const fmtShort = (iso: string) => {
-                                const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-                                const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(iso);
-                                return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString('es-CL', { day: '2-digit', month: 'short', year: 'numeric' });
-                              };
-                              return (
-                                <>
-                                  <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-text)', marginTop: '4px' }}>
-                                    {formatCLP(pp && Number(pp.totalCharge) > 0 ? Number(pp.totalCharge) : (currentUser?.monthlyFee || 0))}
-                                  </div>
-                                  <div style={{ fontSize: '0.58rem', fontWeight: 700, color: 'var(--panel-muted)', marginTop: '4px' }}>
-                                    {publicAcademy?.slug === 'northsidefightclub'
-                                      ? planLabel(currentUser?.plan)
-                                      : `${planLabel(currentUser?.plan)}${planWeeklyMax(currentUser?.plan) < 99 ? ` · ${planWeeklyMax(currentUser?.plan)} por semana` : ''}`}
-                                  </div>
-                                  {(ap || pp || (currentUser?.isPaid && vu)) && (
-                                    <div style={{ fontSize: '0.58rem', fontWeight: 800, color: 'var(--logo-green)', marginTop: '5px', background: 'var(--logo-green-soft, rgba(0,105,112,0.12))', borderRadius: '999px', padding: '2px 8px', display: 'inline-block' }}>
-                                      {pp
-                                        ? `${pp.title || 'Promo'} · ${pp.benefitMonths} meses`
-                                        : ap
-                                          ? `${ap.title || 'Promo'}${vu ? ` · Hasta ${fmtShort(vu)}` : ''}`
-                                          : `Vigente hasta ${fmtShort(vu!)}`}
-                                    </div>
-                                  )}
-                                  {!currentUser?.isPaid && (
-                                    <div style={{ fontSize: '0.55rem', color: 'var(--panel-red-text, #ef4444)', fontWeight: 800, marginTop: '4px' }}>
-                                      {pp ? 'PAGAR PROMOCIÓN' : 'PAGAR MENSUALIDAD'}
-                                    </div>
-                                  )}
-                                </>
-                              );
-                            })()}
-                            {publicAcademy?.slug === 'escueladeboxeolaserena' && myLaSerenaSub?.status === 'authorized' && (
-                              <div style={{ fontSize: '0.56rem', color: 'var(--panel-ok-text, #047857)', fontWeight: 800, marginTop: '5px', background: 'var(--panel-green-bg, rgba(16,185,129,0.14))', borderRadius: '999px', padding: '2px 8px', display: 'inline-block' }}>
-                                Suscripción automática activa
+                        {shouldShowIndividualPayment && (() => {
+                          const myBillingStart = getBillingStartDateIso(currentUser);
+                          const isScheduledFuture = Boolean(!currentUser?.isPaid && myBillingStart && todayChileIso() < myBillingStart);
+                          const pp = !currentUser?.isPaid ? currentUser?.ficha?.pendingPromo : null;
+                          const ap = currentUser?.ficha?.activePromo || (String(currentUser?.ficha?.crossheroPlan || '').toLowerCase().includes('promo') ? { title: currentUser?.ficha?.crossheroPlan } : null);
+                          const vu = currentUser?.ficha?.validUntil ? String(currentUser.ficha.validUntil).slice(0, 10) : null;
+                          const fmtShort = (iso: string) => {
+                            const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                            const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(iso);
+                            return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString('es-CL', { day: '2-digit', month: 'short', year: 'numeric' });
+                          };
+                          return (
+                            <motion.div 
+                              whileTap={{ scale: 0.95 }}
+                              onClick={() => {
+                                if (currentUser?.isPaid) return;
+                                openPaymentModal(currentUser!);
+                              }}
+                              style={{ 
+                                background: currentUser?.isPaid || isScheduledFuture ? 'var(--panel-green-bg)' : 'var(--panel-red-bg)', 
+                                border: `1px solid ${currentUser?.isPaid || isScheduledFuture ? 'var(--panel-green-border)' : 'var(--panel-red-border)'}`, 
+                                borderRadius: '1.1rem', 
+                                padding: '1.3rem', 
+                                textAlign: 'center',
+                                cursor: currentUser?.isPaid ? 'default' : 'pointer',
+                                position: 'relative'
+                              }}>
+                              <CreditCard size={22} style={{ color: currentUser?.isPaid || isScheduledFuture ? 'var(--panel-ok-text, var(--logo-green))' : 'var(--panel-red-text, #ef4444)', marginBottom: '0.6rem' }} />
+                              <div style={{ fontSize: '0.6rem', color: 'var(--panel-muted)', fontWeight: 800, letterSpacing: '0.1em', marginBottom: '0.2rem' }}>MENSUALIDAD {new Date().toLocaleDateString('es-CL', { month: 'long' }).toUpperCase()}</div>
+                              <div style={{ fontWeight: 900, color: currentUser?.isPaid || isScheduledFuture ? 'var(--panel-ok-text, var(--logo-green))' : 'var(--panel-red-text, #ef4444)', fontSize: '0.85rem' }}>
+                                {currentUser?.isPaid
+                                  ? 'Al día'
+                                  : isScheduledFuture && myBillingStart
+                                    ? `Cobro desde ${fmtShort(myBillingStart)}`
+                                    : 'Pendiente'}
                               </div>
-                            )}
-                          </motion.div>
-                        )}
+                              <div style={{ fontSize: '0.7rem', fontWeight: 800, color: 'var(--panel-text)', marginTop: '4px' }}>
+                                {formatCLP(pp && Number(pp.totalCharge) > 0 ? Number(pp.totalCharge) : (currentUser?.monthlyFee || 0))}
+                              </div>
+                              <div style={{ fontSize: '0.58rem', fontWeight: 700, color: 'var(--panel-muted)', marginTop: '4px' }}>
+                                {publicAcademy?.slug === 'northsidefightclub'
+                                  ? planLabel(currentUser?.plan)
+                                  : `${planLabel(currentUser?.plan)}${planWeeklyMax(currentUser?.plan) < 99 ? ` · ${planWeeklyMax(currentUser?.plan)} por semana` : ''}`}
+                              </div>
+                              {(ap || pp || (currentUser?.isPaid && vu)) && (
+                                <div style={{ fontSize: '0.58rem', fontWeight: 800, color: 'var(--logo-green)', marginTop: '5px', background: 'var(--logo-green-soft, rgba(0,105,112,0.12))', borderRadius: '999px', padding: '2px 8px', display: 'inline-block' }}>
+                                  {pp
+                                    ? `${pp.title || 'Promo'} · ${pp.benefitMonths} meses`
+                                    : ap
+                                      ? `${ap.title || 'Promo'}${vu ? ` · Hasta ${fmtShort(vu)}` : ''}`
+                                      : `Vigente hasta ${fmtShort(vu!)}`}
+                                </div>
+                              )}
+                              {!currentUser?.isPaid && (
+                                <div style={{ fontSize: '0.55rem', color: isScheduledFuture ? 'var(--panel-ok-text, var(--logo-green))' : 'var(--panel-red-text, #ef4444)', fontWeight: 800, marginTop: '4px' }}>
+                                  {pp ? 'PAGAR PROMOCIÓN' : isScheduledFuture ? 'ADELANTAR PAGO' : 'PAGAR MENSUALIDAD'}
+                                </div>
+                              )}
+                              {publicAcademy?.slug === 'escueladeboxeolaserena' && myLaSerenaSub?.status === 'authorized' && (
+                                <div style={{ fontSize: '0.56rem', color: 'var(--panel-ok-text, #047857)', fontWeight: 800, marginTop: '5px', background: 'var(--panel-green-bg, rgba(16,185,129,0.14))', borderRadius: '999px', padding: '2px 8px', display: 'inline-block' }}>
+                                  Suscripción automática activa
+                                </div>
+                              )}
+                            </motion.div>
+                          );
+                        })()}
                   <div style={{ background: 'var(--panel-purple-bg)', border: '1px solid var(--panel-purple-border)', borderRadius: '1.1rem', padding: '1.3rem', textAlign: 'center' }}>
                     <Calendar size={22} style={{ color: '#a78bfa', marginBottom: '0.6rem' }} />
                     {publicAcademy?.slug === 'northsidefightclub' ? (
@@ -5609,17 +5631,23 @@ const App: React.FC = () => {
                     <h2>Fichas</h2>
                   </div>
                 </div>
-                <PanelTabs
-                  name="alumnos"
-                  value={studentFilterPayment}
-                  onChange={(id) => setStudentFilterPayment(id as typeof studentFilterPayment)}
-                  items={[
-                    { id: 'ALL', label: `Todos (${students.length})` },
-                    { id: 'PAID', label: `Al día (${students.filter(s => getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === 'PAID').length})` },
-                    { id: 'PENDING', label: `Pendientes (${students.filter(s => getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === 'PENDING').length})` },
-                    { id: 'INACTIVE', label: `Inactivos (${students.filter(s => getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === 'INACTIVE').length})` },
-                  ]}
-                />
+                {(() => {
+                  const scheduledCount = students.filter(s => getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === 'SCHEDULED').length;
+                  return (
+                    <PanelTabs
+                      name="alumnos"
+                      value={studentFilterPayment}
+                      onChange={(id) => setStudentFilterPayment(id as typeof studentFilterPayment)}
+                      items={[
+                        { id: 'ALL', label: `Todos (${students.length})` },
+                        { id: 'PAID', label: `Al día (${students.filter(s => getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === 'PAID').length})` },
+                        ...(scheduledCount > 0 ? [{ id: 'SCHEDULED', label: `Programados (${scheduledCount})` }] : []),
+                        { id: 'PENDING', label: `Pendientes (${students.filter(s => getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === 'PENDING').length})` },
+                        { id: 'INACTIVE', label: `Inactivos (${students.filter(s => getStudentBillingStatus(s, INACTIVE_DAYS_THRESHOLD).state === 'INACTIVE').length})` },
+                      ]}
+                    />
+                  );
+                })()}
               <div className="dp-body">
               {/* Filters + Search for Mobile */}
               <div style={{ display: 'flex', gap: '0.6rem', marginBottom: '1rem', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -5734,9 +5762,31 @@ const App: React.FC = () => {
                         })
                     .map((student) => {
                       const bs = getStudentBillingStatus(student, INACTIVE_DAYS_THRESHOLD);
-                      const statusColor = bs.state === 'PAID' ? 'var(--panel-ok-text, var(--logo-green))' : bs.state === 'INACTIVE' ? 'var(--panel-muted, #64748b)' : 'var(--panel-red-text, #ef4444)';
-                      const statusBg = bs.state === 'PAID' ? 'var(--panel-green-bg, rgba(22,163,74,0.12))' : bs.state === 'INACTIVE' ? 'var(--panel-card, rgba(148,163,184,0.14))' : 'var(--panel-red-bg, rgba(220,38,38,0.12))';
-                      const statusLabel = bs.state === 'PAID' ? 'Al día' : bs.state === 'INACTIVE' ? `Inactivo${bs.daysWithoutPayment ? ` · ${bs.daysWithoutPayment}d` : ''}` : 'Pendiente';
+                      const bsStartShort = bs.billingStartDate ? (() => {
+                        const m = bs.billingStartDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                        return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' }) : bs.billingStartDate;
+                      })() : '';
+                      const statusColor = bs.state === 'PAID'
+                        ? 'var(--panel-ok-text, var(--logo-green))'
+                        : bs.state === 'SCHEDULED'
+                          ? '#0369a1'
+                          : bs.state === 'INACTIVE'
+                            ? 'var(--panel-muted, #64748b)'
+                            : 'var(--panel-red-text, #ef4444)';
+                      const statusBg = bs.state === 'PAID'
+                        ? 'var(--panel-green-bg, rgba(22,163,74,0.12))'
+                        : bs.state === 'SCHEDULED'
+                          ? 'rgba(14,165,233,0.12)'
+                          : bs.state === 'INACTIVE'
+                            ? 'var(--panel-card, rgba(148,163,184,0.14))'
+                            : 'var(--panel-red-bg, rgba(220,38,38,0.12))';
+                      const statusLabel = bs.state === 'PAID'
+                        ? 'Al día'
+                        : bs.state === 'SCHEDULED'
+                          ? `Cobro ${bsStartShort}`
+                          : bs.state === 'INACTIVE'
+                            ? `Inactivo${bs.daysWithoutPayment ? ` · ${bs.daysWithoutPayment}d` : ''}`
+                            : 'Pendiente';
                       const waUrl = studentWhatsappHref(student);
                       const disc = getAcademyDiscipline(publicAcademy?.slug);
                       const promoLabel = student.ficha?.activePromo?.title
@@ -6040,14 +6090,26 @@ const App: React.FC = () => {
                               <td style={{ padding: '1.15rem 1rem' }}>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.18rem', minWidth: 0 }}>
                                   <span style={{ fontWeight: 800, fontSize: '0.8rem', color: 'var(--panel-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                    {student.ficha?.validUntil
-                                      ? (() => {
-                                          const iso = String(student.ficha.validUntil).slice(0, 10);
-                                          const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-                                          const lbl = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('es-CL', { day: '2-digit', month: 'short', year: 'numeric' }) : iso;
-                                          return `Hasta ${lbl}`;
-                                        })()
-                                      : (student.lastPaymentDate ? `Pago ${String(student.lastPaymentDate).slice(0, 10)}` : 'Sin pagos')}
+                                    {(() => {
+                                      const fmtIso = (iso: string) => {
+                                        const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                                        return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('es-CL', { day: '2-digit', month: 'short', year: 'numeric' }) : iso;
+                                      };
+                                      const bStart = getBillingStartDateIso(student);
+                                      if (student.ficha?.validUntil) {
+                                        return `Hasta ${fmtIso(String(student.ficha.validUntil).slice(0, 10))}`;
+                                      }
+                                      if (bStart && !student.isPaid) {
+                                        return `Cobro desde ${fmtIso(bStart)}`;
+                                      }
+                                      if (student.lastPaymentDate) {
+                                        return `Pago ${String(student.lastPaymentDate).slice(0, 10)}`;
+                                      }
+                                      if (bStart) {
+                                        return `Cobro desde ${fmtIso(bStart)}`;
+                                      }
+                                      return 'Sin pagos';
+                                    })()}
                                   </span>
                                   <span style={{ fontSize: '0.74rem', color: 'var(--panel-muted)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{student.phone || 'Sin teléfono'}</span>
                                 </div>
@@ -6066,6 +6128,15 @@ const App: React.FC = () => {
                                 const bs = getStudentBillingStatus(student, INACTIVE_DAYS_THRESHOLD);
                                 if (bs.state === 'PAID') {
                                   return <span style={{ color: 'var(--panel-ok-text, var(--logo-green))', fontWeight: 900, fontSize: '0.74rem', whiteSpace: 'nowrap' }}>AL DÍA</span>;
+                                }
+                                if (bs.state === 'SCHEDULED' && bs.billingStartDate) {
+                                  const m = bs.billingStartDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                                  const lbl = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' }) : bs.billingStartDate;
+                                  return (
+                                    <span style={{ display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: '#0369a1', background: 'rgba(14,165,233,0.12)', border: '1px solid rgba(14,165,233,0.28)', padding: '0.24rem 0.6rem', borderRadius: '999px', fontWeight: 800, fontSize: '0.67rem' }}>
+                                      COBRO {lbl.toUpperCase()}
+                                    </span>
+                                  );
                                 }
                                 if (bs.state === 'INACTIVE') {
                                   return (
@@ -6546,8 +6617,10 @@ const App: React.FC = () => {
             </motion.div>
           )}
 
-          {activeTab === 'website' && (
-            publicAcademy?.slug === 'escueladeboxeolaserena' ? (
+          {activeTab === 'website' && (() => {
+            const siteManifest = getAcademySiteManifest(publicAcademy?.slug);
+            if (publicAcademy?.slug === 'escueladeboxeolaserena') {
+              return (
               <motion.div key="website-laserena" initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }}>
                 <Suspense fallback={<div style={{ padding: '2rem', color: 'var(--panel-muted)' }}>Cargando editor del sitio…</div>}>
                   <LaSerenaSiteEditor
@@ -6575,7 +6648,56 @@ const App: React.FC = () => {
                   />
                 </Suspense>
               </motion.div>
-            ) : (
+              );
+            }
+            if (siteManifest) {
+              return (
+              <motion.div key={`website-${siteManifest.slug}`} initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }}>
+                <Suspense fallback={<div style={{ padding: '2rem', color: 'var(--panel-muted)' }}>Cargando editor del sitio…</div>}>
+                  <AcademySiteEditor
+                    manifest={siteManifest}
+                    apiUrl={API_URL}
+                    siteUrl={publicAcademy?.customDomain ? `https://${publicAcademy.customDomain}` : `${window.location.origin}/?preview=${siteManifest.slug}`}
+                    siteConfig={liveSiteConfig}
+                    fees={fees}
+                    news={liveNews}
+                    heroVideos={liveHeroVideos}
+                    gallery={liveGallery}
+                    products={liveProducts}
+                    authToken={localStorage.getItem('authToken') || localStorage.getItem('dp_token') || sessionStorage.getItem('dp_token')}
+                    demoLocked={DEMO_LOCK}
+                    onDemoBlocked={() => demoAlert('website')}
+                    onSaveSiteConfig={async (next) => {
+                      const ok = await syncWebsite('site-config', next);
+                      if (ok) setLiveSiteConfig(next);
+                      return ok;
+                    }}
+                    onSaveNews={async (next) => {
+                      const ok = await syncWebsite('news', next);
+                      if (ok) setLiveNews(next);
+                      return ok;
+                    }}
+                    onSaveHeroVideos={async (next) => {
+                      const ok = await syncWebsite('hero-videos', next);
+                      if (ok) setLiveHeroVideos(next);
+                      return ok;
+                    }}
+                    onSaveGallery={async (next) => {
+                      const ok = await syncWebsite('gallery', next);
+                      if (ok) setLiveGallery(next);
+                      return ok;
+                    }}
+                    onSaveProducts={async (next) => {
+                      const ok = await syncWebsite('products', next);
+                      if (ok) setLiveProducts(next);
+                      return ok;
+                    }}
+                  />
+                </Suspense>
+              </motion.div>
+              );
+            }
+            return (
             <motion.div key="website" initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }}>
               <section className="dp-card">
                 <div className="dp-head">
@@ -7145,8 +7267,8 @@ const App: React.FC = () => {
                 </div>
               </section>
             </motion.div>
-            )
-          )}
+            );
+          })()}
 
           {activeTab === 'settings' && (() => {
             const isLaSerenaSettings = publicAcademy?.slug === 'escueladeboxeolaserena';
@@ -7265,251 +7387,324 @@ const App: React.FC = () => {
       {/* Admin Modals */}
       <AnimatePresence>
         {
-          isAddingStudent && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setIsAddingStudent(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.62)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', backdropFilter: 'blur(8px)' }}>
-              <motion.div onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth: '520px', padding: isMobile ? '1.5rem 1.2rem' : '2.1rem 2rem', borderRadius: isMobile ? '1.5rem' : '1.8rem', background: '#fff', color: '#111', border: '1px solid rgba(15,23,42,0.08)', boxShadow: '0 32px 80px -20px rgba(0,0,0,0.3)', maxHeight: '90dvh', overflowY: 'auto', overflowX: 'hidden', boxSizing: 'border-box' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', gap: '0.75rem' }}>
-                  <div>
-                    <div style={{ fontSize: '0.7rem', fontWeight: 800, letterSpacing: '0.14em', textTransform: 'uppercase', color: 'var(--logo-green)', marginBottom: '0.2rem' }}>Ficha de ingreso</div>
-                    <h2 style={{ fontSize: isMobile ? '1.45rem' : '1.7rem', fontWeight: 900, letterSpacing: '-0.5px', color: '#111827', lineHeight: 1.1, margin: 0 }}>Nuevo Alumno</h2>
-                  </div>
-                  <button type="button" onClick={() => setIsAddingStudent(false)} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', color: '#111', width: '38px', height: '38px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}><X size={18} /></button>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', width: '100%', minWidth: 0 }}>
-                  <input style={{ width: '100%', boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#f8fafc', color: '#111', fontWeight: 700, fontSize: '0.94rem', outline: 'none' }} placeholder="Nombre completo" value={newStudentData.name} onChange={e => setNewStudentData({ ...newStudentData, name: e.target.value })} />
-                  <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'minmax(0, 1.25fr) minmax(0, 1fr)', gap: '0.75rem', width: '100%' }}>
-                    <input style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#f8fafc', color: '#111', fontWeight: 700, fontSize: '0.94rem', outline: 'none' }} placeholder="Correo electrónico" value={newStudentData.email} onChange={e => setNewStudentData({ ...newStudentData, email: e.target.value })} />
-                    <input style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#f8fafc', color: '#111', fontWeight: 700, fontSize: '0.94rem', outline: 'none' }} placeholder="Teléfono" value={newStudentData.phone} onChange={e => setNewStudentData({ ...newStudentData, phone: e.target.value })} />
-                  </div>
+          isAddingStudent && (() => {
+            const finalMonthlyAmount = Math.round(newStudentData.monthlyFee * (1 - (newStudentData.discountPercentage || 0) / 100));
+            const hasExtrasSelected = Boolean(newStudentData.promoId || newStudentData.discountCategory || newStudentData.discountPercentage > 0);
+            const extrasSummary = [
+              newStudentData.promoId ? (academyPromotions.find((p) => String(p.id) === newStudentData.promoId)?.title || 'Promo') : '',
+              newStudentData.discountPercentage > 0 ? `${newStudentData.discountPercentage}%${newStudentData.discountCategory ? ` · ${newStudentData.discountCategory}` : ''}` : newStudentData.discountCategory,
+            ].filter(Boolean).join(' · ');
 
-                  {role === 'superadmin' && sedes.length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', width: '100%' }}>
-                      <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>SEDE</label>
-                      <select style={{ width: '100%', boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#fff', color: '#111', fontWeight: 800, fontSize: '0.94rem', outline: 'none', cursor: 'pointer' }} 
-                        value={newStudentData.sedeId || ''} 
-                        onChange={e => setNewStudentData({ ...newStudentData, sedeId: e.target.value })}
-                      >
-                        <option value="">Seleccionar Sede...</option>
-                        {sedes.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                      </select>
+            return (
+              <motion.div
+                className="nsm-overlay"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setIsAddingStudent(false)}
+              >
+                <motion.div
+                  className="nsm-sheet"
+                  initial={isMobile ? { y: 36, opacity: 0.9 } : { scale: 0.97, opacity: 0 }}
+                  animate={isMobile ? { y: 0, opacity: 1 } : { scale: 1, opacity: 1 }}
+                  exit={isMobile ? { y: 36, opacity: 0 } : { scale: 0.97, opacity: 0 }}
+                  transition={{ duration: 0.18 }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="nsm-handle" aria-hidden="true" />
+                  <div className="nsm-head">
+                    <div>
+                      <div className="nsm-kicker">Ficha de ingreso</div>
+                      <h2>Nuevo alumno</h2>
                     </div>
-                  )}
+                    <button type="button" className="nsm-close" onClick={() => setIsAddingStudent(false)} aria-label="Cerrar">
+                      <X size={17} />
+                    </button>
+                  </div>
 
-                  {publicAcademy?.slug === 'northsidefightclub' ? (
-                    <>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', width: '100%' }}>
-                        <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>DISCIPLINA Y MENSUALIDAD</label>
+                  <div className="nsm-body">
+                    <div className="nsm-field">
+                      <label>Nombre completo</label>
+                      <input
+                        className="nsm-input"
+                        placeholder="Ej: Camila Rojas"
+                        value={newStudentData.name}
+                        onChange={e => setNewStudentData({ ...newStudentData, name: e.target.value })}
+                      />
+                    </div>
+
+                    <div className="nsm-row-2">
+                      <div className="nsm-field">
+                        <label>Correo electrónico</label>
+                        <input
+                          className="nsm-input"
+                          type="email"
+                          placeholder="correo@ejemplo.cl"
+                          value={newStudentData.email}
+                          onChange={e => setNewStudentData({ ...newStudentData, email: e.target.value })}
+                        />
+                      </div>
+                      <div className="nsm-field">
+                        <label>Teléfono / WhatsApp</label>
+                        <input
+                          className="nsm-input"
+                          type="tel"
+                          placeholder="+56 9 1234 5678"
+                          value={newStudentData.phone}
+                          onChange={e => setNewStudentData({ ...newStudentData, phone: e.target.value })}
+                        />
+                      </div>
+                    </div>
+
+                    {role === 'superadmin' && sedes.length > 1 && (
+                      <div className="nsm-field">
+                        <label>Sede</label>
                         <select
-                          style={{ width: '100%', boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#fff', color: '#111', fontWeight: 800, fontSize: '0.94rem', outline: 'none', cursor: 'pointer' }}
+                          className="nsm-select"
+                          value={newStudentData.sedeId || ''}
+                          onChange={e => setNewStudentData({ ...newStudentData, sedeId: e.target.value })}
+                        >
+                          <option value="">Seleccionar sede…</option>
+                          {sedes.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                        </select>
+                      </div>
+                    )}
+
+                    {publicAcademy?.slug === 'northsidefightclub' ? (
+                      <>
+                        <div className="nsm-field">
+                          <label>Disciplina y mensualidad</label>
+                          <select
+                            className="nsm-select"
+                            value={newStudentData.plan}
+                            onChange={e => {
+                              const val = e.target.value;
+                              const autoFee = val === 'BJJ + MMA' ? 60000 : 40000;
+                              setNewStudentData({ ...newStudentData, plan: val, monthlyFee: autoFee });
+                            }}
+                          >
+                            <option value="BJJ">BJJ — $40.000 / mes</option>
+                            <option value="MMA">MMA — $40.000 / mes</option>
+                            <option value="BJJ + MMA">BJJ + MMA — $60.000 / mes</option>
+                          </select>
+                        </div>
+
+                        <button
+                          type="button"
+                          className={`nsm-toggle${newStudentData.chargeEnrollment ? ' is-active' : ''}`}
+                          onClick={() => setNewStudentData({ ...newStudentData, chargeEnrollment: !newStudentData.chargeEnrollment })}
+                        >
+                          <span>{newStudentData.chargeEnrollment ? '✓ Inscripción única ($15.000) incluida' : '+ Cobrar inscripción única ($15.000)'}</span>
+                          <span style={{ color: 'var(--logo-green)', fontWeight: 800, fontSize: '0.72rem' }}>
+                            {newStudentData.chargeEnrollment ? 'ACTIVO' : 'NO'}
+                          </span>
+                        </button>
+                      </>
+                    ) : publicAcademy?.slug === 'escueladeboxeolaserena' ? (
+                      <div className="nsm-field">
+                        <label>Plan</label>
+                        <select
+                          className="nsm-select"
                           value={newStudentData.plan}
                           onChange={e => {
                             const val = e.target.value;
-                            const autoFee = val === 'BJJ + MMA' ? 60000 : 40000;
+                            const defaults: Record<string, number> = {
+                              'Plan Mensual Full': 42000,
+                              'Boxeo Online': 34990,
+                              'Boxeo Femenino': 35000,
+                              'Plan Clientas Antiguas': 35000,
+                              'Pase Diario': 5000,
+                            };
+                            const autoFee = fees.adults[val] || defaults[val] || 42000;
                             setNewStudentData({ ...newStudentData, plan: val, monthlyFee: autoFee });
                           }}
                         >
-                          <option value="BJJ">Brazilian Jiu-Jitsu (BJJ) — $40.000 / mes</option>
-                          <option value="MMA">Artes Marciales Mixtas (MMA) — $40.000 / mes</option>
-                          <option value="BJJ + MMA">Ambas Disciplinas (BJJ + MMA) — $60.000 / mes</option>
+                          {[
+                            { key: 'Plan Mensual Full', fee: fees.adults['Plan Mensual Full'] || 42000 },
+                            { key: 'Boxeo Online', fee: fees.adults['Boxeo Online'] || 34990 },
+                            { key: 'Boxeo Femenino', fee: fees.adults['Boxeo Femenino'] || 35000 },
+                            { key: 'Plan Clientas Antiguas', fee: fees.adults['Plan Clientas Antiguas'] || 35000 },
+                            { key: 'Pase Diario', fee: fees.adults['Pase Diario'] || 5000 },
+                          ].map((p) => (
+                            <option key={p.key} value={p.key}>{p.key} · {formatCLP(p.fee)}</option>
+                          ))}
                         </select>
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={() => setNewStudentData({ ...newStudentData, chargeEnrollment: !newStudentData.chargeEnrollment })}
-                        style={{
-                          width: '100%',
-                          boxSizing: 'border-box',
-                          padding: '0.85rem 1rem',
-                          borderRadius: '0.85rem',
-                          border: newStudentData.chargeEnrollment ? '1.5px solid var(--logo-green)' : '1.5px dashed #cbd5e1',
-                          background: newStudentData.chargeEnrollment ? 'rgba(184, 38, 38, 0.08)' : '#f8fafc',
-                          color: '#111',
-                          fontWeight: 800,
-                          fontSize: '0.86rem',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: '0.6rem',
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                        }}
-                      >
-                        <span style={{ minWidth: 0 }}>
-                          {newStudentData.chargeEnrollment ? '✓ Inscripción única ($15.000) incluida' : '+ Cobrar inscripción única ($15.000)'}
-                        </span>
-                        <span style={{ color: 'var(--logo-green)', fontWeight: 900, fontSize: '0.78rem', flexShrink: 0 }}>
-                          {newStudentData.chargeEnrollment ? 'ACTIVO' : 'NO'}
-                        </span>
-                      </button>
-                    </>
-                  ) : publicAcademy?.slug === 'escueladeboxeolaserena' ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', width: '100%' }}>
-                      <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>PLAN</label>
-                      <select
-                        style={{ width: '100%', boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#fff', color: '#111', fontWeight: 800, fontSize: '0.94rem', outline: 'none', cursor: 'pointer' }}
-                        value={newStudentData.plan}
-                        onChange={e => {
-                          const val = e.target.value;
-                          const defaults: Record<string, number> = {
-                            'Plan Mensual Full': 42000,
-                            'Boxeo Online': 34990,
-                            'Boxeo Femenino': 35000,
-                            'Plan Clientas Antiguas': 35000,
-                            'Pase Diario': 5000,
-                          };
-                          const autoFee = fees.adults[val] || defaults[val] || 42000;
-                          setNewStudentData({ ...newStudentData, plan: val, monthlyFee: autoFee });
-                        }}
-                      >
-                        {[
-                          { key: 'Plan Mensual Full', fee: fees.adults['Plan Mensual Full'] || 42000 },
-                          { key: 'Boxeo Online', fee: fees.adults['Boxeo Online'] || 34990 },
-                          { key: 'Boxeo Femenino', fee: fees.adults['Boxeo Femenino'] || 35000 },
-                          { key: 'Plan Clientas Antiguas', fee: fees.adults['Plan Clientas Antiguas'] || 35000 },
-                          { key: 'Pase Diario', fee: fees.adults['Pase Diario'] || 5000 },
-                        ].map((p) => (
-                          <option key={p.key} value={p.key}>{p.key} — {formatCLP(p.fee)}</option>
-                        ))}
-                      </select>
-                    </div>
-                  ) : publicAcademy?.slug === 'boxingclubnavarrete' ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', width: '100%' }}>
-                      <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>PLAN</label>
-                      <select
-                        style={{ width: '100%', boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#fff', color: '#111', fontWeight: 800, fontSize: '0.94rem', outline: 'none', cursor: 'pointer' }}
-                        value={newStudentData.plan || 'Boxeo'}
-                        onChange={e => setNewStudentData({ ...newStudentData, plan: e.target.value, monthlyFee: fees.adults[e.target.value] || 15000 })}
-                      >
-                        <option value="Boxeo">Boxeo — {formatCLP(fees.adults['Boxeo'] || 15000)}</option>
-                      </select>
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', width: '100%' }}>
-                      <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>DÍAS POR SEMANA (PLAN)</label>
-                      <select style={{ width: '100%', boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#fff', color: '#111', fontWeight: 800, fontSize: '0.94rem', outline: 'none', cursor: 'pointer' }} value={newStudentData.plan} onChange={e => {
-                        const val = e.target.value;
-                        const autoFee = fees.adults[val] || 0;
-                        setNewStudentData({ ...newStudentData, plan: val, monthlyFee: autoFee });
-                      }}>
-                        {Object.keys(planLabels).map(p => (
-                          <option key={p} value={p}>
-                            {publicAcademy?.slug === 'ranasjiujitsu'
-                              ? `${planLabels[p]} — ${formatCLP(fees.adults[p] || 0)}`
-                              : planLabels[p]}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                  
-                  {academyPromotions.some((p) => p.is_active) && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', width: '100%' }}>
-                      <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>PROMOCIÓN / CONVENIO ACTIVO (OPCIONAL)</label>
-                      <select
-                        style={{ width: '100%', boxSizing: 'border-box', padding: '0.88rem 1rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#fff', color: '#111', fontWeight: 800, fontSize: '0.92rem', outline: 'none', cursor: 'pointer' }}
-                        value={newStudentData.promoId}
-                        onChange={(e) => {
-                          const pid = e.target.value;
-                          const hit = academyPromotions.find((p) => String(p.id) === pid);
-                          if (hit?.plan_name) {
-                            const autoFee = fees.adults[hit.plan_name] || newStudentData.monthlyFee;
-                            setNewStudentData({ ...newStudentData, promoId: pid, plan: hit.plan_name, monthlyFee: autoFee });
-                          } else {
-                            setNewStudentData({ ...newStudentData, promoId: pid });
-                          }
-                        }}
-                      >
-                        <option value="">Sin promoción</option>
-                        {academyPromotions.filter((p) => p.is_active).map((p) => (
-                          <option key={p.id} value={String(p.id)}>
-                            {p.title} ({p.promo_type === 'multimonth' ? `${p.benefit_months}x${p.pay_months}` : (p.discount_mode === 'fixed' ? `-$${p.discount_value}` : `${p.discount_value}% OFF`)})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'minmax(0, 2fr) minmax(0, 1fr)', gap: '0.75rem', width: '100%' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', minWidth: 0 }}>
-                        <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>CATEGORÍA DESCUENTO</label>
-                        <select 
-                            style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', padding: '0.88rem 0.9rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#fff', color: '#111', fontWeight: 800, fontSize: '0.92rem', outline: 'none', cursor: 'pointer' }}
-                            value={newStudentData.discountCategory}
-                            onChange={e => {
-                                if (e.target.value === 'NEW') {
-                                    setIsAddingCategory(true);
-                                    setNewStudentData({ ...newStudentData, discountCategory: '' });
-                                } else {
-                                    setIsAddingCategory(false);
-                                    setNewStudentData({ ...newStudentData, discountCategory: e.target.value });
-                                }
-                            }}
+                    ) : publicAcademy?.slug === 'boxingclubnavarrete' ? (
+                      <div className="nsm-field">
+                        <label>Plan</label>
+                        <select
+                          className="nsm-select"
+                          value={newStudentData.plan || 'Boxeo'}
+                          onChange={e => setNewStudentData({ ...newStudentData, plan: e.target.value, monthlyFee: fees.adults[e.target.value] || 15000 })}
                         >
-                            <option value="">Ninguno</option>
-                            {discountCategories.map(c => <option key={c} value={c}>{c}</option>)}
-                            <option value="NEW">+ Crear nueva categoría...</option>
+                          <option value="Boxeo">Boxeo · {formatCLP(fees.adults['Boxeo'] || 15000)}</option>
                         </select>
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', minWidth: 0 }}>
-                        <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748b', letterSpacing: '0.06em' }}>% DSCTO.</label>
-                        <input 
-                            type="number" min="0" max="100"
-                            style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', padding: '0.88rem 0.9rem', borderRadius: '0.85rem', border: '1px solid #e2e8f0', background: '#f8fafc', color: '#111', fontWeight: 800, fontSize: '0.92rem', outline: 'none' }}
-                            placeholder="0"
-                            value={newStudentData.discountPercentage || ''}
-                            onChange={e => setNewStudentData({ ...newStudentData, discountPercentage: Number(e.target.value) })}
-                        />
-                    </div>
-                  </div>
-
-                  {isAddingCategory && (
-                      <div style={{ display: 'flex', gap: '0.5rem', width: '100%' }}>
-                          <input 
-                              style={{ flex: 1, minWidth: 0, boxSizing: 'border-box', padding: '0.8rem 0.9rem', borderRadius: '0.8rem', border: '1px solid #e2e8f0', outline: 'none' }} 
-                              placeholder="Nombre nueva categoría..."
-                              value={newCategoryName}
-                              onChange={e => setNewCategoryName(e.target.value)}
-                          />
-                          <button 
-                              type="button"
-                              style={{ padding: '0 1rem', background: 'var(--logo-green)', color: '#fff', border: 'none', borderRadius: '0.8rem', fontWeight: 800, cursor: 'pointer', flexShrink: 0 }}
-                              onClick={async () => {
-                                  if (!newCategoryName) return;
-                                  const updatedCategories = [...discountCategories, newCategoryName];
-                                  setDiscountCategories(updatedCategories);
-                                  setNewStudentData({ ...newStudentData, discountCategory: newCategoryName });
-                                  setIsAddingCategory(false);
-                                  setNewCategoryName('');
-                                  await fetch(`${API_URL}/api/discount-categories`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updatedCategories) });
-                              }}
-                          >
-                              GUARDAR
-                          </button>
                       </div>
-                  )}
+                    ) : (
+                      <div className="nsm-field">
+                        <label>Plan</label>
+                        <select
+                          className="nsm-select"
+                          value={newStudentData.plan}
+                          onChange={e => {
+                            const val = e.target.value;
+                            const autoFee = fees.adults[val] || 0;
+                            setNewStudentData({ ...newStudentData, plan: val, monthlyFee: autoFee });
+                          }}
+                        >
+                          {Object.keys(planLabels).map(p => (
+                            <option key={p} value={p}>
+                              {publicAcademy?.slug === 'ranasjiujitsu'
+                                ? `${planLabels[p]} · ${formatCLP(fees.adults[p] || 0)}`
+                                : planLabels[p]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', padding: '0.95rem 1rem', borderRadius: '0.95rem', background: '#f8fafc', border: '1px solid #e2e8f0', marginTop: '0.2rem', boxSizing: 'border-box' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontWeight: 800, color: '#334155', fontSize: '0.88rem' }}>Mensualidad Final</span>
-                      <span style={{ fontWeight: 900, color: 'var(--logo-green)', fontSize: '1.35rem', letterSpacing: '-0.5px' }}>
-                        {formatCLP(Math.round(newStudentData.monthlyFee * (1 - (newStudentData.discountPercentage || 0) / 100)))}
+                    <div className="nsm-field">
+                      <label>Comenzar a cobrar desde (opcional)</label>
+                      <input
+                        className="nsm-input"
+                        type="date"
+                        value={newStudentData.billingStartDate}
+                        onChange={e => setNewStudentData({ ...newStudentData, billingStartDate: e.target.value })}
+                      />
+                      <span className="nsm-hint">
+                        {newStudentData.billingStartDate
+                          ? (newStudentData.billingStartDate > todayChileIso()
+                              ? `Queda en la ficha y no figura vencido hasta el ${formatDate(newStudentData.billingStartDate, 'short')}.`
+                              : `Inicio de cobro en ficha: ${formatDate(newStudentData.billingStartDate, 'short')}.`)
+                          : 'Vacío = cobro desde hoy. Si ya pagó o parte después, elige esa fecha.'}
                       </span>
                     </div>
-                    {publicAcademy?.slug === 'northsidefightclub' && newStudentData.chargeEnrollment && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.82rem', color: '#475569', fontWeight: 700, paddingTop: '0.35rem', borderTop: '1px dashed #cbd5e1' }}>
-                        <span>+ Inscripción única (1er pago)</span>
-                        <span style={{ color: '#111', fontWeight: 900 }}>
-                          {formatCLP(Math.round(newStudentData.monthlyFee * (1 - (newStudentData.discountPercentage || 0) / 100)) + 15000)} total
-                        </span>
+
+                    <button
+                      type="button"
+                      className={`nsm-toggle${hasExtrasSelected ? ' is-active' : ''}`}
+                      onClick={() => setShowNewStudentExtras((v) => !v)}
+                    >
+                      <span>{hasExtrasSelected ? `✓ ${extrasSummary}` : '+ Promoción o descuento (opcional)'}</span>
+                      <span style={{ fontSize: '0.72rem', opacity: 0.8 }}>{showNewStudentExtras ? 'Ocultar' : 'Abrir'}</span>
+                    </button>
+
+                    {showNewStudentExtras && (
+                      <div className="nsm-extras">
+                        {academyPromotions.some((p) => p.is_active) && (
+                          <div className="nsm-field">
+                            <label>Promoción / convenio activo</label>
+                            <select
+                              className="nsm-select"
+                              value={newStudentData.promoId}
+                              onChange={(e) => {
+                                const pid = e.target.value;
+                                const hit = academyPromotions.find((p) => String(p.id) === pid);
+                                if (hit?.plan_name) {
+                                  const autoFee = fees.adults[hit.plan_name] || newStudentData.monthlyFee;
+                                  setNewStudentData({ ...newStudentData, promoId: pid, plan: hit.plan_name, monthlyFee: autoFee });
+                                } else {
+                                  setNewStudentData({ ...newStudentData, promoId: pid });
+                                }
+                              }}
+                            >
+                              <option value="">Sin promoción</option>
+                              {academyPromotions.filter((p) => p.is_active).map((p) => (
+                                <option key={p.id} value={String(p.id)}>
+                                  {p.title} ({p.promo_type === 'multimonth' ? `${p.benefit_months}x${p.pay_months}` : (p.discount_mode === 'fixed' ? `-$${p.discount_value}` : `${p.discount_value}% OFF`)})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
+                        <div className="nsm-row-disc">
+                          <div className="nsm-field">
+                            <label>Categoría descuento</label>
+                            <select
+                              className="nsm-select"
+                              value={newStudentData.discountCategory}
+                              onChange={e => {
+                                if (e.target.value === 'NEW') {
+                                  setIsAddingCategory(true);
+                                  setNewStudentData({ ...newStudentData, discountCategory: '' });
+                                } else {
+                                  setIsAddingCategory(false);
+                                  setNewStudentData({ ...newStudentData, discountCategory: e.target.value });
+                                }
+                              }}
+                            >
+                              <option value="">Ninguno</option>
+                              {discountCategories.map(c => <option key={c} value={c}>{c}</option>)}
+                              <option value="NEW">+ Nueva categoría…</option>
+                            </select>
+                          </div>
+                          <div className="nsm-field">
+                            <label>% Dscto.</label>
+                            <input
+                              className="nsm-input"
+                              type="number"
+                              min="0"
+                              max="100"
+                              placeholder="0"
+                              value={newStudentData.discountPercentage || ''}
+                              onChange={e => setNewStudentData({ ...newStudentData, discountPercentage: Number(e.target.value) })}
+                            />
+                          </div>
+                        </div>
+
+                        {isAddingCategory && (
+                          <div style={{ display: 'flex', gap: '0.45rem', width: '100%' }}>
+                            <input
+                              className="nsm-input"
+                              style={{ flex: 1 }}
+                              placeholder="Nombre nueva categoría…"
+                              value={newCategoryName}
+                              onChange={e => setNewCategoryName(e.target.value)}
+                            />
+                            <button
+                              type="button"
+                              style={{ padding: '0 0.9rem', height: 42, background: 'var(--logo-green)', color: '#fff', border: 'none', borderRadius: 11, fontWeight: 700, fontSize: '0.78rem', cursor: 'pointer', flexShrink: 0 }}
+                              onClick={async () => {
+                                if (!newCategoryName) return;
+                                const updatedCategories = [...discountCategories, newCategoryName];
+                                setDiscountCategories(updatedCategories);
+                                setNewStudentData({ ...newStudentData, discountCategory: newCategoryName });
+                                setIsAddingCategory(false);
+                                setNewCategoryName('');
+                                await fetch(`${API_URL}/api/discount-categories`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updatedCategories) });
+                              }}
+                            >
+                              Guardar
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
-                  <motion.button whileHover={{ scale: 1.01 }} whileTap={{ scale: 0.99 }} style={{ width: '100%', boxSizing: 'border-box', padding: '1rem', background: 'var(--logo-green)', color: '#fff', fontSize: '0.9rem', letterSpacing: '0.08em', textTransform: 'uppercase', fontWeight: 900, borderRadius: '0.95rem', border: 'none', cursor: 'pointer' }} onClick={handleAddStudent}>REGISTRAR EN LA ACADEMIA</motion.button>
-                </div>
+
+                  <div className="nsm-foot">
+                    <div className="nsm-total">
+                      <span>Mensualidad</span>
+                      <strong>{formatCLP(finalMonthlyAmount)}</strong>
+                      {publicAcademy?.slug === 'northsidefightclub' && newStudentData.chargeEnrollment && (
+                        <small>+ $15.000 inscr. ({formatCLP(finalMonthlyAmount + 15000)})</small>
+                      )}
+                    </div>
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.98 }}
+                      className="nsm-submit"
+                      onClick={handleAddStudent}
+                    >
+                      Registrar alumno
+                    </motion.button>
+                  </div>
+                </motion.div>
               </motion.div>
-            </motion.div>
-          )
+            );
+          })()
         }
 
         {
@@ -7564,7 +7759,7 @@ const App: React.FC = () => {
                 setPhotoLightboxStudent(selectedStudent);
               }}
               onAddFamily={() => {
-                setNewStudentData({ name: '', email: selectedStudent.email || '', phone: selectedStudent.phone || '', birthDate: '', documentId: '', belt: 'WHITE', plan: selectedStudent.plan ? selectedStudent.plan.toString() : (publicAcademy?.slug === 'northsidefightclub' ? 'BJJ' : '3'), monthlyFee: selectedStudent.monthlyFee || 40000, discountCategory: '', discountPercentage: 0, promoId: '', sedeId: selectedStudent.sedeId?.toString() || selectedStudent.sede_id?.toString() || '', chargeEnrollment: false });
+                setNewStudentData({ name: '', email: selectedStudent.email || '', phone: selectedStudent.phone || '', birthDate: '', documentId: '', belt: 'WHITE', plan: selectedStudent.plan ? selectedStudent.plan.toString() : (publicAcademy?.slug === 'northsidefightclub' ? 'BJJ' : '3'), monthlyFee: selectedStudent.monthlyFee || 40000, discountCategory: '', discountPercentage: 0, promoId: '', sedeId: selectedStudent.sedeId?.toString() || selectedStudent.sede_id?.toString() || '', chargeEnrollment: false, billingStartDate: '' });
                 setSelectedStudent(null);
                 setIsAddingStudent(true);
               }}

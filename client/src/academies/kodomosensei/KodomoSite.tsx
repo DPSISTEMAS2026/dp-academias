@@ -35,10 +35,6 @@ type BentoPhoto = {
 const IG_KODOMO = 'https://www.instagram.com/Kodomo__Sensei_/';
 const IG_KAZOKU = 'https://www.instagram.com/kazoku_ryu/';
 const PRESS_POST = 'https://www.instagram.com/soytome/p/Dg7Z0qXEg9D/';
-const WHATSAPP_URL =
-  'https://wa.me/56934232823?text=Hola%20Sensei%20Miguel%2C%20quiero%20consultar%20cupos%20para%20la%20Escuela%20de%20Verano%20de%20Judo%20Tom%C3%A9%20Tatami.';
-const MAPS_URL =
-  'https://www.google.com/maps/search/?api=1&query=Vicu%C3%B1a+Mackenna+1189+Tom%C3%A9+Chile';
 const LOGO_URL = '/academies/kodomosensei/logo.jpg';
 const DOJO_HERO_BG = '/academies/kodomosensei/dojo-hero.jpg';
 
@@ -147,6 +143,16 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [photos, setPhotos] = useState<BentoPhoto[]>(DEFAULT_BENTO);
   const [slots, setSlots] = useState<ClassSlot[]>([]);
+  const [siteCfg, setSiteCfg] = useState<{
+    instagram?: string;
+    whatsapp?: string;
+    address?: string;
+    founderBio1?: string;
+    founderQuote?: string;
+    photos?: Record<string, string>;
+    texts?: Record<string, string>;
+    hiddenSections?: string[];
+  }>({});
   const [quotas, setQuotas] = useState<{
     A?: { capacity: number; used: number; available: number; full: boolean };
     B?: { capacity: number; used: number; available: number; full: boolean };
@@ -228,8 +234,10 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
       fetch(`${apiUrl}/api/public/enrollment-info?slug=${encodeURIComponent(slug)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       fetch(`${apiUrl}/api/instagram?limit=6`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       fetch(`${apiUrl}/api/gallery`, { headers }).then((r) => (r.ok ? r.json() : [])).catch(() => []),
-    ]).then(([schedData, enrollData, igData, galData]) => {
+      fetch(`${apiUrl}/api/site-config`, { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([schedData, enrollData, igData, galData, cfgData]) => {
       if (!active) return;
+      if (cfgData && typeof cfgData === 'object') setSiteCfg(cfgData);
       if (Array.isArray(schedData) && schedData.length > 0) setSlots(schedData);
       if (enrollData?.groupQuotas) setQuotas(enrollData.groupQuotas);
       const slotsOrder: BentoPhoto['slot'][] = ['r1a', 'r1b', 'r1c', 'r2a', 'r2b', 'r2c'];
@@ -274,13 +282,51 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
   const fullA = Boolean(quotas?.A?.full);
   const fullB = Boolean(quotas?.B?.full);
 
+  const cfgPhotos = siteCfg.photos || {};
+  const cfgTexts = siteCfg.texts || {};
+  const hiddenSections = new Set(Array.isArray(siteCfg.hiddenSections) ? siteCfg.hiddenSections : []);
+  const isSectionVisible = (id: string) => !hiddenSections.has(id);
+  const photo = (key: string, fallback: string) => resolveImg(cfgPhotos[key], apiUrl) || fallback;
+
+  const activeLogo = photo('logo', LOGO_URL);
+  const activeHeroBg = photo('hero_dojo', DOJO_HERO_BG);
+  const activeHeroTagline = cfgTexts.heroTagline?.trim() || 'Judo Formativo · Kazoku Ryu · Tomé';
+  const activeSummerKicker = cfgTexts.summerKicker?.trim() || 'Escuela de Verano';
+  const activeSummerDays = cfgTexts.summerDays?.trim() || 'Martes y Jueves · 5 a 11 años';
+  const activeSummerDesc =
+    cfgTexts.summerDesc?.trim() ||
+    'Dos bloques por edad en Dojo Gorilla Fitness Tomé. Disciplina sin golpes, caídas seguras y progresión oficial bajo reglamento FEJUCHILE.';
+  const activeQuote =
+    siteCfg.founderQuote?.trim() || 'Lo importante no es ser mejor que otros, sino ser mejor que ayer.';
+  const activeSenseiName = cfgTexts.senseiName?.trim() || 'Sensei Miguel Espejo Flores';
+  const activeSenseiBio =
+    siteCfg.founderBio1?.trim() ||
+    'Formación internacional, experiencia pedagógica con niños y trayectoria real en selecciones competitivas. Un guía cercano dentro y fuera del tatami.';
+  const activeWaDisplay = siteCfg.whatsapp?.trim() || '+56 9 3423 2823';
+  const activeWaDigits = activeWaDisplay.replace(/\D/g, '') || '56934232823';
+  const activeWaUrl = `https://wa.me/${activeWaDigits}?text=${encodeURIComponent(
+    'Hola Sensei Miguel, quiero consultar cupos para la Escuela de Judo Kodomo Sensei.'
+  )}`;
+  const activeEmail = cfgTexts.email?.trim() || 'espejobiobio@gmail.com';
+  const activeAddress = siteCfg.address?.trim() || 'Vicuña Mackenna #1189, Tomé';
+  const activeMapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+    `${activeAddress}, Chile`
+  )}`;
+  const activeMapEmbed = `https://www.google.com/maps?q=${encodeURIComponent(
+    `${activeAddress}, Chile`
+  )}&output=embed`;
+  const activeIgKodomo = siteCfg.instagram?.trim() || IG_KODOMO;
+  const activeIgKazoku = cfgTexts.igKazoku?.trim() || IG_KAZOKU;
+  const activePressUrl = cfgTexts.pressUrl?.trim() || PRESS_POST;
+  const activeCtaTitle = cfgTexts.ctaTitle?.trim() || 'Asegura un lugar en el tatami este verano';
+
   return (
     <div className="kd-page">
       {/* PILL NAVBAR FLOTANTE */}
       <div className={`kd-nav-shell${scrolled ? ' is-scrolled' : ''}`}>
         <header className="kd-pill-nav">
           <a href="#inicio" className="kd-brand">
-            <img src={LOGO_URL} alt="Kodomo Sensei" className="kd-brand-crest" />
+            <img src={activeLogo} alt="Kodomo Sensei" className="kd-brand-crest" />
             <div className="kd-brand-text">
               <strong>Kodomo Sensei</strong>
               <span>Kazoku Ryu · Tomé</span>
@@ -288,10 +334,10 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
           </a>
 
           <nav className="kd-links" aria-label="Secciones">
-            <a href="#verano">Tomé Tatami</a>
-            <a href="#sensei">El Sensei</a>
-            <a href="#galeria">Galería</a>
-            <a href="#dojo">Dojo</a>
+            {isSectionVisible('verano') && <a href="#verano">Tomé Tatami</a>}
+            {isSectionVisible('sensei') && <a href="#sensei">El Sensei</a>}
+            {isSectionVisible('galeria') && <a href="#galeria">Galería</a>}
+            {isSectionVisible('dojo') && <a href="#dojo">Dojo</a>}
           </nav>
 
           <div className="kd-nav-cta">
@@ -321,7 +367,7 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
       <aside className={`kd-drawer${drawerOpen ? ' is-open' : ''}`} aria-hidden={!drawerOpen}>
         <div className="kd-drawer-top">
           <div className="kd-brand">
-            <img src={LOGO_URL} alt="Kodomo Sensei" className="kd-brand-crest" />
+            <img src={activeLogo} alt="Kodomo Sensei" className="kd-brand-crest" />
             <div className="kd-brand-text">
               <strong>Kodomo Sensei</strong>
               <span>Judo 1882 · Tomé</span>
@@ -339,10 +385,10 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
 
         <nav className="kd-drawer-nav">
           <a href="#inicio" onClick={() => setDrawerOpen(false)}>Inicio</a>
-          <a href="#verano" onClick={() => setDrawerOpen(false)}>Escuela de Verano</a>
-          <a href="#sensei" onClick={() => setDrawerOpen(false)}>Sensei Miguel Espejo</a>
-          <a href="#galeria" onClick={() => setDrawerOpen(false)}>Galería</a>
-          <a href="#dojo" onClick={() => setDrawerOpen(false)}>Dojo Gorilla Fitness</a>
+          {isSectionVisible('verano') && <a href="#verano" onClick={() => setDrawerOpen(false)}>Escuela de Verano</a>}
+          {isSectionVisible('sensei') && <a href="#sensei" onClick={() => setDrawerOpen(false)}>{activeSenseiName}</a>}
+          {isSectionVisible('galeria') && <a href="#galeria" onClick={() => setDrawerOpen(false)}>Galería</a>}
+          {isSectionVisible('dojo') && <a href="#dojo" onClick={() => setDrawerOpen(false)}>Dojo Gorilla Fitness</a>}
         </nav>
 
         <div className="kd-drawer-foot">
@@ -378,7 +424,7 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
             transform: `translate3d(${(-tilt.x * 16).toFixed(1)}px, ${(-tilt.y * 10).toFixed(1)}px, 0) scale(1.05)`,
           }}
         >
-          <img src={DOJO_HERO_BG} alt="" className="kd-dojo-photo" />
+          <img src={activeHeroBg} alt="" className="kd-dojo-photo" />
         </div>
 
         {/* Atmósfera cálida + haces de sol matutino respirando */}
@@ -424,7 +470,7 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
             <div className="kd-medallion-float">
               <div className="kd-medallion-bezel">
                 <img
-                  src={LOGO_URL}
+                  src={activeLogo}
                   alt="Kodomo Sensei · Judo 1882"
                   className="kd-medallion-crest"
                 />
@@ -436,7 +482,7 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
           </div>
 
           <h1 className="kd-dojo-title">KODOMO SENSEI</h1>
-          <p className="kd-dojo-tagline">Judo Formativo · Kazoku Ryu · Tomé</p>
+          <p className="kd-dojo-tagline">{activeHeroTagline}</p>
         </div>
 
         {/* Indicador minimalista para descender al dojo */}
@@ -447,6 +493,7 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
       </section>
 
       {/* 2. SECCIÓN VERANO "TOMÉ TATAMI" — ARQUITECTURA EDITORIAL + PANELES FOTOGRÁFICOS FLUIDOS */}
+      {isSectionVisible('verano') && (
       <section id="verano" className="kd-verano-section">
         <div className="kd-verano-grain" aria-hidden="true" />
         <div className="kd-verano-gridlines" aria-hidden="true" />
@@ -454,8 +501,8 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
         <div className="kd-wrap" style={{ position: 'relative', zIndex: 2 }}>
           {/* Barra superior arquitectónica */}
           <div className="kd-arch-rail">
-            <span>Escuela de Verano</span>
-            <span>Martes y Jueves · 5 a 11 años</span>
+            <span>{activeSummerKicker}</span>
+            <span>{activeSummerDays}</span>
           </div>
 
           {/* Cabecera editorial limpia y espaciosa */}
@@ -464,8 +511,7 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
               Tomé <em>Tatami</em>
             </h2>
             <p className="kd-arch-desc">
-              Dos bloques por edad en Dojo Gorilla Fitness Tomé. Disciplina sin golpes, caídas seguras
-              y progresión oficial bajo reglamento FEJUCHILE.
+              {activeSummerDesc}
             </p>
           </div>
         </div>
@@ -476,7 +522,7 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
             {/* BLOQUE 01 */}
             <a href={signupHref} className="kd-tpanel">
               <img
-                src="/academies/kodomosensei/fotos/06-semillero-seiza.jpg"
+                src={photo('group_a', '/academies/kodomosensei/fotos/06-semillero-seiza.jpg')}
                 alt="Grupo Iniciación 5 a 8 años en tatami amarillo"
                 className="kd-tpanel-img"
                 style={{ objectPosition: 'center 46%' }}
@@ -510,7 +556,7 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
             {/* BLOQUE 02 */}
             <a href={signupHref} className="kd-tpanel">
               <img
-                src="/academies/kodomosensei/fotos/05-grupo-dojo.jpg"
+                src={photo('group_b', '/academies/kodomosensei/fotos/05-grupo-dojo.jpg')}
                 alt="Grupo Desarrollo 9 a 11 años en el dojo Kazoku Ryu Tomé"
                 className="kd-tpanel-img"
                 style={{ objectPosition: 'center 20%' }}
@@ -552,25 +598,27 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
               <strong>10 min entre bloques</strong>
             </div>
             <a
-              href={WHATSAPP_URL}
+              href={activeWaUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="kd-arch-cell is-link"
             >
               <span>Consultas directas</span>
-              <strong>WhatsApp +56 9 3423 2823 <ArrowUpRight size={14} /></strong>
+              <strong>WhatsApp {activeWaDisplay} <ArrowUpRight size={14} /></strong>
             </a>
           </div>
         </div>
       </section>
+      )}
 
       {/* 3. REVISTA EDITORIAL SOBRE WASHI — SENSEI MIGUEL ESPEJO FLORES */}
+      {isSectionVisible('sensei') && (
       <section id="sensei" className="kd-band-washi">
         <div className="kd-wrap">
           {/* Cita clásica de Jigoro Kano */}
           <blockquote className="kd-kano-quote">
             <span className="kd-quote-kanji" aria-hidden="true">柔道</span>
-            <p>«Lo importante no es ser mejor que otros, sino ser mejor que ayer.»</p>
+            <p>«{activeQuote}»</p>
             <cite>Jigoro Kano · Fundador del Judo (1882)</cite>
           </blockquote>
 
@@ -578,10 +626,9 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
             {/* Izquierda: Bio y cuadrícula 2x2 de credenciales */}
             <div className="kd-sensei-info">
               <span className="kd-eyebrow-dark">El Experto · Dirección Técnica</span>
-              <h2 className="kd-h2-dark">Sensei Miguel Espejo Flores</h2>
+              <h2 className="kd-h2-dark">{activeSenseiName}</h2>
               <p className="kd-body-dark">
-                Formación internacional, experiencia pedagógica con niños y trayectoria real en
-                selecciones competitivas. Un guía cercano dentro y fuera del tatami.
+                {activeSenseiBio}
               </p>
 
               <div className="kd-cred-grid">
@@ -598,10 +645,10 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
               </div>
 
               <div className="kd-social-row">
-                <a href={IG_KODOMO} target="_blank" rel="noopener noreferrer" className="kd-social-pill">
+                <a href={activeIgKodomo} target="_blank" rel="noopener noreferrer" className="kd-social-pill">
                   <Instagram size={15} /> @Kodomo__Sensei_ <ArrowUpRight size={14} />
                 </a>
-                <a href={IG_KAZOKU} target="_blank" rel="noopener noreferrer" className="kd-social-pill">
+                <a href={activeIgKazoku} target="_blank" rel="noopener noreferrer" className="kd-social-pill">
                   <Instagram size={15} /> @kazoku_ryu <ArrowUpRight size={14} />
                 </a>
               </div>
@@ -611,23 +658,25 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
             <div className="kd-sensei-collage">
               <div className="kd-sensei-main-frame">
                 <img
-                  src="/academies/kodomosensei/fotos/08-kazoku-medallistas.webp"
+                  src={photo('sensei_main', '/academies/kodomosensei/fotos/08-kazoku-medallistas.webp')}
                   alt="Sensei Miguel Espejo junto a alumnos medallistas de Kazoku Ryu"
                 />
               </div>
               <div className="kd-sensei-inset">
                 <img
-                  src="/academies/kodomosensei/fotos/04-sensei-medallistas.jpg"
+                  src={photo('sensei_inset', '/academies/kodomosensei/fotos/04-sensei-medallistas.jpg')}
                   alt="Sensei Miguel Espejo celebrando con jóvenes judokas"
                 />
               </div>
-              <img src={LOGO_URL} alt="Escudo Kodomo Sensei" className="kd-sensei-seal" />
+              <img src={activeLogo} alt="Escudo Kodomo Sensei" className="kd-sensei-seal" />
             </div>
           </div>
         </div>
       </section>
+      )}
 
       {/* 4. GALERÍA MOSAICO BENTO (NO CARRUSEL HORIZONTAL — TOTALMENTE PROPIA) */}
+      {isSectionVisible('galeria') && (
       <section id="galeria" className="kd-band-ink kd-bento-band">
         <div className="kd-wrap">
           <div className="kd-band-head">
@@ -636,7 +685,7 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
               <h2 className="kd-h2-light">Momentos en el tatami</h2>
             </div>
             <a
-              href={IG_KAZOKU}
+              href={activeIgKazoku}
               target="_blank"
               rel="noopener noreferrer"
               className="kd-btn kd-btn-outline-light"
@@ -646,56 +695,58 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
           </div>
 
           <div className="kd-bento-grid">
-            {photos.map((photo, idx) => (
+            {photos.map((photoItem, idx) => (
               <button
-                key={photo.id}
+                key={photoItem.id}
                 type="button"
-                className={`kd-bento-tile is-${photo.slot}`}
+                className={`kd-bento-tile is-${photoItem.slot}`}
                 onClick={() => setLightboxIdx(idx)}
               >
                 <img
-                  src={photo.src}
-                  alt={photo.title}
+                  src={photoItem.src}
+                  alt={photoItem.title}
                   loading="lazy"
-                  style={{ objectPosition: photo.pos || 'center 28%' }}
+                  style={{ objectPosition: photoItem.pos || 'center 28%' }}
                 />
                 <div className="kd-bento-veil">
-                  <span>{photo.tag}</span>
-                  <strong>{photo.title}</strong>
+                  <span>{photoItem.tag}</span>
+                  <strong>{photoItem.title}</strong>
                 </div>
               </button>
             ))}
           </div>
         </div>
       </section>
+      )}
 
       {/* 5. DOJO GORILLA FITNESS + PRENSA SOYTOMÉ (SOBRE WASHI) */}
+      {isSectionVisible('dojo') && (
       <section id="dojo" className="kd-band-washi kd-dojo-band">
         <div className="kd-wrap kd-dojo-layout">
           <div className="kd-dojo-main">
             <span className="kd-eyebrow-dark">Instalaciones y Contacto</span>
             <h2 className="kd-h2-dark">Dojo Gorilla Fitness · Tomé</h2>
             <p className="kd-body-dark">
-              Ubicado en <strong>Vicuña Mackenna #1189, Tomé</strong>. Un espacio climatizado y
+              Ubicado en <strong>{activeAddress}</strong>. Un espacio climatizado y
               acondicionado para recibir a padres y niños en cada jornada de entrenamiento.
             </p>
 
             <div className="kd-contact-chips">
-              <a href={MAPS_URL} target="_blank" rel="noopener noreferrer" className="kd-chip">
-                <MapPin size={16} /> Vicuña Mackenna #1189, Tomé
+              <a href={activeMapsUrl} target="_blank" rel="noopener noreferrer" className="kd-chip">
+                <MapPin size={16} /> {activeAddress}
               </a>
-              <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer" className="kd-chip">
-                <MessageCircle size={16} /> +56 9 3423 2823
+              <a href={activeWaUrl} target="_blank" rel="noopener noreferrer" className="kd-chip">
+                <MessageCircle size={16} /> {activeWaDisplay}
               </a>
-              <a href="mailto:espejobiobio@gmail.com" className="kd-chip">
-                <Mail size={16} /> espejobiobio@gmail.com
+              <a href={`mailto:${activeEmail}`} className="kd-chip">
+                <Mail size={16} /> {activeEmail}
               </a>
             </div>
 
             <div className="kd-map-box">
               <iframe
                 title="Mapa Dojo Gorilla Fitness Tomé"
-                src="https://www.google.com/maps?q=Vicu%C3%B1a+Mackenna+1189,+Tom%C3%A9,+Chile&output=embed"
+                src={activeMapEmbed}
                 loading="lazy"
                 referrerPolicy="no-referrer-when-downgrade"
               />
@@ -706,13 +757,13 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
           <div className="kd-press-col">
             <span className="kd-press-kicker">En los medios locales</span>
             <a
-              href={PRESS_POST}
+              href={activePressUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="kd-press-clipping"
             >
               <img
-                src="/academies/kodomosensei/fotos/13-prensa-soytome.jpg"
+                src={photo('press_clip', '/academies/kodomosensei/fotos/13-prensa-soytome.jpg')}
                 alt="Nota de prensa SoyTomé: Verano de Judo en Tomé"
               />
               <span className="kd-press-link">
@@ -722,15 +773,17 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
           </div>
         </div>
       </section>
+      )}
 
       {/* 6. CIERRE + FOOTER */}
+      {isSectionVisible('cierre') && (
       <section className="kd-cta-closing">
         <div className="kd-wrap kd-cta-box">
           <div className="kd-cta-left">
-            <img src={LOGO_URL} alt="Kodomo Sensei" className="kd-cta-crest" />
+            <img src={activeLogo} alt="Kodomo Sensei" className="kd-cta-crest" />
             <div>
               <span className="kd-eyebrow-gold">Cupos limitados · 12 por grupo</span>
-              <h2>Asegura un lugar en el tatami este verano</h2>
+              <h2>{activeCtaTitle}</h2>
             </div>
           </div>
           <div className="kd-cta-right">
@@ -743,13 +796,14 @@ export default function KodomoSite({ academy, apiUrl, onLogin }: AcademySiteProp
           </div>
         </div>
       </section>
+      )}
 
       <footer className="kd-footer">
         <div className="kd-wrap kd-footer-row">
           <span>© {new Date().getFullYear()} Kodomo Sensei · Club Deportivo Kazoku Ryu Tomé</span>
           <div className="kd-footer-right">
-            <a href={IG_KODOMO} target="_blank" rel="noopener noreferrer">@Kodomo__Sensei_</a>
-            <a href={IG_KAZOKU} target="_blank" rel="noopener noreferrer">@kazoku_ryu</a>
+            <a href={activeIgKodomo} target="_blank" rel="noopener noreferrer">@Kodomo__Sensei_</a>
+            <a href={activeIgKazoku} target="_blank" rel="noopener noreferrer">@kazoku_ryu</a>
             <span>
               Potenciado por{' '}
               <a href={BRAND.url} target="_blank" rel="noopener noreferrer">

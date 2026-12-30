@@ -99,15 +99,21 @@ dp-academias/
    - **NUNCA incluir cambios sucios de `client/android/`** ni archivos sueltos temporales en commits, salvo solicitud expresa.
    - No guardar contraseñas, tokens ni credenciales en archivos Markdown o en el repo.
 3. **Aislamiento multi-tenant estricto:** Cada academia tiene sitio, rutas `/registro`, login, planes, horarios, grados/disciplina y tokens de Mercado Pago completamente aislados. Un cambio para una academia jamás debe romper ni filtrar branding a otra.
-4. **Identidad visual (prohibido boilerplate SaaS genérico):**
+4. **Paso final obligatorio en toda página web custom (Conexión Web ↔ Panel):**
+   - Cada academia mantiene **100% su diseño visual, estructura, tipografía y personalidad propia** (jamás igualar páginas entre academias).
+   - Sin embargo, **ningún sitio web custom se considera terminado** hasta cerrar el último paso de integración con el módulo **Sitio Web** del panel de gestión:
+     1. Declarar su manifiesto propio en `client/src/academies/siteManifests.ts` (o su editor dedicado si requiere lógica especial) con **solo las secciones, fotos clave, textos/contacto, planes y módulos reales** de *ese* diseño (cero pestañas muertas o campos desconectados).
+     2. Conectar el componente `<Academia>Site.tsx` a `/api/site-config` (`hiddenSections`, `hiddenPlans`, `photos`, `texts`, contacto), `/api/public/fees` y `/api/schedule` (enviando siempre `X-Academy-Slug`), conservando todos los fallbacks originales del diseño.
+     3. Verificar que cada ajuste en el panel **Sitio Web** (ocultar/mostrar secciones o planes, cambiar fotos, editar textos/contacto, galería/noticias/productos) se refleje en vivo en el sitio público.
+5. **Identidad visual (prohibido boilerplate SaaS genérico):**
    - Para **DP Sistemas (`academias.dpsistemas.cl`)**: identidad editorial clara (`#f6f1e8`, `#ffffff`, `#161616`, `#006970`). **Prohibido** usar tarjetas dark SaaS genéricas, brillos neón, puntos pulsantes o layouts repetitivos.
    - **Cero mascotas** en landing, planes o demo (fueron eliminadas por decisión de negocio).
    - Para **cada academia**: respetar su paleta y personalidad propia sin repetir plantillas ni tipografías entre academias. Revisar siempre escritorio y móvil (`390×844`) evitando scroll infinito.
-5. **Trampas técnicas ya conocidas (ahorra depuración):**
+6. **Trampas técnicas ya conocidas (ahorra depuración):**
    - **`client/src/index.css` (líneas ~485–491):** define `h1, h2, h3 { color: var(--text-main); }` (`#0f172a`). En secciones oscuras de sitios custom, declarar siempre selectores con mayor especificidad (ej. `.prefijo .dark h1, .prefijo .dark h2 { color: #ffffff; }`).
    - **Tabla `students` en Supabase:** antes de insertar por SQL, revisar columnas reales (`id, name, email, password, phone, belt, plan, monthlyfee, ispaid, joindate, sede_id, academia_id, history`). No asumir columnas como `stripes` o `acceptedterms`.
    - **Mercado Pago Self-OAuth:** Mercado Pago bloquea OAuth cuando el dueño de la app (`Client ID 8458332493740724`) intenta conectarse con su propia cuenta. Los dueños externos de academias sí usan OAuth 1-clic normalmente.
-6. **Rendimiento de chats y archivos grandes:**
+7. **Rendimiento de chats y archivos grandes:**
    - En `App.tsx` (~6.8k líneas) y `server/index.js` (~5.7k líneas), localizar primero las líneas con búsqueda puntual antes de usar `read_file` por rangos acotados.
    - **Imágenes:** evitar cargar múltiples imágenes de alta resolución dentro de un chat largo de programación; si se revisan varias fotos, usar `MediaResolution: low` cuando baste y recomendar `/compact` o un chat aparte al terminar la iteración visual.
    - Al cerrar un bloque importante de trabajo, actualizar **`docs/ESTADO_ACTUAL.md`** para que el siguiente chat parta limpio con todo el contexto.

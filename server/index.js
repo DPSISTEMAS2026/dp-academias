@@ -11,6 +11,7 @@ import nodemailer from 'nodemailer';
 import cron from 'node-cron';
 import { DateTime } from 'luxon';
 import { calculateIBJJFCategory } from './ibjjf.js';
+import { buildWelcomeCredentialsEmail, buildPasswordRecoveryEmail } from './emailTemplates.js';
 import {
     attachAuth,
     requireAcademyAuth,
@@ -2047,43 +2048,16 @@ async function sendStudentWelcomeEmail(brand, newStudent) {
     if (!mailer) return false;
     console.log(`📧 Enviando email de bienvenida a ${newStudent.email} via ${mailer.host} (user: ${mailer.user})`);
     const { transporter, fromAddress } = mailer;
-    const html = `
-        <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1e293b; background: #ffffff; padding: 2.5rem; border-radius: 2rem; border: 1px solid #e2e8f0; box-shadow: 0 4px 15px rgba(0,0,0,0.05);">
-            <div style="text-align: center; margin-bottom: 2rem;">
-                <h2 style="color: ${brand.color}; margin-top: 1rem; font-size: 1.8rem;">¡Hola ${newStudent.name}!</h2>
-                <p style="font-size: 1.1rem; color: #64748b; margin-top: 0.5rem;">Te damos la bienvenida al portal oficial de alumnos de <strong>${brand.name}</strong>.</p>
-            </div>
-            
-            <div style="background: #f8fafc; padding: 2rem; border-radius: 1.5rem; margin-bottom: 2rem; border: 1px solid #e2e8f0;">
-                <p style="margin: 0 0 1rem 0; font-weight: 800; font-size: 0.85rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em;">TUS DATOS DE ACCESO:</p>
-                <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Email:</strong> ${newStudent.email}</p>
-                <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Contraseña:</strong> <span style="background: ${brand.color}; color: #fff; padding: 2px 8px; border-radius: 6px;">${newStudent.password}</span></p>
-                <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Tu ID de Alumno:</strong> <span style="background: ${brand.color}; color: #fff; padding: 2px 8px; border-radius: 6px;">${newStudent.id}</span> (Úsalo en la glosa al transferir)</p>
-                
-                <a href="${brand.loginUrl}" style="display: block; background: ${brand.color}; color: #fff; padding: 1.2rem; text-decoration: none; border-radius: 1rem; font-weight: 800; text-align: center; margin-top: 2rem;">ENTRAR AL PORTAL</a>
-            </div>
-
-            <div style="margin-top: 2rem;">
-                <p style="font-weight: 800; font-size: 0.85rem; color: #64748b; text-transform: uppercase;">¿QUÉ PUEDES HACER EN EL PORTAL?</p>
-                <ul style="padding-left: 1.2rem; line-height: 1.6; color: #475569; font-size: 0.95rem;">
-                    <li><strong>Reservas Semanales:</strong> Gestiona tus días de entrenamiento.</li>
-                    <li><strong>Pago Online:</strong> Paga tu mensualidad vía Mercado Pago.</li>
-                    <li><strong>Biblioteca Técnica:</strong> Revisa videos exclusivos de tu grado.</li>
-                    <li><strong>Noticias:</strong> Entérate de todo lo que pasa en tu academia.</li>
-                </ul>
-            </div>
-
-            <p style="font-size: 0.85rem; color: #94a3b8; text-align: center; margin-top: 3rem; border-top: 1px solid #f1f5f9; padding-top: 1.5rem;">
-                Te aconsejamos cambiar tu contraseña en la sección <strong>Mi Perfil</strong> al ingresar.<br>
-                <strong>${brand.name}</strong>
-            </p>
-        </div>
-    `;
+    const { subject, html } = buildWelcomeCredentialsEmail({
+        brand,
+        student: newStudent,
+        showStudentId: true,
+    });
     await transporter.sendMail({
         from: `"${brand.name}" <${fromAddress}>`,
         replyTo: brand.contactEmail || undefined,
         to: newStudent.email,
-        subject: `Tus credenciales de acceso - ${brand.name}`,
+        subject,
         html
     });
     return true;
@@ -3597,7 +3571,7 @@ app.post('/api/admin/generate-passwords', async (req, res) => {
     }
 });
 
-// Enviar credenciales (contraseñas masivas)
+// Enviar credenciales (contraseñas masivas o correo de prueba)
 app.post('/api/admin/send-credentials', async (req, res) => {
     try {
         const academiaId = academyIdOr401(req, res);
@@ -3611,14 +3585,44 @@ app.post('/api/admin/send-credentials', async (req, res) => {
         const targetSedeId = req.query.sedeId ? Number(req.query.sedeId) : null;
         const { transporter, fromAddress } = mailer;
 
-        let query = supabase.from('students').select('id, name, email, password, sede_id, birthdate').eq('academia_id', academiaId);
+        const { ageGroup, customSubject, customMessage, onlyActive, testEmail, testName } = req.body || {}; // 'ALL', 'KIDS', 'ADULTS'
+
+        if (testEmail && String(testEmail).includes('@')) {
+            const sampleStudent = {
+                id: 'DEMO-01',
+                name: String(testName || 'Diego Díaz').trim(),
+                email: String(testEmail).trim(),
+                password: 'TuClaveTemporal2026',
+            };
+            const built = buildWelcomeCredentialsEmail({ brand, student: sampleStudent, showStudentId: false });
+            const finalSubject = customSubject || built.subject;
+            const finalHtml = customMessage
+                ? customMessage
+                    .replace(/{{name}}/g, sampleStudent.name)
+                    .replace(/{{email}}/g, sampleStudent.email)
+                    .replace(/{{password}}/g, sampleStudent.password)
+                : built.html;
+
+            await transporter.sendMail({
+                from: `"${brand.name}" <${fromAddress}>`,
+                replyTo: brand.contactEmail || undefined,
+                to: sampleStudent.email,
+                subject: finalSubject,
+                html: finalHtml,
+            });
+            return res.json({ success: true, message: `Correo de prueba enviado a ${sampleStudent.email}.`, errors: [] });
+        }
+
+        let query = supabase.from('students').select('id, name, email, password, sede_id, birthdate, ispaid').eq('academia_id', academiaId);
         if (targetSedeId) {
             query = query.eq('sede_id', targetSedeId);
+        }
+        if (onlyActive) {
+            query = query.eq('ispaid', true);
         }
         let { data: students, error: selectError } = await query;
         if (selectError) throw selectError;
 
-        const { ageGroup, customSubject, customMessage } = req.body; // 'ALL', 'KIDS', 'ADULTS'
         if (ageGroup && ageGroup !== 'ALL') {
             const today = new Date();
             students = students.filter(s => {
@@ -3638,43 +3642,14 @@ app.post('/api/admin/send-credentials', async (req, res) => {
             if (!student.email || !student.password) continue;
 
             try {
-                let finalSubject = customSubject || `Tus credenciales de acceso - ${brand.name}`;
-                let finalHtml = customMessage || `
-                    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1e293b; background: #ffffff; padding: 2.5rem; border-radius: 2rem; border: 1px solid #e2e8f0; box-shadow: 0 4px 15px rgba(0,0,0,0.05);">
-                        <div style="text-align: center; margin-bottom: 2rem;">
-                            <h2 style="color: ${brand.color}; margin-top: 1rem; font-size: 1.8rem;">¡Hola {{name}}!</h2>
-                            <p style="font-size: 1.1rem; color: #64748b; margin-top: 0.5rem;">Te enviamos tus credenciales para acceder al portal oficial de <strong>${brand.name}</strong>.</p>
-                        </div>
-                        
-                        <div style="background: #f8fafc; padding: 2rem; border-radius: 1.5rem; margin-bottom: 2rem; border: 1px solid #e2e8f0;">
-                            <p style="margin: 0 0 1rem 0; font-weight: 800; font-size: 0.85rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em;">DATOS DE ACCESO:</p>
-                            <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Email:</strong> {{email}}</p>
-                            <p style="margin: 0.5rem 0; font-size: 1.1rem;"><strong>Contraseña:</strong> <span style="background: ${brand.color}; color: #fff; padding: 2px 8px; border-radius: 6px;">{{password}}</span></p>
-                            
-                            <a href="${brand.loginUrl}" style="display: block; background: ${brand.color}; color: #fff; padding: 1.2rem; text-decoration: none; border-radius: 1rem; font-weight: 800; text-align: center; margin-top: 2rem;">ENTRAR AL PORTAL</a>
-                        </div>
-
-                        <div style="margin-top: 2rem;">
-                            <p style="font-weight: 800; font-size: 0.85rem; color: #64748b; text-transform: uppercase;">¿QUÉ PUEDES HACER EN EL PORTAL?</p>
-                            <ul style="padding-left: 1.2rem; line-height: 1.6; color: #475569; font-size: 0.95rem;">
-                                <li><strong>Reservas Semanales:</strong> Organiza tus entrenamientos.</li>
-                                <li><strong>Pago Online:</strong> Gestiona tu mensualidad con Mercado Pago.</li>
-                                <li><strong>Biblioteca Técnica:</strong> Videos y material de tu academia.</li>
-                                <li><strong>Noticias:</strong> Todo lo que necesitas saber de tu academia.</li>
-                            </ul>
-                        </div>
-
-                        <p style="font-size: 0.85rem; color: #94a3b8; text-align: center; margin-top: 3rem; border-top: 1px solid #f1f5f9; padding-top: 1.5rem;">
-                            Te aconsejamos cambiar tu contraseña en la sección <strong>Mi Perfil</strong> al ingresar.<br>
-                            <strong>${brand.name}</strong>
-                        </p>
-                    </div>
-                `;
-
-                finalHtml = finalHtml
-                    .replace(/{{name}}/g, student.name)
-                    .replace(/{{email}}/g, student.email)
-                    .replace(/{{password}}/g, student.password);
+                const built = buildWelcomeCredentialsEmail({ brand, student, showStudentId: false });
+                let finalSubject = customSubject || built.subject;
+                let finalHtml = customMessage
+                    ? customMessage
+                        .replace(/{{name}}/g, student.name)
+                        .replace(/{{email}}/g, student.email)
+                        .replace(/{{password}}/g, student.password)
+                    : built.html;
 
                 await transporter.sendMail({
                     from: `"${brand.name}" <${fromAddress}>`,
@@ -3751,60 +3726,17 @@ app.post('/api/recover-password', async (req, res) => {
         }
         const { transporter, fromAddress } = mailer;
 
-        const credentialsRows = validStudents.map(s => `
-            <tr>
-                <td style="padding: 0.8rem 1rem; border-bottom: 1px solid #e2e8f0; font-weight: 700;">${s.name}</td>
-                <td style="padding: 0.8rem 1rem; border-bottom: 1px solid #e2e8f0;">
-                    <span style="background: ${brand.color}; color: #fff; padding: 3px 10px; border-radius: 6px; font-weight: 800; letter-spacing: 0.05em;">${s.password}</span>
-                </td>
-            </tr>
-        `).join('');
-
-        const firstName = validStudents[0].name.split(' ')[0];
-
-        const html = `
-            <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1e293b; background: #ffffff; padding: 2.5rem; border-radius: 2rem; border: 1px solid #e2e8f0; box-shadow: 0 4px 15px rgba(0,0,0,0.05);">
-                <div style="text-align: center; margin-bottom: 2rem;">
-                    <h2 style="color: ${brand.color}; margin-top: 0.5rem; font-size: 1.6rem;">Recuperación de Contraseña</h2>
-                    <p style="font-size: 1rem; color: #64748b; margin-top: 0.5rem;">Hola <strong>${firstName}</strong>, aquí tienes tus datos de acceso al portal de <strong>${brand.name}</strong>.</p>
-                </div>
-                
-                <div style="background: #f8fafc; padding: 2rem; border-radius: 1.5rem; margin-bottom: 2rem; border: 1px solid #e2e8f0;">
-                    <p style="margin: 0 0 1rem 0; font-weight: 800; font-size: 0.85rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em;">TUS CREDENCIALES:</p>
-                    <table style="width: 100%; border-collapse: collapse; font-size: 0.95rem;">
-                        <thead>
-                            <tr style="background: rgba(0,0,0,0.03);">
-                                <th style="padding: 0.8rem 1rem; text-align: left; font-size: 0.75rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em; border-bottom: 2px solid ${brand.color};">Nombre</th>
-                                <th style="padding: 0.8rem 1rem; text-align: left; font-size: 0.75rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.1em; border-bottom: 2px solid ${brand.color};">Contraseña</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            ${credentialsRows}
-                        </tbody>
-                    </table>
-                    <p style="margin: 1rem 0 0 0; font-size: 0.85rem; color: #64748b;"><strong>Email de acceso:</strong> ${lowerEmail}</p>
-                    
-                    <a href="${brand.loginUrl}" style="display: block; background: ${brand.color}; color: #fff; padding: 1.2rem; text-decoration: none; border-radius: 1rem; font-weight: 800; text-align: center; margin-top: 1.5rem;">ENTRAR AL PORTAL</a>
-                </div>
-
-                <div style="background: #fffbeb; border: 1px solid #fbbf24; padding: 1.2rem; border-radius: 1rem; margin-bottom: 1.5rem;">
-                    <p style="margin: 0; font-size: 0.85rem; color: #92400e;">
-                        <strong>Seguridad:</strong> Te recomendamos cambiar tu contraseña desde la sección <strong>Mi Perfil</strong> dentro del portal.
-                    </p>
-                </div>
-
-                <p style="font-size: 0.8rem; color: #94a3b8; text-align: center; margin-top: 2rem; border-top: 1px solid #f1f5f9; padding-top: 1.5rem;">
-                    Si no solicitaste este correo, puedes ignorarlo.<br>
-                    <strong>${brand.name}</strong>
-                </p>
-            </div>
-        `;
+        const { subject, html } = buildPasswordRecoveryEmail({
+            brand,
+            email: lowerEmail,
+            students: validStudents,
+        });
 
         await transporter.sendMail({
             from: `"${brand.name}" <${fromAddress}>`,
             replyTo: brand.contactEmail || undefined,
             to: lowerEmail,
-            subject: `Recuperación de contraseña - ${brand.name}`,
+            subject,
             html
         });
 

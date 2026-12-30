@@ -1,3 +1,4 @@
+import type { Student } from '../types';
 import { alliancePlanLabel } from '../academies/allianceprovidencia/alliancePlans';
 
 function isDisciplinePlan(plan?: string | null) {
@@ -6,7 +7,18 @@ function isDisciplinePlan(plan?: string | null) {
 
 export function planWeeklyMax(plan?: string | null) {
   const p = String(plan || '').toLowerCase();
-  if (p.startsWith('alliance_') || p.includes('ilimitado') || p.includes('libre') || p.includes('full rana') || isDisciplinePlan(p)) return 99;
+  if (p.includes('online')) return 0;
+  if (p.includes('pase diario') || p.includes('clase individual')) return 1;
+  if (
+    p.startsWith('alliance_') ||
+    p.includes('ilimitado') ||
+    p.includes('libre') ||
+    p.includes('full') ||
+    p.includes('clientas antiguas') ||
+    isDisciplinePlan(p)
+  ) {
+    return 99;
+  }
   const match = String(plan || '').match(/^(\d+)/);
   return match ? parseInt(match[1], 10) : 2;
 }
@@ -16,6 +28,9 @@ export function planLabel(plan?: string | null) {
   if (!p) return 'Sin plan';
   const allianceLabel = alliancePlanLabel(p);
   if (allianceLabel) return allianceLabel;
+  if (/plan mensual full|boxeo online|boxeo femenino|clientas antiguas|pase diario/i.test(p)) {
+    return p;
+  }
   if (isDisciplinePlan(p)) {
     const low = p.toLowerCase();
     if ((low.includes('bjj') && low.includes('mma')) || low.includes('ambas')) return 'Plan BJJ + MMA';
@@ -29,6 +44,101 @@ export function planLabel(plan?: string | null) {
   const n = planWeeklyMax(p);
   if (n >= 99) return 'Plan Libre';
   return `Plan ${n} clases`;
+}
+
+export type BookingAccessResult = {
+  allowed: boolean;
+  reason?: 'payment_overdue' | 'online_only' | 'plan_class_mismatch';
+  shortLabel?: string;
+  message?: string;
+};
+
+function todayChileIso(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Santiago',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+}
+
+function diffDaysIso(fromIso: string, toIso: string) {
+  const a = new Date(`${fromIso.slice(0, 10)}T12:00:00Z`).getTime();
+  const b = new Date(`${toIso.slice(0, 10)}T12:00:00Z`).getTime();
+  if (Number.isNaN(a) || Number.isNaN(b)) return null;
+  return Math.floor((b - a) / 86400000);
+}
+
+export function evaluateStudentBookingAccess(
+  student: Student | null | undefined,
+  academySlug?: string | null,
+  slot?: { name?: string; startTime?: string } | null,
+  now = new Date()
+): BookingAccessResult {
+  if (!student) return { allowed: false, reason: 'payment_overdue', shortLabel: 'Sin sesión', message: 'Inicia sesión para reservar.' };
+  const slug = String(academySlug || '').toLowerCase();
+  const isLaSerena = slug.includes('laserena');
+  const planLow = String(student.plan || '').trim().toLowerCase();
+  const todayIso = todayChileIso(now);
+
+  // 1. Bloqueo por pago vencido (>30 días desde último pago) — respeta becados ($0) y vigencias exactas (ej. Promo 3x2)
+  if (isLaSerena) {
+    const isBecado = Number(student.monthlyFee) === 0;
+    const rawValidUntil = student.ficha?.validUntil ? String(student.ficha.validUntil).slice(0, 10) : '';
+    const hasActiveValidUntil = /^\d{4}-\d{2}-\d{2}$/.test(rawValidUntil) && todayIso <= rawValidUntil;
+
+    if (!isBecado && !hasActiveValidUntil) {
+      const rawLastPay = student.lastPaymentDate ? String(student.lastPaymentDate).slice(0, 10) : '';
+      const daysSincePay = rawLastPay && /^\d{4}-\d{2}-\d{2}$/.test(rawLastPay)
+        ? diffDaysIso(rawLastPay, todayIso)
+        : null;
+      const overdueByDate = daysSincePay === null ? !student.isPaid : daysSincePay > 30;
+      if (overdueByDate) {
+        return {
+          allowed: false,
+          reason: 'payment_overdue',
+          shortLabel: 'Pago vencido',
+          message: 'Tu último pago fue hace más de 30 días. Regulariza tu mensualidad para volver a reservar clases.',
+        };
+      }
+    }
+
+    // 2. Plan Boxeo Online: sin reservas presenciales
+    if (planLow.includes('online')) {
+      return {
+        allowed: false,
+        reason: 'online_only',
+        shortLabel: 'Solo online',
+        message: 'Tu plan Boxeo Online incluye acceso a la Biblioteca de videos, no reservas presenciales.',
+      };
+    }
+
+    // 3. Reglas por clase según plan (si se evaluó una clase puntual)
+    if (slot) {
+      const classNameLow = String(slot.name || '').toLowerCase();
+      const startHour = parseInt(String(slot.startTime || '').split(':')[0] || '', 10);
+
+      if (planLow.includes('femenino') && !classNameLow.includes('femenino')) {
+        return {
+          allowed: false,
+          reason: 'plan_class_mismatch',
+          shortLabel: 'Solo Femenino',
+          message: 'Tu plan Boxeo Femenino permite reservar únicamente los bloques de Boxeo Femenino.',
+        };
+      }
+
+      if (planLow.includes('clientas antiguas') && Number.isFinite(startHour) && startHour >= 13) {
+        return {
+          allowed: false,
+          reason: 'plan_class_mismatch',
+          shortLabel: 'Solo AM',
+          message: 'Tu Plan Clientas Antiguas cubre únicamente los bloques de horario AM.',
+        };
+      }
+    }
+  }
+
+  return { allowed: true };
 }
 
 export const RANAS_PLANS = [

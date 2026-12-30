@@ -2221,7 +2221,7 @@ app.put('/api/students/:id', async (req, res) => {
         // Recuperar registro previo acotado estrictamente a la academia autenticada
         const { data: currentStSel, error: currentStErr } = await supabase
             .from('students')
-            .select('id, email, history, weight, gender, ficha, progress, plan, birthdate, scheduledclasses, ispaid')
+            .select('id, email, history, weight, gender, ficha, progress, plan, birthdate, scheduledclasses, ispaid, lastpaymentdate, monthlyfee')
             .eq('id', req.params.id)
             .eq('academia_id', academiaId)
             .maybeSingle();
@@ -2245,6 +2245,56 @@ app.put('/api/students/:id', async (req, res) => {
             const sameFamilyEmail = authEmail && targetEmail && authEmail === targetEmail;
             if (!sameUser && !sameFamilyEmail) {
                 return res.status(403).json({ error: 'No puedes modificar la ficha de otro alumno.' });
+            }
+            // Validar reglas de reserva de clases cuando el alumno agrega una reserva
+            if (Array.isArray(req.body.scheduledClasses)) {
+                const prevSched = Array.isArray(currentSt.scheduledclasses) ? currentSt.scheduledclasses : [];
+                const bookingKey = (c) => `${String(c?.day || '')}|${String(c?.time || '')}|${String(c?.classDate || '')}`;
+                const prevKeys = new Set(prevSched.map(bookingKey));
+                const addedClasses = req.body.scheduledClasses.filter((c) => c && !prevKeys.has(bookingKey(c)));
+                if (addedClasses.length > 0) {
+                    const { data: acRow } = await supabase.from('academias').select('slug').eq('id', academiaId).maybeSingle();
+                    const acSlug = String(acRow?.slug || '').toLowerCase();
+                    if (acSlug.includes('laserena')) {
+                        const stFicha = pickFicha(currentSt);
+                        const todayIso = chileDateStr();
+                        const isBecado = Number(currentSt.monthlyfee) === 0;
+                        const rawValidUntil = stFicha?.validUntil ? String(stFicha.validUntil).slice(0, 10) : '';
+                        const hasActiveValidUntil = /^\d{4}-\d{2}-\d{2}$/.test(rawValidUntil) && todayIso <= rawValidUntil;
+
+                        if (!isBecado && !hasActiveValidUntil) {
+                            const rawLastPay = currentSt.lastpaymentdate ? String(currentSt.lastpaymentdate).slice(0, 10) : '';
+                            let overdue = !currentSt.ispaid;
+                            if (rawLastPay && /^\d{4}-\d{2}-\d{2}$/.test(rawLastPay)) {
+                                const dtLast = DateTime.fromISO(rawLastPay, { zone: 'America/Santiago' }).startOf('day');
+                                const dtToday = DateTime.fromISO(todayIso, { zone: 'America/Santiago' }).startOf('day');
+                                overdue = dtLast.isValid ? dtToday.diff(dtLast, 'days').days > 30 : !currentSt.ispaid;
+                            }
+                            if (overdue) {
+                                return res.status(403).json({ error: 'Tu último pago fue hace más de 30 días. Regulariza tu mensualidad para reservar clases.' });
+                            }
+                        }
+
+                        const planLow = String(currentSt.plan || '').trim().toLowerCase();
+                        if (planLow.includes('online')) {
+                            return res.status(403).json({ error: 'Tu plan Boxeo Online incluye la Biblioteca de videos, no reservas presenciales.' });
+                        }
+                        for (const cls of addedClasses) {
+                            const clsNameLow = String(cls.name || '').toLowerCase();
+                            const startHour = parseInt(String(cls.time || '').split(':')[0] || '', 10);
+                            if (planLow.includes('femenino') && !clsNameLow.includes('femenino')) {
+                                return res.status(403).json({ error: 'Tu plan Boxeo Femenino permite reservar únicamente bloques de Boxeo Femenino.' });
+                            }
+                            if (planLow.includes('clientas antiguas') && Number.isFinite(startHour) && startHour >= 13) {
+                                return res.status(403).json({ error: 'Tu Plan Clientas Antiguas cubre únicamente bloques en horario AM.' });
+                            }
+                        }
+                        const maxAllowed = planWeeklyMax(currentSt.plan);
+                        if (maxAllowed < 99 && req.body.scheduledClasses.length > maxAllowed) {
+                            return res.status(403).json({ error: `Tu plan permite hasta ${maxAllowed} ${maxAllowed === 1 ? 'clase' : 'clases'} reservadas.` });
+                        }
+                    }
+                }
             }
         }
         
@@ -6312,7 +6362,9 @@ function mapAttendance(row) {
 
 function planWeeklyMax(plan) {
     const p = String(plan || '').toLowerCase();
-    if (p.includes('ilimitado') || p.includes('libre')) return 99;
+    if (p.includes('online')) return 0;
+    if (p.includes('pase diario') || p.includes('clase individual')) return 1;
+    if (p.includes('ilimitado') || p.includes('libre') || p.includes('full') || p.includes('clientas antiguas') || /bjj|mma|ambas|kickboxing|boxeo/i.test(p)) return 99;
     const m = String(plan || '').match(/^(\d+)/);
     return m ? parseInt(m[1], 10) : 2;
 }

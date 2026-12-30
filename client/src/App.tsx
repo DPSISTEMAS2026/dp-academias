@@ -158,7 +158,7 @@ import DashboardPanel from './DashboardPanel';
 import PanelTabs from './PanelTabs';
 import './panel-shell.css';
 import { DEFAULT_SLOTS, defaultCapacity, groupByDay, isOpenMat, timesOverlap } from './data/schedule';
-import { planLabel, planWeeklyMax } from './data/plans';
+import { evaluateStudentBookingAccess, planLabel, planWeeklyMax } from './data/plans';
 import { currentRankLabel, formatShortDate, withProgress } from './data/grades';
 import { calculateIBJJFCategory } from './data/ibjjf';
 import { getAcademyDiscipline } from './data/academyDiscipline';
@@ -608,6 +608,17 @@ const App: React.FC = () => {
       }
       newScheduled = scheduled.filter((c) => !matchesClassBooking(c, day, time, currentWeekStart, classDate));
     } else {
+      const bookingAccess = evaluateStudentBookingAccess(
+        currentUser,
+        publicAcademy?.slug,
+        { name, startTime: time },
+        now
+      );
+      if (!bookingAccess.allowed) {
+        alert(bookingAccess.message || 'Tu plan actual no permite reservar esta clase.');
+        return;
+      }
+
       if (bookingRule.enabled && win) {
         if (win.state === 'too_early') {
           alert(`Las reservas abren 3 días antes de cada clase (${win.label}).`);
@@ -4063,18 +4074,27 @@ const App: React.FC = () => {
                                 const cap = cls.capacity as number | null;
                                 const isFull = !!(cap && cap > 0 && enrolled >= cap);
                                 const remaining = cap && cap > 0 ? Math.max(0, cap - enrolled) : null;
+                                const slotAccess = evaluateStudentBookingAccess(
+                                  currentUser,
+                                  publicAcademy?.slug,
+                                  { name: cls.name, startTime: cls.time },
+                                  now
+                                );
+                                const accessBlocked = !isBooked && !slotAccess.allowed;
                                 const tooEarly = Boolean(bookingRule.enabled && !isBooked && win?.state === 'too_early');
                                 const closedWindow = Boolean(bookingRule.enabled && win?.state === 'closed');
-                                const blocked = (!isBooked && (isFull || tooEarly || closedWindow)) || (isBooked && closedWindow);
+                                const blocked = (!isBooked && (accessBlocked || isFull || tooEarly || closedWindow)) || (isBooked && closedWindow);
                                 const pillLabel = isBooked
                                   ? (closedWindow ? '✓ Reservada' : (bookingRule.enabled ? 'Cancelar reserva' : '✓ Reservada'))
-                                  : isFull
-                                    ? 'Llena'
-                                    : closedWindow
-                                      ? 'Cerrada'
-                                      : tooEarly
-                                        ? 'Abre 3d antes'
-                                        : 'Reservar';
+                                  : accessBlocked
+                                    ? (slotAccess.shortLabel || 'No disponible')
+                                    : isFull
+                                      ? 'Llena'
+                                      : closedWindow
+                                        ? 'Cerrada'
+                                        : tooEarly
+                                          ? 'Abre 3d antes'
+                                          : 'Reservar';
                                 return (
                                   <button
                                     key={i}
@@ -4106,15 +4126,17 @@ const App: React.FC = () => {
                                       <div style={{ fontSize: '0.64rem', fontWeight: 700, marginTop: '2px', color: isBooked ? 'rgba(255,255,255,0.82)' : 'var(--panel-muted)' }}>
                                         {isBooked
                                           ? (closedWindow ? 'Cupo confirmado · Cierre 30 min antes' : '✓ Cupo reservado · Toca para liberar cupo')
-                                          : tooEarly && win
-                                            ? win.label
-                                            : closedWindow
-                                              ? 'Cierra 30 min antes de iniciar'
-                                              : isFull
-                                                ? `Completa · ${enrolled}/${cap}`
-                                                : remaining != null
-                                                  ? `${remaining} cupos disponibles`
-                                                  : 'Cupos abiertos'}
+                                          : accessBlocked
+                                            ? (slotAccess.message || 'No disponible para tu plan')
+                                            : tooEarly && win
+                                              ? win.label
+                                              : closedWindow
+                                                ? 'Cierra 30 min antes de iniciar'
+                                                : isFull
+                                                  ? `Completa · ${enrolled}/${cap}`
+                                                  : remaining != null
+                                                    ? `${remaining} cupos disponibles`
+                                                    : 'Cupos abiertos'}
                                       </div>
                                     </div>
                                     <span style={{
@@ -4249,6 +4271,47 @@ const App: React.FC = () => {
                         </div>
                       )}
 
+                      {(() => {
+                        const globalAccess = evaluateStudentBookingAccess(currentUser, publicAcademy?.slug, null, now);
+                        if (globalAccess.allowed) return null;
+                        return (
+                          <div style={{
+                            marginBottom: '0.9rem',
+                            padding: '0.8rem 0.95rem',
+                            borderRadius: '0.9rem',
+                            background: globalAccess.reason === 'payment_overdue' ? 'var(--panel-red-bg, rgba(220,38,38,0.1))' : 'var(--panel-surface)',
+                            border: `1px solid ${globalAccess.reason === 'payment_overdue' ? 'var(--panel-red-border, rgba(220,38,38,0.3))' : 'var(--panel-border)'}`,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '0.75rem',
+                            flexWrap: 'wrap',
+                          }}>
+                            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: globalAccess.reason === 'payment_overdue' ? 'var(--panel-red-text, #ef4444)' : 'var(--panel-text)' }}>
+                              {globalAccess.message}
+                            </span>
+                            {globalAccess.reason === 'payment_overdue' && currentUser && (
+                              <button
+                                type="button"
+                                onClick={() => openPaymentModal(currentUser)}
+                                style={{ padding: '0.45rem 0.85rem', borderRadius: '0.65rem', border: 'none', background: 'var(--logo-green)', color: '#fff', fontWeight: 800, fontSize: '0.74rem', cursor: 'pointer', fontFamily: 'inherit' }}
+                              >
+                                Pagar ahora
+                              </button>
+                            )}
+                            {globalAccess.reason === 'online_only' && (
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab('videos')}
+                                style={{ padding: '0.45rem 0.85rem', borderRadius: '0.65rem', border: 'none', background: 'var(--logo-green)', color: '#fff', fontWeight: 800, fontSize: '0.74rem', cursor: 'pointer', fontFamily: 'inherit' }}
+                              >
+                                Ir a Biblioteca
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
+
                       {visibleDays.length === 0 ? (
                         <div style={{ padding: '1.5rem', background: 'var(--panel-card)', borderRadius: '1.2rem', border: '1px solid var(--panel-border)', color: 'var(--panel-muted)', fontSize: '0.88rem', fontWeight: 600, textAlign: 'center' }}>
                           No hay clases programadas para este día.
@@ -4297,34 +4360,45 @@ const App: React.FC = () => {
                                   return bookingRule.enabled ? isUpcomingBooking(sc, cWeekStart, now) : sc.timestamp >= cWeekStart;
                                 }).length;
                                 const planLocked = !isBooked && !openMat && planUsed >= planMax && planMax < 99;
+                                const slotAccess = evaluateStudentBookingAccess(
+                                  currentUser,
+                                  publicAcademy?.slug,
+                                  { name: cls.name, startTime: cls.time },
+                                  now
+                                );
+                                const accessBlocked = !isBooked && !slotAccess.allowed;
                                 const remaining = cap && cap > 0 ? Math.max(0, cap - enrolled) : null;
                                 const tooEarly = Boolean(bookingRule.enabled && !isBooked && win?.state === 'too_early');
                                 const closedWindow = Boolean(bookingRule.enabled && win?.state === 'closed');
-                                const blocked = (!isBooked && (isFull || planLocked || tooEarly || closedWindow)) || (isBooked && closedWindow);
+                                const blocked = (!isBooked && (accessBlocked || isFull || planLocked || tooEarly || closedWindow)) || (isBooked && closedWindow);
                                 const subtitle = isBooked
                                   ? (closedWindow ? '✓ Reservada · Cierre 30 min antes' : (bookingRule.enabled ? `✓ Cupo reservado${win?.shortDate ? ` (${win.shortDate})` : ''} · Toca para cancelar y liberar cupo` : '✓ Cupo reservado'))
-                                  : isFull
-                                    ? `Completa · ${enrolled}/${cap}`
-                                    : planLocked
-                                      ? 'Límite semanal'
-                                      : closedWindow
-                                        ? 'Cierra 30 min antes de iniciar'
-                                        : tooEarly && win
-                                          ? `${win.shortDate} · ${win.label}`
-                                          : openMat || remaining == null
-                                            ? `${bookingRule.enabled && win?.shortDate ? `${win.shortDate} · ` : ''}Sin límite de cupos`
-                                            : `${bookingRule.enabled && win?.shortDate ? `${win.shortDate} · ` : ''}${remaining} cupos disponibles`;
+                                  : accessBlocked
+                                    ? (slotAccess.message || 'No disponible para tu plan')
+                                    : isFull
+                                      ? `Completa · ${enrolled}/${cap}`
+                                      : planLocked
+                                        ? 'Límite semanal'
+                                        : closedWindow
+                                          ? 'Cierra 30 min antes de iniciar'
+                                          : tooEarly && win
+                                            ? `${win.shortDate} · ${win.label}`
+                                            : openMat || remaining == null
+                                              ? `${bookingRule.enabled && win?.shortDate ? `${win.shortDate} · ` : ''}Sin límite de cupos`
+                                              : `${bookingRule.enabled && win?.shortDate ? `${win.shortDate} · ` : ''}${remaining} cupos disponibles`;
                                 const actionLabel = isBooked
                                   ? (closedWindow ? '✓ Reservada' : (bookingRule.enabled ? 'Cancelar' : '✓ Reservada'))
-                                  : isFull
-                                    ? 'Llena'
-                                    : planLocked
-                                      ? 'Límite'
-                                      : closedWindow
-                                        ? 'Cerrada'
-                                        : tooEarly
-                                          ? 'Abre 3d antes'
-                                          : 'Reservar';
+                                  : accessBlocked
+                                    ? (slotAccess.shortLabel || 'Bloqueada')
+                                    : isFull
+                                      ? 'Llena'
+                                      : planLocked
+                                        ? 'Límite'
+                                        : closedWindow
+                                          ? 'Cerrada'
+                                          : tooEarly
+                                            ? 'Abre 3d antes'
+                                            : 'Reservar';
 
                                 return (
                                   <motion.button

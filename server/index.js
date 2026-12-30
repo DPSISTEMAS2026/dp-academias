@@ -347,6 +347,7 @@ function formatStudent(s) {
         gender: genderVal,
         sedeId: s.sede_id || 1,
         sede_id: s.sede_id || 1,
+        ficha,
         ...ficha,
         progress: progress || undefined,
     };

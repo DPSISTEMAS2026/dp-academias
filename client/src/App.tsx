@@ -5732,79 +5732,99 @@ const App: React.FC = () => {
                           if (studentFilterIBJJFCategory === 'PESADISSIMO') return div.includes('pesadísimo') || div.includes('pesadisimo');
                           return true;
                         })
-                    .map((student) => (
+                    .map((student) => {
+                      const bs = getStudentBillingStatus(student, INACTIVE_DAYS_THRESHOLD);
+                      const statusColor = bs.state === 'PAID' ? 'var(--panel-ok-text, var(--logo-green))' : bs.state === 'INACTIVE' ? 'var(--panel-muted, #64748b)' : 'var(--panel-red-text, #ef4444)';
+                      const statusBg = bs.state === 'PAID' ? 'var(--panel-green-bg, rgba(22,163,74,0.12))' : bs.state === 'INACTIVE' ? 'var(--panel-card, rgba(148,163,184,0.14))' : 'var(--panel-red-bg, rgba(220,38,38,0.12))';
+                      const statusLabel = bs.state === 'PAID' ? 'Al día' : bs.state === 'INACTIVE' ? `Inactivo${bs.daysWithoutPayment ? ` · ${bs.daysWithoutPayment}d` : ''}` : 'Pendiente';
+                      const waUrl = studentWhatsappHref(student);
+                      const disc = getAcademyDiscipline(publicAcademy?.slug);
+                      const promoLabel = student.ficha?.activePromo?.title
+                        || student.ficha?.pendingPromo?.title
+                        || student.ficha?.appliedPromo?.categoryLabel
+                        || (String(student.ficha?.crossheroPlan || '').toLowerCase().includes('promo') ? student.ficha?.crossheroPlan : '');
+                      const vuRaw = student.ficha?.validUntil ? String(student.ficha.validUntil).slice(0, 10) : '';
+                      const vuShort = vuRaw ? (() => {
+                        const m = vuRaw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                        return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' }) : vuRaw;
+                      })() : '';
+                      return (
                       <div key={student.id}
-                        style={{ background: 'var(--panel-surface)', border: '1px solid var(--panel-border)', borderRadius: '1rem', padding: '0.8rem 1rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', flex: 1, minWidth: 0 }}>
-                          <button
-                            type="button"
-                            className="dp-avatar-btn"
-                            style={{ width: '40px', height: '40px' }}
-                            onClick={() => {
-                              setPhotoLightboxStudent(student);
-                            }}
-                            aria-label={`Ver foto de ${student.name}`}
-                          >
-                            <img
-                              src={studentPhoto(student)}
-                              alt=""
-                              loading="lazy"
-                              decoding="async"
-                              onError={avatarOnError}
-                            />
-                          </button>
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontWeight: 800, fontSize: '0.85rem', color: 'var(--panel-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{student.name}</div>
-                            <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '2px' }}>
-                              {(() => {
-                                const bs = getStudentBillingStatus(student, INACTIVE_DAYS_THRESHOLD);
-                                const color = bs.state === 'PAID' ? 'var(--panel-ok-text, var(--logo-green))' : bs.state === 'INACTIVE' ? 'var(--panel-muted, #64748b)' : 'var(--panel-red-text, #ef4444)';
-                                const label = bs.state === 'PAID' ? '✅ Al día' : bs.state === 'INACTIVE' ? `⏸ Inactivo${bs.daysWithoutPayment ? ` (${bs.daysWithoutPayment}d)` : ''}` : '⚠️ Pendiente';
-                                return <span style={{ fontSize: '0.65rem', fontWeight: 700, color }}>{label}</span>;
-                              })()}
-                              {(() => {
-                                const disc = getAcademyDiscipline(publicAcademy?.slug);
-                                if (disc.usesIBJJF) {
+                        style={{
+                          background: 'var(--panel-surface)',
+                          border: '1px solid var(--panel-border)',
+                          borderRadius: '1rem',
+                          padding: '0.8rem 0.85rem',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.62rem',
+                          minWidth: 0,
+                          maxWidth: '100%',
+                          boxSizing: 'border-box',
+                          overflow: 'hidden',
+                        }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.6rem', minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.68rem', flex: 1, minWidth: 0 }}>
+                            <button
+                              type="button"
+                              className="dp-avatar-btn"
+                              style={{ width: '38px', height: '38px', flexShrink: 0 }}
+                              onClick={() => {
+                                setPhotoLightboxStudent(student);
+                              }}
+                              aria-label={`Ver foto de ${student.name}`}
+                            >
+                              <img
+                                src={studentPhoto(student)}
+                                alt=""
+                                loading="lazy"
+                                decoding="async"
+                                onError={avatarOnError}
+                              />
+                            </button>
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--panel-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{student.name}</div>
+                              <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '3px' }}>
+                                {disc.usesIBJJF ? (() => {
                                   const cat = calculateIBJJFCategory(student.birthDate, student.weight, student.gender, student.belt);
-                                  if (cat.ready) {
-                                    return (
-                                      <span style={{ fontSize: '0.6rem', fontWeight: 800, background: 'rgba(5,168,106,0.12)', color: 'var(--logo-green)', padding: '0.1rem 0.4rem', borderRadius: '4px' }}>
-                                        {(cat.divisionName || '').split('/')[0].trim()}
-                                      </span>
-                                    );
-                                  }
-                                  return null;
-                                }
-                                if (student.plan) {
-                                  const promoLabel = student.ficha?.activePromo?.title
-                                    || student.ficha?.pendingPromo?.title
-                                    || student.ficha?.appliedPromo?.categoryLabel
-                                    || (String(student.ficha?.crossheroPlan || '').toLowerCase().includes('promo') ? student.ficha?.crossheroPlan : '');
-                                  const vuRaw = student.ficha?.validUntil ? String(student.ficha.validUntil).slice(0, 10) : '';
-                                  const vuShort = vuRaw ? (() => {
-                                    const m = vuRaw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-                                    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' }) : vuRaw;
-                                  })() : '';
+                                  if (!cat.ready) return null;
                                   return (
-                                    <>
-                                      <span style={{ fontSize: '0.6rem', fontWeight: 800, background: 'rgba(15,23,42,0.06)', color: 'var(--panel-muted)', padding: '0.1rem 0.4rem', borderRadius: '4px' }}>
-                                        {planLabels[student.plan] || student.plan}
-                                      </span>
-                                      {promoLabel && (
-                                        <span style={{ fontSize: '0.6rem', fontWeight: 800, background: 'var(--logo-green-soft, rgba(0,105,112,0.14))', color: 'var(--logo-green)', padding: '0.1rem 0.42rem', borderRadius: '4px' }}>
-                                          {promoLabel}{vuShort ? ` · Hasta ${vuShort}` : ''}
-                                        </span>
-                                      )}
-                                    </>
+                                    <span style={{ fontSize: '0.64rem', fontWeight: 800, background: 'rgba(5,168,106,0.12)', color: 'var(--logo-green)', padding: '0.1rem 0.42rem', borderRadius: '6px' }}>
+                                      {(cat.divisionName || '').split('/')[0].trim()}
+                                    </span>
                                   );
-                                }
-                                return null;
-                              })()}
+                                })() : student.plan ? (
+                                  <span style={{ fontSize: '0.66rem', fontWeight: 700, color: 'var(--panel-muted)' }}>
+                                    {planLabels[student.plan] || student.plan}
+                                    {vuShort && !promoLabel ? ` · Hasta ${vuShort}` : ''}
+                                  </span>
+                                ) : null}
+                                {promoLabel && (
+                                  <span style={{ fontSize: '0.64rem', fontWeight: 800, background: 'var(--logo-green-soft, rgba(0,105,112,0.14))', color: 'var(--logo-green)', padding: '0.12rem 0.45rem', borderRadius: '999px', whiteSpace: 'nowrap' }}>
+                                    {promoLabel}{vuShort ? ` · Hasta ${vuShort}` : ''}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
+                          <span style={{
+                            fontSize: '0.66rem',
+                            fontWeight: 800,
+                            color: statusColor,
+                            background: statusBg,
+                            border: '1px solid var(--panel-border)',
+                            padding: '0.22rem 0.55rem',
+                            borderRadius: '999px',
+                            whiteSpace: 'nowrap',
+                            flexShrink: 0,
+                          }}>
+                            {statusLabel}
+                          </span>
                         </div>
-                        <div style={{ display: 'flex', gap: '0.4rem', flexShrink: 0, alignItems: 'center' }}>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '0.4rem', paddingTop: '0.52rem', borderTop: '1px solid var(--panel-border-light, rgba(148,163,184,0.14))' }}>
                           <button
+                            type="button"
                             onClick={() => {
                               const todayStr = paymentToday();
                               const alreadyPaidToday = (student.history || []).some((h: any) => h.date === todayStr);
@@ -5816,81 +5836,82 @@ const App: React.FC = () => {
                                 handleUpdateStudent({ ...student, isPaid: true, lastPaymentDate: todayStr, lastPaymentMonth: todayStr.substring(0, 7), history: [...(student.history || []), manualEntry(student, todayStr)] }, true);
                               }
                             }}
-                            style={{ background: 'var(--logo-green-soft, rgba(5,168,106,0.1))', border: 'none', width: '34px', height: '34px', borderRadius: '8px', color: 'var(--logo-green)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                            style={{ background: 'var(--logo-green-soft, rgba(5,168,106,0.1))', border: 'none', minHeight: '36px', borderRadius: '9px', color: 'var(--logo-green)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.3rem', cursor: 'pointer', fontSize: '0.73rem', fontWeight: 800, fontFamily: 'inherit', minWidth: 0 }}
                             title="Registrar pago manual">
-                            <DollarSign size={15} />
+                            <DollarSign size={14} /> Pago
                           </button>
-                          {(() => {
-                            const waUrl = studentWhatsappHref(student);
-                            return (
-                              <button
-                                type="button"
-                                disabled={!waUrl}
-                                onClick={() => waUrl && window.open(waUrl, '_blank', 'noopener,noreferrer')}
-                                style={{
-                                  background: waUrl ? 'rgba(37,211,102,0.14)' : 'rgba(148,163,184,0.12)',
-                                  border: waUrl ? '1px solid rgba(37,211,102,0.32)' : '1px solid transparent',
-                                  width: '34px',
-                                  height: '34px',
-                                  borderRadius: '8px',
-                                  color: waUrl ? '#25D366' : '#94a3b8',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  cursor: waUrl ? 'pointer' : 'not-allowed',
-                                  opacity: waUrl ? 1 : 0.55,
-                                }}
-                                title={waUrl ? `Contactar por WhatsApp a ${student.name}` : 'Sin teléfono registrado'}>
-                                <MessageCircle size={15} />
-                              </button>
-                            );
-                          })()}
                           <button
+                            type="button"
+                            disabled={!waUrl}
+                            onClick={() => waUrl && window.open(waUrl, '_blank', 'noopener,noreferrer')}
+                            style={{
+                              background: waUrl ? 'rgba(37,211,102,0.14)' : 'rgba(148,163,184,0.12)',
+                              border: waUrl ? '1px solid rgba(37,211,102,0.32)' : '1px solid transparent',
+                              minHeight: '36px',
+                              borderRadius: '9px',
+                              color: waUrl ? '#25D366' : '#94a3b8',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '0.3rem',
+                              cursor: waUrl ? 'pointer' : 'not-allowed',
+                              opacity: waUrl ? 1 : 0.55,
+                              fontSize: '0.73rem',
+                              fontWeight: 800,
+                              fontFamily: 'inherit',
+                              minWidth: 0,
+                            }}
+                            title={waUrl ? `Contactar por WhatsApp a ${student.name}` : 'Sin teléfono registrado'}>
+                            <MessageCircle size={14} /> WhatsApp
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => setSelectedStudent(student)}
-                            style={{ background: 'none', border: '1px solid var(--panel-border)', height: '34px', paddingInline: '0.8rem', borderRadius: '8px', color: 'var(--panel-text)', fontSize: '0.65rem', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                            style={{ background: 'var(--panel-card)', border: '1px solid var(--panel-border)', minHeight: '36px', borderRadius: '9px', color: 'var(--panel-text)', fontSize: '0.73rem', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap', fontFamily: 'inherit', minWidth: 0 }}>
                             Detalle
                           </button>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                 </div>
               ) : (
                 /* DESKTOP: Full table */
                 <div style={{ borderRadius: '1.25rem', overflow: 'hidden', border: '1px solid var(--panel-border)', background: 'var(--panel-card)' }}>
-                  <div style={{ width: "100%", overflowX: "auto", overflowY: "hidden", WebkitOverflowScrolling: "touch" }}><table style={{ width: '100%', minWidth: '880px', tableLayout: 'fixed', borderCollapse: 'collapse', textAlign: 'left' }}>
+                  <div style={{ width: "100%", overflowX: "auto", overflowY: "hidden", WebkitOverflowScrolling: "touch" }}><table style={{ width: '100%', minWidth: '1040px', tableLayout: 'fixed', borderCollapse: 'collapse', textAlign: 'left' }}>
                     {(() => {
                       const disc = getAcademyDiscipline(publicAcademy?.slug);
                       if (!disc.usesBelts) {
                         return (
                           <colgroup>
-                            <col style={{ width: '28%' }} />
-                            <col style={{ width: '16%' }} />
-                            <col style={{ width: '16%' }} />
-                            <col style={{ width: '10%' }} />
-                            <col style={{ width: '12%' }} />
+                            <col style={{ width: '25%' }} />
                             <col style={{ width: '18%' }} />
+                            <col style={{ width: '15%' }} />
+                            <col style={{ width: '92px' }} />
+                            <col style={{ width: '138px' }} />
+                            <col style={{ width: '268px' }} />
                           </colgroup>
                         );
                       }
                       if (disc.usesIBJJF) {
                         return (
                           <colgroup>
-                            <col style={{ width: '26%' }} />
-                            <col style={{ width: '12%' }} />
-                            <col style={{ width: '18%' }} />
-                            <col style={{ width: '11%' }} />
-                            <col style={{ width: '13%' }} />
-                            <col style={{ width: '20%' }} />
+                            <col style={{ width: '24%' }} />
+                            <col style={{ width: '115px' }} />
+                            <col style={{ width: '16%' }} />
+                            <col style={{ width: '92px' }} />
+                            <col style={{ width: '138px' }} />
+                            <col style={{ width: '268px' }} />
                           </colgroup>
                         );
                       }
                       return (
                         <colgroup>
-                          <col style={{ width: '32%' }} />
-                          <col style={{ width: '16%' }} />
-                          <col style={{ width: '14%' }} />
-                          <col style={{ width: '16%' }} />
-                          <col style={{ width: '22%' }} />
+                          <col style={{ width: '30%' }} />
+                          <col style={{ width: '125px' }} />
+                          <col style={{ width: '100px' }} />
+                          <col style={{ width: '142px' }} />
+                          <col style={{ width: '268px' }} />
                         </colgroup>
                       );
                     })()}
@@ -6040,7 +6061,7 @@ const App: React.FC = () => {
                                 <span style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--text-main)' }}>{student.classesAttended}</span>
                               </div>
                             </td>
-                            <td style={{ padding: '1.15rem 1rem' }}>
+                            <td style={{ padding: '1rem 0.8rem', whiteSpace: 'nowrap' }}>
                               {(() => {
                                 const bs = getStudentBillingStatus(student, INACTIVE_DAYS_THRESHOLD);
                                 if (bs.state === 'PAID') {
@@ -6048,7 +6069,7 @@ const App: React.FC = () => {
                                 }
                                 if (bs.state === 'INACTIVE') {
                                   return (
-                                    <span style={{ display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: 'var(--panel-text)', opacity: 0.8, background: 'var(--panel-surface)', border: '1px solid var(--panel-border)', padding: '0.24rem 0.62rem', borderRadius: '999px', fontWeight: 800, fontSize: '0.68rem' }}>
+                                    <span style={{ display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap', color: 'var(--panel-text)', opacity: 0.85, background: 'var(--panel-surface)', border: '1px solid var(--panel-border)', padding: '0.24rem 0.6rem', borderRadius: '999px', fontWeight: 800, fontSize: '0.67rem' }}>
                                       INACTIVO{bs.daysWithoutPayment ? ` · ${bs.daysWithoutPayment}d` : ''}
                                     </span>
                                   );
@@ -6056,8 +6077,8 @@ const App: React.FC = () => {
                                 return <span style={{ color: 'var(--panel-red-text, #ef4444)', fontWeight: 900, fontSize: '0.74rem', whiteSpace: 'nowrap' }}>PENDIENTE</span>;
                               })()}
                             </td>
-                            <td style={{ padding: '1.15rem 1.25rem', textAlign: 'right' }}>
-                              <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', alignItems: 'center' }}>
+                            <td style={{ padding: '1rem 1rem', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                              <div style={{ display: 'flex', gap: '0.45rem', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'nowrap' }}>
                                 <button onClick={() => {
                                   const todayStr = paymentToday();
                                   const alreadyPaidToday = (student.history || []).some((h: any) => h.date === todayStr);

@@ -212,7 +212,10 @@ export default function NavarreteSite({ academy, apiUrl, onLogin }: AcademySiteP
   const hiddenPlans = new Set(Array.isArray(siteCfg.hiddenPlans) ? siteCfg.hiddenPlans : []);
   const isSectionVisible = (id: string) => !hiddenSections.has(id);
   const showPlanCard = !hiddenPlans.has('Ilimitado');
-  const photo = (key: string, fallback: string) => resolveImg(cfgPhotos[key], apiUrl) || fallback;
+  const photo = (key: string, fallback: string) => {
+    const custom = cfgPhotos[key]?.trim();
+    return custom ? resolveImg(custom, apiUrl) : fallback;
+  };
 
   const activeIgUrl = siteCfg.instagram?.trim() || INSTAGRAM_URL;
   const activeIgHandle = (() => {

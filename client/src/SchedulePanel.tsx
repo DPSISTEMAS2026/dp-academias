@@ -44,6 +44,7 @@ export default function SchedulePanel({
   const [saveHint, setSaveHint] = useState('');
   const [newIds, setNewIds] = useState<string[]>([]);
   const [flash, setFlash] = useState('');
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [tab, setTab] = useState<'inscritos' | 'clases' | 'pieza'>('inscritos');
   const upcomingDays = useMemo(() => getUpcomingDays(new Date(), 7), []);
   const weekStartTs = useMemo(() => getWeekStartTimestamp(new Date()), []);
@@ -142,17 +143,31 @@ export default function SchedulePanel({
     setNewIds((prev) => prev.filter((nid) => nid !== id));
   };
 
+  const addedRows = useMemo(
+    () => draft.filter((row) => newIds.includes(row.id)),
+    [draft, newIds],
+  );
+
   const handleSave = () => {
     if (draft.some((row) => !row.name.trim())) {
-      setSaveHint('Hay una clase sin nombre. Complétala o elimínala.');
+      setSaveHint('Hay una clase sin nombre.');
       return;
     }
     if (conflicts.size > 0) {
-      setSaveHint('Hay clases que se pisan. Ajústalas antes de guardar.');
+      setSaveHint('Hay clases que se pisan.');
       return;
     }
     setSaveHint('');
     setFlash('');
+    if (addedRows.length > 0) {
+      setConfirmOpen(true);
+      return;
+    }
+    onSave(draft);
+  };
+
+  const confirmSave = () => {
+    setConfirmOpen(false);
     onSave(draft);
   };
 
@@ -435,6 +450,35 @@ export default function SchedulePanel({
             <span className="sch-ig-tap">Agrandar</span>
           </button>
         </div>
+        )}
+        {confirmOpen && createPortal(
+          <div className="sch-confirm-backdrop" role="dialog" aria-modal="true" aria-label="Confirmar horario" onClick={() => setConfirmOpen(false)}>
+            <div className="sch-confirm-box" onClick={(e) => e.stopPropagation()}>
+              <h3>Guardar horario</h3>
+              <p>
+                {addedRows.length === 1
+                  ? 'Se agregará 1 clase nueva:'
+                  : `Se agregarán ${addedRows.length} clases nuevas:`}
+              </p>
+              <ul className="sch-confirm-list">
+                {addedRows.map((row) => (
+                  <li key={row.id}>
+                    <strong>{row.name}</strong>
+                    <span>{row.day} · {row.startTime}–{row.endTime}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="sch-confirm-actions">
+                <button type="button" className="sch-btn" onClick={() => setConfirmOpen(false)}>
+                  Cancelar
+                </button>
+                <button type="button" className="sch-btn primary" disabled={saving} onClick={confirmSave}>
+                  Confirmar
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
         )}
         {posterOpen && createPortal(
           <div className="sch-ig-lightbox" role="dialog" aria-label="Horario semanal">

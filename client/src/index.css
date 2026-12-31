@@ -559,6 +559,80 @@
   color: #dfb982 !important;
 }
 
+.dp-admin-dark .dash-slot-group {
+  border-top-color: var(--panel-border) !important;
+}
+
+.dp-admin-dark .dash-roster {
+  background: rgba(255, 255, 255, 0.02) !important;
+}
+
+.dp-admin-dark .dash-roster-item,
+.dp-admin-dark .sch-class-card,
+.dp-admin-dark .sch-day-pill:not(.is-on) {
+  background: linear-gradient(160deg, #212123 0%, #181819 100%) !important;
+  border-color: var(--panel-border) !important;
+  color: #f0efe9 !important;
+}
+
+.dp-admin-dark .sch-class-head,
+.dp-admin-dark .sch-enrolled-row {
+  border-color: var(--panel-border) !important;
+}
+
+.dp-admin-dark .sch-enrolled-row {
+  background: transparent !important;
+  color: #f0efe9 !important;
+}
+
+.dp-admin-dark .sch-enrolled-row:hover,
+.dp-admin-dark .dash-roster-item:hover {
+  background: rgba(255, 255, 255, 0.04) !important;
+}
+
+.dp-admin-dark .sch-day-pill:not(.is-on) span,
+.dp-admin-dark .sch-class-meta span,
+.dp-admin-dark .sch-enrolled-who span,
+.dp-admin-dark .sch-enrolled-none,
+.dp-admin-dark .sch-roster-empty,
+.dp-admin-dark .dash-roster-empty {
+  color: #9c9b97 !important;
+}
+
+.dp-admin-dark .dash-slot-cap,
+.dp-admin-dark .sch-cap-badge {
+  background: rgba(255, 255, 255, 0.07) !important;
+  color: #a9a8a3 !important;
+}
+
+.dp-admin-dark .dash-slot-cap.is-some,
+.dp-admin-dark .sch-cap-badge.is-some {
+  background: rgba(58, 168, 124, 0.14) !important;
+  color: #82cfa9 !important;
+}
+
+.dp-admin-dark .dash-slot-cap.is-full,
+.dp-admin-dark .sch-cap-badge.is-full {
+  background: rgba(186, 56, 56, 0.16) !important;
+  color: #dc6c6c !important;
+}
+
+.dp-admin-dark .dash-roster-item em:not(.ok),
+.dp-admin-dark .sch-enrolled-row em:not(.ok) {
+  color: #d45a5a !important;
+}
+
+.dp-admin-dark .dash-roster-item em.ok,
+.dp-admin-dark .sch-enrolled-row em.ok {
+  color: #82cfa9 !important;
+}
+
+.dp-admin-dark.dp-red-accent .sch-day-pill.is-on {
+  background: linear-gradient(180deg, #a63438 0%, #8b282c 100%) !important;
+  border-color: transparent !important;
+  color: #f3f2ee !important;
+}
+
 .dp-admin-dark .lb-mini-btn.danger,
 .dp-admin-dark .ev-btn.danger {
   background: rgba(186, 56, 56, 0.13) !important;

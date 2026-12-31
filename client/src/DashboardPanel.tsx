@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Award, Cake, Calendar, Clock, CreditCard, Users } from 'lucide-react';
+import { Award, Cake, Calendar, ChevronDown, Clock, CreditCard, Users } from 'lucide-react';
 import type { Belt, ClassSlot, Student } from './types';
 import { chileWeekday } from './data/attendance';
+import { formatLocalYmd, getEnrolledStudentsForSlot, getWeekStartTimestamp } from './data/bookingWindow';
 import { getBillingStartDateIso, getStudentBillingStatus, INACTIVE_DAYS_THRESHOLD } from './data/studentStatus';
 import { getAcademyDiscipline } from './data/academyDiscipline';
 import { BELT_LABELS, beltOrderForAcademy } from './data/grades';
@@ -183,6 +184,9 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
   }, [students]);
 
   const [tab, setTab] = useState<'hoy' | 'pagos' | 'academia'>('hoy');
+  const [openSlotId, setOpenSlotId] = useState<string | null>(null);
+  const todayYmd = useMemo(() => formatLocalYmd(new Date()), []);
+  const weekStartTs = useMemo(() => getWeekStartTimestamp(new Date()), []);
   void studentSoftCap;
   void academyStudentCount;
 
@@ -267,16 +271,61 @@ export default function DashboardPanel({ students, slots, activeSedeId, academyS
         />
         {tab === 'hoy' && (
           <div>
-            {todaySlots.length === 0 && <div className="dash-empty">No hay clases programadas para hoy.</div>}
-            {todaySlots.slice(0, 8).map((slot) => (
-              <div key={slot.id} className="dash-row static">
-                <div className="dash-time"><Clock size={14} /> {slot.startTime}</div>
-                <div className="dash-who">
-                  <strong>{slot.name}</strong>
-                  <span>{slot.teacher}{slot.capacity ? ` · ${slot.capacity} cupos` : ''}</span>
+            {todaySlots.length === 0 && <div className="dash-empty">Sin clases hoy.</div>}
+            {todaySlots.slice(0, 12).map((slot) => {
+              const enrolled = getEnrolledStudentsForSlot(students, slot, todayYmd, weekStartTs);
+              const isOpen = openSlotId === slot.id;
+              const isFull = Boolean(slot.capacity && enrolled.length >= slot.capacity);
+              return (
+                <div key={slot.id} className="dash-slot-group">
+                  <button
+                    type="button"
+                    className={`dash-row dash-slot-btn${isOpen ? ' is-open' : ''}`}
+                    onClick={() => setOpenSlotId(isOpen ? null : slot.id)}
+                  >
+                    <div className="dash-time"><Clock size={14} /> {slot.startTime}</div>
+                    <div className="dash-who">
+                      <strong>{slot.name}</strong>
+                      <span>{slot.teacher}</span>
+                    </div>
+                    <span className={`dash-slot-cap${isFull ? ' is-full' : enrolled.length > 0 ? ' is-some' : ''}`}>
+                      <Users size={12} /> {enrolled.length}{slot.capacity ? `/${slot.capacity}` : ''}
+                    </span>
+                    <ChevronDown size={15} className={`dash-slot-chev${isOpen ? ' is-open' : ''}`} />
+                  </button>
+                  {isOpen && (
+                    <div className="dash-roster">
+                      {enrolled.length === 0 ? (
+                        <div className="dash-roster-empty">Sin inscritos.</div>
+                      ) : (
+                        enrolled.map((st) => {
+                          const paidOk = getStudentBillingStatus(st, INACTIVE_DAYS_THRESHOLD).state === 'PAID';
+                          return (
+                            <button
+                              key={st.id}
+                              type="button"
+                              className="dash-roster-item"
+                              onClick={() => onOpenStudent(st)}
+                            >
+                              <div className="dash-ava"><img src={avatarSrc(st.avatar)} alt="" /></div>
+                              <div className="dash-who">
+                                <strong>{st.name}</strong>
+                                <span>
+                                  {discipline.usesBelts
+                                    ? (BELT_LABELS[st.belt] || BELTS.find((b) => b.id === st.belt)?.label || st.belt)
+                                    : (st.plan || 'Alumno')}
+                                </span>
+                              </div>
+                              <em className={paidOk ? 'ok' : ''}>{paidOk ? 'Al día' : 'Pendiente'}</em>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
             <div className="dp-body">
               <button type="button" className="dash-link" onClick={() => onGo('schedule')}>Ver horarios</button>
             </div>

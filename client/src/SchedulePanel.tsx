@@ -1,11 +1,14 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, Save, Trash2, X } from 'lucide-react';
-import type { ClassAudience, ClassSlot } from './types';
+import { Clock, Plus, Save, Trash2, Users, X } from 'lucide-react';
+import type { ClassAudience, ClassSlot, Student } from './types';
 import { CLASS_NAMES, DAYS, TEACHERS, defaultCapacity, findConflicts, isOpenMat, nextFreeSlot } from './data/schedule';
 import { getAcademyDiscipline } from './data/academyDiscipline';
+import { getEnrolledStudentsForSlot, getUpcomingDays, getWeekStartTimestamp } from './data/bookingWindow';
+import { getStudentBillingStatus, INACTIVE_DAYS_THRESHOLD } from './data/studentStatus';
+import { BELT_LABELS } from './data/grades';
 import { DEMO_LOCK, DEMO_MSG } from './demo';
-import { BRAND } from './brand';
+import { avatarSrc, BRAND } from './brand';
 import PanelTabs from './PanelTabs';
 import './SchedulePanel.css';
 import './panel-shell.css';
@@ -19,16 +22,32 @@ type Props = {
   academyName?: string;
   academyLogo?: string;
   academySlug?: string;
+  students?: Student[];
+  onOpenStudent?: (student: Student) => void;
 };
 
-export default function SchedulePanel({ slots, sedes, activeSedeId, saving, onSave, academyName, academyLogo, academySlug }: Props) {
+export default function SchedulePanel({
+  slots,
+  sedes,
+  activeSedeId,
+  saving,
+  onSave,
+  academyName,
+  academyLogo,
+  academySlug,
+  students = [],
+  onOpenStudent,
+}: Props) {
   const discipline = getAcademyDiscipline(academySlug);
   const isBoxing = discipline.kind === 'boxing';
   const [draft, setDraft] = useState<ClassSlot[]>(slots);
   const [saveHint, setSaveHint] = useState('');
   const [newIds, setNewIds] = useState<string[]>([]);
   const [flash, setFlash] = useState('');
-  const [tab, setTab] = useState<'clases' | 'pieza'>('clases');
+  const [tab, setTab] = useState<'inscritos' | 'clases' | 'pieza'>('inscritos');
+  const upcomingDays = useMemo(() => getUpcomingDays(new Date(), 7), []);
+  const weekStartTs = useMemo(() => getWeekStartTimestamp(new Date()), []);
+  const [selectedYmd, setSelectedYmd] = useState(() => upcomingDays[0]?.ymd || '');
   const [posterOpen, setPosterOpen] = useState(false);
   const [compactPoster, setCompactPoster] = useState(
     () => typeof window !== 'undefined' && window.innerWidth < 860,
@@ -143,37 +162,153 @@ export default function SchedulePanel({ slots, sedes, activeSedeId, saving, onSa
     return uniq.sort();
   }, [draft]);
 
+  const scopedSlots = useMemo(() => {
+    if (!activeSedeId) return slots;
+    return slots.filter((s) => Number(s.sedeId) === Number(activeSedeId));
+  }, [slots, activeSedeId]);
+
+  const dayRosters = useMemo(() => {
+    return upcomingDays.map((dayOpt) => {
+      const dayClasses = scopedSlots
+        .filter((s) => s.day === dayOpt.weekday)
+        .sort((a, b) => String(a.startTime).localeCompare(String(b.startTime)))
+        .map((slot) => ({
+          slot,
+          enrolled: getEnrolledStudentsForSlot(students, slot, dayOpt.ymd, weekStartTs),
+        }));
+      const totalEnrolled = dayClasses.reduce((sum, item) => sum + item.enrolled.length, 0);
+      return { day: dayOpt, classes: dayClasses, totalEnrolled };
+    });
+  }, [upcomingDays, scopedSlots, students, weekStartTs]);
+
+  const activeDayRoster = dayRosters.find((d) => d.day.ymd === selectedYmd) || dayRosters[0];
+
   return (
     <div className="sch-wrap">
       <section className="sch-card">
         <header className="sch-head">
           <div>
-            <div className="sch-kicker">Panel administrativo</div>
-            <h2>Gestión de horarios</h2>
-            <p className="sch-count">{draft.length} clase{draft.length === 1 ? '' : 's'} en la grilla</p>
+            <div className="sch-kicker">Horarios</div>
+            <h2>{tab === 'inscritos' ? 'Inscritos' : tab === 'clases' ? 'Clases' : 'Historia'}</h2>
+            <p className="sch-count">
+              {tab === 'inscritos' && activeDayRoster
+                ? `${activeDayRoster.day.weekday} ${activeDayRoster.day.shortDate} · ${activeDayRoster.totalEnrolled} inscrito${activeDayRoster.totalEnrolled === 1 ? '' : 's'}`
+                : `${draft.length} clase${draft.length === 1 ? '' : 's'}`}
+            </p>
           </div>
-          <div className="sch-actions">
-            <button type="button" className="sch-btn" onClick={addRow}>
-              <Plus size={15} /> Nueva clase
-            </button>
-            <button type="button" className="sch-btn primary" disabled={saving} onClick={handleSave}>
-              <Save size={15} /> Guardar horario
-            </button>
-          </div>
+          {tab === 'clases' && (
+            <div className="sch-actions">
+              <button type="button" className="sch-btn" onClick={addRow}>
+                <Plus size={15} /> Nueva clase
+              </button>
+              <button type="button" className="sch-btn primary" disabled={saving} onClick={handleSave}>
+                <Save size={15} /> Guardar horario
+              </button>
+            </div>
+          )}
         </header>
-        {flash && <div className="sch-flash">{flash}</div>}
-        {conflicts.size > 0 && (
+        {flash && tab === 'clases' && <div className="sch-flash">{flash}</div>}
+        {conflicts.size > 0 && tab === 'clases' && (
           <div className="sch-banner">
             {conflicts.size} clase{conflicts.size === 1 ? '' : 's'} se pisan (misma sede o mismo profesor). No se puede guardar así.
           </div>
         )}
-        {saveHint && <div className="sch-banner">{saveHint}</div>}
+        {saveHint && tab === 'clases' && <div className="sch-banner">{saveHint}</div>}
         <PanelTabs
           name="horarios"
           value={tab}
           onChange={(id) => setTab(id as typeof tab)}
-          items={[{ id: 'clases', label: 'Clases' }, { id: 'pieza', label: 'Historia' }]}
+          items={[
+            { id: 'inscritos', label: 'Inscritos' },
+            { id: 'clases', label: 'Clases' },
+            { id: 'pieza', label: 'Historia' },
+          ]}
         />
+        {tab === 'inscritos' && activeDayRoster && (
+          <div className="sch-roster-wrap">
+            <div className="sch-day-strip" role="tablist" aria-label="Días">
+              {dayRosters.map(({ day, classes, totalEnrolled }) => {
+                const isOn = day.ymd === activeDayRoster.day.ymd;
+                return (
+                  <button
+                    key={day.ymd}
+                    type="button"
+                    role="tab"
+                    aria-selected={isOn}
+                    className={`sch-day-pill${isOn ? ' is-on' : ''}${classes.length === 0 ? ' is-empty' : ''}`}
+                    onClick={() => setSelectedYmd(day.ymd)}
+                  >
+                    <strong>{day.isToday ? 'Hoy' : day.isTomorrow ? 'Mañana' : day.shortDay}</strong>
+                    <span>{day.shortDate}</span>
+                    {totalEnrolled > 0 && <em>{totalEnrolled}</em>}
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeDayRoster.classes.length === 0 ? (
+              <div className="sch-roster-empty">Sin clases este día.</div>
+            ) : (
+              <div className="sch-roster-list">
+                {activeDayRoster.classes.map(({ slot, enrolled }) => {
+                  const isFull = Boolean(slot.capacity && enrolled.length >= slot.capacity);
+                  return (
+                    <article key={slot.id} className="sch-class-card">
+                      <div className="sch-class-head">
+                        <div className="sch-class-time">
+                          <Clock size={13} />
+                          <div>
+                            <b>{slot.startTime}</b>
+                            {slot.endTime && <small>{slot.endTime}</small>}
+                          </div>
+                        </div>
+                        <div className="sch-class-meta">
+                          <strong>{slot.name}</strong>
+                          <span>{slot.teacher}</span>
+                        </div>
+                        <span className={`sch-cap-badge${isFull ? ' is-full' : enrolled.length > 0 ? ' is-some' : ''}`}>
+                          <Users size={12} /> {enrolled.length}{slot.capacity ? `/${slot.capacity}` : ''}
+                        </span>
+                      </div>
+
+                      {enrolled.length === 0 ? (
+                        <div className="sch-enrolled-none">Sin inscritos.</div>
+                      ) : (
+                        <div className="sch-enrolled-list">
+                          {enrolled.map((st, idx) => {
+                            const paidOk = getStudentBillingStatus(st, INACTIVE_DAYS_THRESHOLD).state === 'PAID';
+                            return (
+                              <button
+                                key={st.id}
+                                type="button"
+                                className="sch-enrolled-row"
+                                onClick={() => onOpenStudent?.(st)}
+                              >
+                                <span className="sch-enrolled-num">{idx + 1}</span>
+                                <div className="sch-enrolled-ava">
+                                  <img src={avatarSrc(st.avatar)} alt="" />
+                                </div>
+                                <div className="sch-enrolled-who">
+                                  <strong>{st.name}</strong>
+                                  <span>
+                                    {discipline.usesBelts
+                                      ? (BELT_LABELS[st.belt] || st.belt)
+                                      : (st.plan || 'Alumno')}
+                                  </span>
+                                </div>
+                                <em className={paidOk ? 'ok' : ''}>{paidOk ? 'Al día' : 'Pendiente'}</em>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
         {tab === 'clases' && (
         <div className="sch-table-wrap">
           <table className="sch-table">
@@ -199,7 +334,7 @@ export default function SchedulePanel({ slots, sedes, activeSedeId, saving, onSa
               </tr>
               {draft.length === 0 && (
                 <tr>
-                  <td colSpan={8}>Todavía no hay clases. Usa el botón de arriba.</td>
+                  <td colSpan={8}>Sin clases.</td>
                 </tr>
               )}
               {draft.map((row) => {

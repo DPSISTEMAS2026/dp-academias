@@ -154,6 +154,83 @@
   font-weight: 800;
 }
 
+.dash-slot-group {
+  border-top: 1px solid rgba(22, 22, 22, 0.06);
+}
+.dash-slot-group > .dash-row {
+  border-top: none;
+}
+
+.dash-slot-cap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.24rem 0.58rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: rgba(22, 22, 22, 0.06);
+  color: #64748b;
+  flex-shrink: 0;
+}
+.dash-slot-cap.is-some {
+  background: var(--logo-green-soft, rgba(0, 105, 112, 0.12));
+  color: var(--logo-green, #006970);
+}
+.dash-slot-cap.is-full {
+  background: rgba(185, 28, 28, 0.12);
+  color: #b91c1c;
+}
+
+.dash-slot-chev {
+  color: #94a3b8;
+  flex-shrink: 0;
+  transition: transform 0.18s ease;
+}
+.dash-slot-chev.is-open {
+  transform: rotate(180deg);
+}
+
+.dash-roster {
+  background: rgba(22, 22, 22, 0.025);
+  padding: 0.35rem 1.2rem 0.7rem 2.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.dash-roster-empty {
+  padding: 0.45rem 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.dash-roster-item {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  text-align: left;
+  border: 1px solid rgba(22, 22, 22, 0.07);
+  border-radius: 12px;
+  background: #fff;
+  padding: 0.55rem 0.75rem;
+  cursor: pointer;
+  color: inherit;
+}
+
+.dash-roster-item em {
+  font-style: normal;
+  font-size: 0.66rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: #b91c1c;
+}
+.dash-roster-item em.ok {
+  color: var(--logo-green, #006970);
+}
+
 .dash-time {
   display: flex;
   align-items: center;
@@ -221,4 +298,9 @@
   .dash-kpis { gap: 0.55rem; }
   .dash-kpi { padding: 0.8rem 0.85rem; }
   .dash-link { font-size: 0.68rem; }
+  .dash-row.dash-slot-btn { gap: 0.5rem; padding: 0.72rem 0.85rem; }
+  .dash-row.dash-slot-btn .dash-time { min-width: 54px; font-size: 0.74rem; }
+  .dash-roster { padding: 0.4rem 0.8rem 0.65rem; }
+  .dash-roster-item { padding: 0.52rem 0.68rem; gap: 0.55rem; }
+  .dash-roster-item em { flex-shrink: 0; white-space: nowrap; }
 }

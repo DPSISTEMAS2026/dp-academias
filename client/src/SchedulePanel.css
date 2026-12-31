@@ -1,4 +1,4 @@
-﻿.sch-wrap {
+.sch-wrap {
   display: flex;
   flex-direction: column;
   gap: 1.4rem;
@@ -437,6 +437,315 @@
   margin: 0.85rem 0 0;
   font-size: 0.78rem;
   color: #6b6b6b;
+}
+
+.sch-roster-wrap {
+  padding: 1rem 1.25rem 1.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.sch-day-strip {
+  display: flex;
+  gap: 0.45rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 0.4rem 0.4rem 0.25rem 0;
+}
+.sch-day-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.sch-day-pill {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.12rem;
+  min-width: 78px;
+  padding: 0.55rem 0.7rem;
+  border-radius: 12px;
+  border: 1px solid rgba(22, 22, 22, 0.12);
+  background: #fafaf8;
+  color: #161616;
+  cursor: pointer;
+  font-family: inherit;
+  flex-shrink: 0;
+}
+
+.sch-day-pill.is-empty {
+  opacity: 0.6;
+}
+
+.sch-day-pill strong {
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: capitalize;
+}
+
+.sch-day-pill span {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.sch-day-pill em {
+  font-style: normal;
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--logo-green, #006970);
+  color: #fff;
+  font-size: 0.66rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sch-day-pill.is-on {
+  background: var(--logo-green, #006970);
+  border-color: var(--logo-green, #006970);
+  color: #fff;
+  opacity: 1;
+}
+
+.sch-day-pill.is-on span {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.sch-day-pill.is-on em {
+  background: #161616;
+  color: #fff;
+}
+
+.sch-roster-empty {
+  padding: 1.4rem 0.4rem;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.sch-roster-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.sch-class-card {
+  border: 1px solid rgba(22, 22, 22, 0.09);
+  border-radius: 16px;
+  background: #fafaf8;
+  overflow: hidden;
+}
+
+.sch-class-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.8rem 0.95rem;
+  border-bottom: 1px solid rgba(22, 22, 22, 0.06);
+  flex-wrap: nowrap;
+}
+
+.sch-class-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--logo-green, #006970);
+  min-width: 68px;
+  flex-shrink: 0;
+}
+
+.sch-class-time > div {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.sch-class-time b {
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+
+.sch-class-time small {
+  font-size: 0.66rem;
+  font-weight: 600;
+  opacity: 0.65;
+}
+
+.sch-class-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.sch-class-meta strong {
+  display: block;
+  font-size: 0.92rem;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sch-class-meta span {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sch-cap-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.26rem 0.58rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: rgba(22, 22, 22, 0.06);
+  color: #64748b;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.sch-cap-badge.is-some {
+  background: var(--logo-green-soft, rgba(0, 105, 112, 0.12));
+  color: var(--logo-green, #006970);
+}
+
+.sch-cap-badge.is-full {
+  background: rgba(185, 28, 28, 0.12);
+  color: #b91c1c;
+}
+
+.sch-enrolled-none {
+  padding: 0.75rem 1rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.sch-enrolled-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.sch-enrolled-row {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  text-align: left;
+  border: none;
+  border-top: 1px solid rgba(22, 22, 22, 0.05);
+  background: #fff;
+  padding: 0.65rem 1rem;
+  cursor: pointer;
+  color: inherit;
+  font-family: inherit;
+}
+
+.sch-enrolled-row:first-child {
+  border-top: none;
+}
+
+.sch-enrolled-num {
+  width: 20px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #94a3b8;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.sch-enrolled-ava {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  overflow: hidden;
+  background: #f1f5f9;
+  flex-shrink: 0;
+}
+
+.sch-enrolled-ava img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 18%;
+  display: block;
+}
+
+.sch-enrolled-who {
+  flex: 1;
+  min-width: 0;
+}
+
+.sch-enrolled-who strong {
+  display: block;
+  font-size: 0.88rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sch-enrolled-who span {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.sch-enrolled-row em {
+  font-style: normal;
+  font-size: 0.66rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: #b91c1c;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.sch-enrolled-row em.ok {
+  color: var(--logo-green, #006970);
+}
+
+@media (max-width: 560px) {
+  .sch-roster-wrap {
+    padding: 0.85rem 0.85rem 1.1rem;
+    gap: 0.8rem;
+  }
+  .sch-day-pill {
+    min-width: 66px;
+    padding: 0.48rem 0.55rem;
+  }
+  .sch-class-head {
+    gap: 0.55rem;
+    padding: 0.72rem 0.8rem;
+  }
+  .sch-class-time {
+    min-width: 58px;
+  }
+  .sch-class-meta strong {
+    font-size: 0.88rem;
+  }
+  .sch-enrolled-row {
+    padding: 0.58rem 0.8rem;
+    gap: 0.52rem;
+  }
+  .sch-enrolled-none {
+    padding: 0.65rem 0.8rem;
+  }
 }
 
 @media (max-width: 700px) {

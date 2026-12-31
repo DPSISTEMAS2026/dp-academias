@@ -6517,6 +6517,8 @@ const App: React.FC = () => {
                 academyName={isTenantAcademy(publicAcademy) ? publicAcademy.name : BRAND.academy}
                 academyLogo={academyLogoSrc(publicAcademy, API_URL)}
                 academySlug={publicAcademy?.slug}
+                students={students}
+                onOpenStudent={setSelectedStudent}
                 onSave={handleSaveSchedule}
               />
             </motion.div>

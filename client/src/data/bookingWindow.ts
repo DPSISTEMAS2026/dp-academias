@@ -203,3 +203,70 @@ export function isUpcomingBooking(
   }
   return Number(sc.timestamp || 0) >= currentWeekStart;
 }
+
+const FULL_DAY_NAMES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+
+export function getWeekStartTimestamp(date: Date = new Date()): number {
+  const d = new Date(date);
+  const dow = d.getDay() || 7;
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - dow + 1);
+  return d.getTime();
+}
+
+export interface UpcomingDayOption {
+  ymd: string;
+  weekday: string;
+  shortDay: string;
+  shortDate: string;
+  isToday: boolean;
+  isTomorrow: boolean;
+}
+
+export function getUpcomingDays(now: Date = new Date(), count = 7): UpcomingDayOption[] {
+  const list: UpcomingDayOption[] = [];
+  for (let i = 0; i < count; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+    list.push({
+      ymd: formatLocalYmd(d),
+      weekday: FULL_DAY_NAMES[d.getDay()],
+      shortDay: SHORT_DAY_NAMES[d.getDay()],
+      shortDate: `${d.getDate()} ${SHORT_MONTH_NAMES[d.getMonth()]}`,
+      isToday: i === 0,
+      isTomorrow: i === 1,
+    });
+  }
+  return list;
+}
+
+export function getEnrolledStudentsForSlot<
+  TStudent extends {
+    id: string;
+    name: string;
+    sedeId?: number;
+    sede_id?: number;
+    scheduledClasses?: { day?: string; time?: string; name?: string; timestamp?: number; classDate?: string }[];
+  }
+>(
+  students: TStudent[],
+  slot: { day: string; startTime: string; name?: string; sedeId?: number | null },
+  targetYmd: string,
+  currentWeekStart: number
+): TStudent[] {
+  const slotDayNorm = normalizeDayName(slot.day);
+  const slotTime = String(slot.startTime || '').trim();
+  return students
+    .filter((st) => {
+      const stSede = st.sedeId ?? st.sede_id;
+      if (slot.sedeId && stSede && Number(stSede) !== Number(slot.sedeId)) return false;
+      return (st.scheduledClasses || []).some((sc) => {
+        if (normalizeDayName(sc.day || '') !== slotDayNorm) return false;
+        if (String(sc.time || '').trim() !== slotTime) return false;
+        if (sc.classDate && targetYmd) {
+          return sc.classDate === targetYmd;
+        }
+        return Number(sc.timestamp || 0) >= currentWeekStart;
+      });
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+}

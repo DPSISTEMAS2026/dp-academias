@@ -1,21 +1,25 @@
 # Estado Actual — DP Academias
 
-> **Última actualización:** 30 de diciembre de 2026  
-> **Rama en producción (`origin/main`):** `0a2c7b1`  
+> **Última actualización:** 2 de enero de 2027  
+> **Rama en producción (`origin/main`):** `630618a`  
 > **Cómo usar este archivo:** Al abrir un chat nuevo sobre una tarea en curso, pídele al agente que lea este archivo. Antes de cerrar un chat largo, pídele que lo actualice con lo hecho y lo pendiente.
 
 ---
 
-## 1. En Producción (desplegado y verificado — commit `0a2c7b1`)
+## 1. En Producción (desplegado y verificado — commit `630618a`)
 
-- **Backend API (`https://dp-academias.onrender.com`, servicio `srv-da2isl8n74is7383g8k0`):** LIVE en `0a2c7b1`.
-- **Hub Frontend (`https://academias.dpsistemas.cl`, Netlify `dpacademias`):** LIVE en `0a2c7b1` (auto-deploy Git `main`).
-- **Sitios custom de academias en Netlify (todos enlazados a GitHub `DPSISTEMAS2026/dp-academias` rama `main`, LIVE en `0a2c7b1`, con `VITE_API_URL=https://dp-academias.onrender.com`):**
-  - `escueladeboxeolaserena.cl` (`escueladeboxeolaserena`, Netlify DNS `p03`, NS guardados en NIC Chile)
-  - `kodomosensei.cl` (`kodomosensei`, Netlify DNS `p02`, NS guardados en NIC Chile)
-  - `boxingclubnavarrete.cl` (`boxingclubnavarrete`, Netlify DNS `p09`, NS guardados en NIC Chile, `academias.custom_domain` actualizado en Supabase)
+- **Backend API (`https://dp-academias.onrender.com`, servicio `srv-da2isl8n74is7383g8k0`):** LIVE en `630618a`.
+- **Hub Frontend (`https://academias.dpsistemas.cl`, Netlify `dpacademias`):** LIVE en `630618a` (`assets/index--SVtwyie.js`, auto-deploy Git `main`).
+- **Todos los sitios custom en Netlify (6/6 enlazados a GitHub `DPSISTEMAS2026/dp-academias` rama `main`, LIVE en `630618a` con `VITE_API_URL=https://dp-academias.onrender.com`):**
+  - `escueladeboxeolaserena.cl`, `kodomosensei.cl`, `boxingclubnavarrete.cl`, `ranasjiujitsu.cl` *(re-enlazado desde `DOJO-DEMO` + `VITE_API_URL` agregado el 2 ene 2027)* y `northsidefightclub.cl` *(enlazado a GitHub el 2 ene 2027)*.
 - **Infraestructura:**
-  - **WhatsApp Cloud API (Meta · listo para enchufar chip prepago):** tabla `whatsapp_reminder_logs` creada en Supabase (candado único `(academia_id, student_id, cycle_key)` = máx. 1 mensaje por alumno por ciclo), cron diario `09:30 Chile` en `server/index.js` con plantilla `UTILITY` `dp_recordatorio_mensualidad` (6 variables: nombre, academia, plan, monto, vencimiento, link al portal/app), control + prueba + historial en `PaymentsPanel.tsx`, y guía paso a paso en `docs/whatsapp-meta-setup.md`. Solo falta conectar el chip prepago en Meta Developers y cargar `WHATSAPP_API_TOKEN` + `WHATSAPP_PHONE_NUMBER_ID` en Render.
+  - **WhatsApp Cloud API (Meta · ACTIVO EN PRODUCCIÓN):** número `+56 9 6319 6978` (`DP Academias`, WABA `1563787082323358`, límite `2000/24h`). Plantilla `dp_recordatorio_mensualidad` (`es`, `UTILITY`) **Activa**; 2.ª plantilla `dp_mensualidad_vencida` (`ID 1713219980171999`, `es`, `UTILITY`) enviada a revisión (backend hace fallback automático a `dp_recordatorio_mensualidad` mientras aprueba).
+    - **Motor multi-academia blindado (`server/index.js`):** cron automático diario `09:30 Chile` en las 6 academias DP (`3, 4, 5, 7, 8, 9`, ciclo `30_days_from_first_payment`), excluyendo por código `dpdemo (1)`, `allianceprovidencia (6)`, admins, `@dpsistemas.cl`, `DP Soporte`, profesores, becados, inactivos y cuentas sin 1.º pago. Envía hasta 2 avisos por ciclo (`:pre3` a 1–3 días de vencer y `:overdue` al vencer solo si sigue impago), con formateo humano de planes y link determinista desde BD.
+    - **Control de costos centralizado:** eliminados todos los botones manuales de envío/prueba en perfiles admin de academias (`PaymentsPanel.tsx` + candado `403` en backend); control manual y monitoreo de costos/envíos restringido exclusivamente a **`/interno` → pestaña `WhatsApp`** (`InternalClicks.tsx`).
+    - **Prueba real en vivo:** perfil temporal `ranas_prueba_wa_diego` (`+56965524190`, vence `05 ene 2027`) creado en Ranas Jiu-Jitsu para verificar llegada del cron mañana 3 ene 09:30 y vencimiento el 5 ene (borrar tras confirmar).
+  - **Portal Alumno — Pagos adelantados (1–3 meses), Historial y Suscripción PAT (`App.tsx`, `PaymentsPanel.tsx`, `server/index.js`):**
+    - Nueva tarjeta **`Pagos y Suscripción`** en la pestaña **`Perfil`** del alumno (vigencia exacta, meses cubiertos, botones directos, gestión Pausar/Reactivar/Cancelar PAT e historial completo).
+    - Tarjeta `Mensualidad` cliqueable incluso estando al día; modal minimalista con selector **1 / 2 / 3 meses** (extiende `validUntil` sin perder días pagados) y pestaña **Pago automático (PAT)** (habilitado multi-academia vía `patEnabled`, enviando `start_date = validUntil` cuando ya está al día para evitar cobro doble).
   - **Supabase Free (`ydbefwfqkimznydpybss`):** ~13 MB / 500 MB, 100% cache hit. *Plan:* subir a Supabase Pro (\$25/mes) cuando cierre Alliance Providencia (backups diarios y PITR).
   - **Render Starter (`dp-academias-api`):** <0.5% CPU, ~91–126 MB / 512 MB RAM.
   - **Cloudflare R2:** ~2.32 MB usados de techo duro 8 GB gratis (`POST /api/media/upload-video` con streaming a archivo temporal y tope de 50 MB por video / 500 MB por academia).

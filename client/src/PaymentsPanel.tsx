@@ -157,8 +157,8 @@ export default function PaymentsPanel({
   const [subscriptions, setSubscriptions] = useState<MpSubscriptionRow[]>([]);
   const [subsLoading, setSubsLoading] = useState(false);
   const [subStudentId, setSubStudentId] = useState('');
-  const [subAmount, setSubAmount] = useState<number>(40000);
-  const [subPlanLabel, setSubPlanLabel] = useState('Plan Mensual');
+  const [subAmount, setSubAmount] = useState<number>(0);
+  const [subPlanLabel, setSubPlanLabel] = useState('Mensualidad');
   const [subBusyId, setSubBusyId] = useState<string | null>(null);
   const [subNotice, setSubNotice] = useState('');
   const [subError, setSubError] = useState('');
@@ -237,8 +237,8 @@ export default function PaymentsPanel({
     setSubError('');
     const st = students.find((x) => String(x.id) === String(sid));
     if (st) {
-      setSubPlanLabel(st.plan || 'Plan Mensual Full');
-      setSubAmount(Number(st.monthlyFee || 0) || 42000);
+      setSubPlanLabel(st.plan || 'Mensualidad');
+      setSubAmount(Number(st.monthlyFee || 0));
     }
   };
 
@@ -246,6 +246,11 @@ export default function PaymentsPanel({
     if (!apiUrl || !subStudentId || subBusyId) return;
     const st = students.find((x) => String(x.id) === String(subStudentId));
     if (!st) return;
+    const resolvedAmount = Number(subAmount || st.monthlyFee || 0);
+    if (resolvedAmount < 1000) {
+      setSubError('El monto mensual debe ser mayor a $1.000 para activar suscripción.');
+      return;
+    }
     setSubBusyId('create');
     setSubError('');
     setSubNotice('');
@@ -256,8 +261,8 @@ export default function PaymentsPanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           studentId: st.id,
-          planLabel: subPlanLabel || st.plan || 'Plan Mensual Full',
-          amount: Number(subAmount || st.monthlyFee || 42000),
+          planLabel: subPlanLabel || st.plan || 'Mensualidad',
+          amount: resolvedAmount,
           payerEmail: st.email || undefined,
           sedeId: sedeId || undefined,
           withSurcharge: mpPassFee,

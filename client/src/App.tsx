@@ -1711,7 +1711,7 @@ const App: React.FC = () => {
     try {
       const amount = studentsToPay.reduce((acc: number, s: Student) => {
         const pp = !s.isPaid ? s.ficha?.pendingPromo : null;
-        const unit = pp && Number(pp.totalCharge) > 0 ? Number(pp.totalCharge) : (s.monthlyFee || 40000);
+        const unit = pp && Number(pp.totalCharge) > 0 ? Number(pp.totalCharge) : Number(s.monthlyFee || 0);
         return acc + (pp ? unit : unit * cleanMonths);
       }, 0);
       if (amount <= 0) {
@@ -1733,7 +1733,7 @@ const App: React.FC = () => {
             id: s.id,
             name: s.name,
             email: s.email || "test_user_123@testuser.com",
-            monthlyFee: s.monthlyFee || 40000,
+            monthlyFee: Number(s.monthlyFee || 0),
             sedeId: s.sedeId || s.sede_id
           })) : undefined,
           amount,
@@ -1837,6 +1837,12 @@ const App: React.FC = () => {
   };
 
   const openPaymentModal = (target: Student | Student[], initialTab: 'single' | 'auto' = 'single') => {
+    const arr = Array.isArray(target) ? target : [target];
+    const hasCharge = arr.some((s) => {
+      const pp = !s.isPaid ? s.ficha?.pendingPromo : null;
+      return (pp && Number(pp.totalCharge) > 0) || Number(s.monthlyFee || 0) > 0;
+    });
+    if (!hasCharge) return;
     setPaymentMonths(1);
     setPaymentModalTab(initialTab);
     setPaymentModalTarget(target);
@@ -2481,7 +2487,25 @@ const App: React.FC = () => {
         }
         setStudents([...students, savedStudent]);
         if (typeof capWarning?.count === 'number') setAcademyStudentCount(capWarning.count);
-        setNewStudentData({ name: '', email: '', phone: '', birthDate: '', documentId: '', belt: 'WHITE' as Belt, plan: isNsAdd ? 'BJJ' : '3', monthlyFee: 40000, discountCategory: '', discountPercentage: 0, promoId: '', sedeId: '', chargeEnrollment: false, billingStartDate: '' });
+        const defaultAfterPlan = publicAcademy?.slug === 'escueladeboxeolaserena'
+          ? 'Plan Mensual Full'
+          : publicAcademy?.slug === 'boxingclubnavarrete'
+            ? 'Boxeo'
+            : publicAcademy?.slug === 'kodomosensei'
+              ? '2'
+              : isNsAdd
+                ? 'BJJ'
+                : '3';
+        const defaultAfterFee = publicAcademy?.slug === 'escueladeboxeolaserena'
+          ? (fees.adults['Plan Mensual Full'] || 42000)
+          : publicAcademy?.slug === 'boxingclubnavarrete'
+            ? (fees.adults['Boxeo'] || 15000)
+            : publicAcademy?.slug === 'kodomosensei'
+              ? (fees.adults['2'] || 35000)
+              : isNsAdd
+                ? (fees.adults['BJJ'] || 40000)
+                : (fees.adults['3'] || 40000);
+        setNewStudentData({ name: '', email: '', phone: '', birthDate: '', documentId: '', belt: 'WHITE' as Belt, plan: defaultAfterPlan, monthlyFee: defaultAfterFee, discountCategory: '', discountPercentage: 0, promoId: '', sedeId: '', chargeEnrollment: false, billingStartDate: '' });
         setShowNewStudentExtras(false);
         setIsAddingStudent(false);
         if (existingStudentSameEmail) {
@@ -3964,7 +3988,7 @@ const App: React.FC = () => {
                             Tienes {familyUnpaid.length} mensualidades pendientes en tu grupo familiar.
                           </div>
                           <div style={{ fontSize: '1.3rem', fontWeight: 900, color: 'var(--panel-text)' }}>
-                            Total: {formatCLP(familyUnpaid.reduce((acc, s) => acc + (s.monthlyFee || 40000), 0))}
+                            Total: {formatCLP(familyUnpaid.reduce((acc, s) => acc + Number(s.monthlyFee || 0), 0))}
                           </div>
                           <div style={{ fontSize: '0.65rem', color: 'var(--logo-green)', fontWeight: 800, textTransform: 'uppercase', marginTop: '0.5rem', letterSpacing: '0.1em' }}>Toca aquí para pagar todo junto</div>
                         </motion.div>
@@ -3992,7 +4016,7 @@ const App: React.FC = () => {
                                   </div>
                                   <div>
                                     <div style={{ fontSize: '0.8rem', fontWeight: 900, color: 'var(--panel-text)' }}>{member.name}</div>
-                                    <div style={{ fontSize: '0.65rem', color: 'var(--panel-muted)' }}>{formatCLP(member.monthlyFee || 40000)} / mes</div>
+                                    <div style={{ fontSize: '0.65rem', color: 'var(--panel-muted)' }}>{formatCLP(Number(member.monthlyFee || 0))} / mes</div>
                                   </div>
                                 </div>
                                 <div style={{ textAlign: 'right' }}>
@@ -4021,17 +4045,21 @@ const App: React.FC = () => {
                             const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(iso);
                             return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString('es-CL', { day: '2-digit', month: 'short', year: 'numeric' });
                           };
+                          const hasBillableFee = Boolean((pp && Number(pp.totalCharge) > 0) || Number(currentUser?.monthlyFee || 0) > 0);
                           return (
                             <motion.div 
-                              whileTap={{ scale: 0.96 }}
-                              onClick={() => openPaymentModal(currentUser!)}
+                              whileTap={hasBillableFee ? { scale: 0.96 } : undefined}
+                              onClick={() => {
+                                if (!hasBillableFee) return;
+                                openPaymentModal(currentUser!);
+                              }}
                               style={{ 
                                 background: currentUser?.isPaid || isScheduledFuture ? 'var(--panel-green-bg)' : 'var(--panel-red-bg)', 
                                 border: `1px solid ${currentUser?.isPaid || isScheduledFuture ? 'var(--panel-green-border)' : 'var(--panel-red-border)'}`, 
                                 borderRadius: '1.1rem', 
                                 padding: '1.3rem', 
                                 textAlign: 'center',
-                                cursor: 'pointer',
+                                cursor: hasBillableFee ? 'pointer' : 'default',
                                 position: 'relative'
                               }}>
                               <CreditCard size={22} style={{ color: currentUser?.isPaid || isScheduledFuture ? 'var(--panel-ok-text, var(--logo-green))' : 'var(--panel-red-text, #ef4444)', marginBottom: '0.6rem' }} />
@@ -4060,7 +4088,7 @@ const App: React.FC = () => {
                                       : `Vigente hasta ${fmtShort(vu!)}`}
                                 </div>
                               )}
-                              {!currentUser?.isPaid ? (
+                              {!hasBillableFee ? null : !currentUser?.isPaid ? (
                                 <div style={{ fontSize: '0.55rem', color: isScheduledFuture ? 'var(--panel-ok-text, var(--logo-green))' : 'var(--panel-red-text, #ef4444)', fontWeight: 800, marginTop: '4px' }}>
                                   {pp ? 'PAGAR PROMOCIÓN' : isScheduledFuture ? 'ADELANTAR PAGO' : 'PAGAR MENSUALIDAD'}
                                 </div>
@@ -5283,7 +5311,7 @@ const App: React.FC = () => {
           const enrollmentExtra = enrollmentCount * 15000;
           const getUnitCharge = (s: Student) => {
             const pp = !s.isPaid ? s.ficha?.pendingPromo : null;
-            return pp && Number(pp.totalCharge) > 0 ? Number(pp.totalCharge) : (s.monthlyFee || 40000);
+            return pp && Number(pp.totalCharge) > 0 ? Number(pp.totalCharge) : Number(s.monthlyFee || 0);
           };
           const isGroup = studentsArr.length > 1;
           const singleStudent = !isGroup ? studentsArr[0] : null;
@@ -8112,7 +8140,27 @@ const App: React.FC = () => {
                 setPhotoLightboxStudent(selectedStudent);
               }}
               onAddFamily={() => {
-                setNewStudentData({ name: '', email: selectedStudent.email || '', phone: selectedStudent.phone || '', birthDate: '', documentId: '', belt: 'WHITE', plan: selectedStudent.plan ? selectedStudent.plan.toString() : (publicAcademy?.slug === 'northsidefightclub' ? 'BJJ' : '3'), monthlyFee: selectedStudent.monthlyFee || 40000, discountCategory: '', discountPercentage: 0, promoId: '', sedeId: selectedStudent.sedeId?.toString() || selectedStudent.sede_id?.toString() || '', chargeEnrollment: false, billingStartDate: '' });
+                const famDefaultPlan = publicAcademy?.slug === 'escueladeboxeolaserena'
+                  ? 'Plan Mensual Full'
+                  : publicAcademy?.slug === 'boxingclubnavarrete'
+                    ? 'Boxeo'
+                    : publicAcademy?.slug === 'kodomosensei'
+                      ? '2'
+                      : publicAcademy?.slug === 'northsidefightclub'
+                        ? 'BJJ'
+                        : '3';
+                const famDefaultFee = publicAcademy?.slug === 'escueladeboxeolaserena'
+                  ? (fees.adults['Plan Mensual Full'] || 42000)
+                  : publicAcademy?.slug === 'boxingclubnavarrete'
+                    ? (fees.adults['Boxeo'] || 15000)
+                    : publicAcademy?.slug === 'kodomosensei'
+                      ? (fees.adults['2'] || 35000)
+                      : publicAcademy?.slug === 'northsidefightclub'
+                        ? (fees.adults['BJJ'] || 40000)
+                        : (fees.adults['3'] || 40000);
+                const famPlan = selectedStudent.plan ? selectedStudent.plan.toString() : famDefaultPlan;
+                const famFee = Number(selectedStudent.monthlyFee || 0) > 0 ? Number(selectedStudent.monthlyFee) : famDefaultFee;
+                setNewStudentData({ name: '', email: selectedStudent.email || '', phone: selectedStudent.phone || '', birthDate: '', documentId: '', belt: 'WHITE', plan: famPlan, monthlyFee: famFee, discountCategory: '', discountPercentage: 0, promoId: '', sedeId: selectedStudent.sedeId?.toString() || selectedStudent.sede_id?.toString() || '', chargeEnrollment: false, billingStartDate: '' });
                 setSelectedStudent(null);
                 setIsAddingStudent(true);
               }}
@@ -8366,7 +8414,7 @@ const App: React.FC = () => {
           const enrollmentExtra = enrollmentCount * 15000;
           const getUnitCharge = (s: Student) => {
             const pp = !s.isPaid ? s.ficha?.pendingPromo : null;
-            return pp && Number(pp.totalCharge) > 0 ? Number(pp.totalCharge) : (s.monthlyFee || 40000);
+            return pp && Number(pp.totalCharge) > 0 ? Number(pp.totalCharge) : Number(s.monthlyFee || 0);
           };
           const baseAmount = studentsArr.reduce((acc, s) => acc + getUnitCharge(s), 0) + enrollmentExtra;
           const { charged, surcharge } = getSurcharge(baseAmount);

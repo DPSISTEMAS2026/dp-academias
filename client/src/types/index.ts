@@ -26,6 +26,10 @@ export interface PaymentRecord {
     date: string;
     status: 'Completado' | 'Pendiente';
     amount: number;
+    method?: string;
+    transaction_id?: string;
+    months?: number;
+    coveredUntil?: string;
 }
 
 export interface Student {

@@ -134,29 +134,31 @@ export default function PaymentsPanel({
   const isRanasChiguayante = slugLower === 'ranaschiguayante';
   const isKodomo = slugLower.includes('kodomo');
   const isLaSerena = slugLower === 'escueladeboxeolaserena';
+  const isAlliance = slugLower === 'allianceprovidencia';
   const [draftFees, setDraftFees] = useState<PlanFees>(fees);
   const [draftAuto, setDraftAuto] = useState<AutomationConfig>({
     reminderEnabled: true,
     mercadoPago: true,
     transfer: true,
-    patEnabled: isKodomo || isLaSerena,
-    patCycleMode: isKodomo || isLaSerena ? '30_days_from_first_payment' : 'fixed_day',
+    patEnabled: !isAlliance,
+    patCycleMode: '30_days_from_first_payment',
     whatsappMonthlyReminder: false,
     whatsappExcludeInactiveDays: INACTIVE_DAYS_THRESHOLD,
     ...automation,
   });
+  const canUseSubscriptions = !isAlliance && (draftAuto.patEnabled !== false || isLaSerena);
   const [hint, setHint] = useState('');
   const [tab, setTab] = useState<'planes' | 'cobros' | 'suscripciones'>('cobros');
   const [mpStatus, setMpStatus] = useState<MpStatus | null>(null);
   const [mpBusy, setMpBusy] = useState(false);
   const [mpMsg, setMpMsg] = useState('');
 
-  // Suscripciones recurrentes (Mercado Pago PAT / Preapproval) — Escuela de Boxeo La Serena
+  // Suscripciones recurrentes (Mercado Pago PAT / Preapproval) multi-academia
   const [subscriptions, setSubscriptions] = useState<MpSubscriptionRow[]>([]);
   const [subsLoading, setSubsLoading] = useState(false);
   const [subStudentId, setSubStudentId] = useState('');
-  const [subAmount, setSubAmount] = useState<number>(42000);
-  const [subPlanLabel, setSubPlanLabel] = useState('Plan Mensual Full');
+  const [subAmount, setSubAmount] = useState<number>(40000);
+  const [subPlanLabel, setSubPlanLabel] = useState('Plan Mensual');
   const [subBusyId, setSubBusyId] = useState<string | null>(null);
   const [subNotice, setSubNotice] = useState('');
   const [subError, setSubError] = useState('');
@@ -169,16 +171,21 @@ export default function PaymentsPanel({
   } | null>(null);
   const [waSummary, setWaSummary] = useState<{
     configured: boolean;
+    excludedAcademy?: boolean;
+    academyName?: string;
+    loginUrl?: string;
     templateName: string;
     candidatesCount: number;
     alreadySentThisCycle: number;
     samplePreview: string;
+    candidates?: Array<{ studentId: string; studentName: string; planName: string; dueLabel: string; stage?: string; loginUrl?: string; preview?: string }>;
     logs: Array<{ id: number; student_name?: string; phone: string; due_date?: string; status: string; sent_at: string }>;
   } | null>(null);
   const [waTestPhone, setWaTestPhone] = useState('');
   const [waTestBusy, setWaTestBusy] = useState(false);
   const [waTestMsg, setWaTestMsg] = useState('');
   const [showWaLogs, setShowWaLogs] = useState(false);
+  const [showWaCandidates, setShowWaCandidates] = useState(false);
 
   useEffect(() => { setDraftFees(fees); }, [fees]);
   useEffect(() => {
@@ -197,7 +204,7 @@ export default function PaymentsPanel({
   };
 
   const loadSubscriptions = () => {
-    if (!apiUrl || !isLaSerena) return;
+    if (!apiUrl || !canUseSubscriptions) return;
     setSubsLoading(true);
     const qs = sedeId ? `?sedeId=${encodeURIComponent(String(sedeId))}` : '';
     fetch(`${apiUrl}/api/mp/subscriptions${qs}`)
@@ -225,8 +232,8 @@ export default function PaymentsPanel({
   useEffect(() => {
     loadMpStatus();
     loadWaSummary();
-    if (isLaSerena) loadSubscriptions();
-  }, [apiUrl, sedeId, isLaSerena]);
+    if (canUseSubscriptions) loadSubscriptions();
+  }, [apiUrl, sedeId, canUseSubscriptions]);
 
   const handleSendWaTest = async () => {
     if (!apiUrl || !waTestPhone.trim() || waTestBusy) return;
@@ -369,7 +376,8 @@ export default function PaymentsPanel({
 
   const openWaSubscription = (studentName: string, phone: string | undefined, plan: string, amount: number, link: string) => {
     const firstName = studentName.split(' ')[0] || studentName;
-    const text = `Hola ${firstName}, aquí tienes tu enlace de suscripción mensual automática en Escuela de Boxeo La Serena (${plan} · ${formatCLP(amount)}/mes vía Mercado Pago): ${link}`;
+    const acName = waSummary?.academyName || 'tu academia';
+    const text = `Hola ${firstName}, aquí tienes tu enlace de suscripción mensual automática en ${acName} (${plan} · ${formatCLP(amount)}/mes vía Mercado Pago): ${link}`;
     const num = cleanPhoneForWa(phone);
     const url = num
       ? `https://wa.me/${num}?text=${encodeURIComponent(text)}`
@@ -378,7 +386,7 @@ export default function PaymentsPanel({
   };
 
   const latestSubByStudent = new Map<string, MpSubscriptionRow>();
-  if (isLaSerena) {
+  if (canUseSubscriptions) {
     for (const sub of subscriptions) {
       const key = String(sub.student_id);
       if (!latestSubByStudent.has(key)) latestSubByStudent.set(key, sub);
@@ -487,7 +495,7 @@ export default function PaymentsPanel({
           value={tab}
           onChange={(id) => setTab(id as typeof tab)}
           items={
-            isLaSerena
+            canUseSubscriptions
               ? [
                   { id: 'cobros', label: 'Cobros' },
                   { id: 'suscripciones', label: `Suscripciones${activeSubs.length ? ` (${activeSubs.length})` : ''}` },
@@ -670,13 +678,28 @@ export default function PaymentsPanel({
                 {draftAuto.transfer !== false ? 'Habilitado' : 'Off'}
               </button>
             </div>
+            {!isAlliance && (
+              <div className="pay-row">
+                <label>Pago automático mensual (PAT)</label>
+                <button
+                  type="button"
+                  className={`pay-toggle ${draftAuto.patEnabled !== false ? 'on' : 'off'}`}
+                  onClick={() => setDraftAuto({ ...draftAuto, patEnabled: draftAuto.patEnabled === false })}
+                >
+                  {draftAuto.patEnabled !== false ? 'Habilitado' : 'Off'}
+                </button>
+              </div>
+            )}
 
-            {apiUrl && (
+            {apiUrl && !isAlliance && !waSummary?.excludedAcademy && (
               <div className="pay-wa-box">
                 <div className="pay-wa-head">
                   <div>
-                    <strong>Recordatorio WhatsApp (1 por ciclo)</strong>
-                    <span className="pay-wa-sub">Plantilla Meta · 09:30 hrs · Excluye becados, PAT e inactivos</span>
+                    <strong>Recordatorio WhatsApp (−3 días y vencido)</strong>
+                    <span className="pay-wa-sub">
+                      09:30 hrs · Excluye admins, becados, PAT e inactivos
+                      {waSummary?.academyName ? ` · ${waSummary.academyName}` : ''}
+                    </span>
                   </div>
                   <span className={`pay-wa-pill ${waSummary?.configured ? 'is-ok' : 'is-wait'}`}>
                     {waSummary?.configured ? 'API conectada' : 'Pendiente chip Meta'}
@@ -726,9 +749,33 @@ export default function PaymentsPanel({
                     </div>
 
                     <div className="pay-wa-preview">
-                      <span>Vista previa del mensaje</span>
+                      <span>Vista previa del mensaje{waSummary.loginUrl ? ` · ${waSummary.loginUrl}` : ''}</span>
                       <p>{waSummary.samplePreview}</p>
                     </div>
+
+                    {waSummary.candidates && waSummary.candidates.length > 0 && (
+                      <div>
+                        <button
+                          type="button"
+                          className="pay-wa-logs-toggle"
+                          onClick={() => setShowWaCandidates((v) => !v)}
+                        >
+                          {showWaCandidates ? 'Ocultar destinatarios de hoy' : `Revisar destinatarios de hoy (${waSummary.candidates.length})`}
+                        </button>
+                        {showWaCandidates && (
+                          <div className="pay-wa-logs">
+                            {waSummary.candidates.slice(0, 15).map((c) => (
+                              <div key={`${c.studentId}-${c.stage || 'pre3'}`} className="pay-wa-log-row">
+                                <strong>{c.studentName}</strong>
+                                <span>
+                                  {c.planName} · {c.stage === 'overdue' ? 'Vencido' : 'Por vencer'} ({c.dueLabel})
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     <div className="pay-wa-test-row">
                       <input
@@ -781,7 +828,7 @@ export default function PaymentsPanel({
           </div>
         )}
 
-        {tab === 'suscripciones' && isLaSerena && (
+        {tab === 'suscripciones' && canUseSubscriptions && (
           <div className="pay-body">
             <div className="pay-stats pay-stats-3 pay-stats-inline">
               <div className="pay-stat ok">
@@ -1099,7 +1146,7 @@ export default function PaymentsPanel({
               <tbody>
                 {students.map((s) => {
                   const billing = getStudentBillingStatus(s, inactiveThreshold);
-                  const studentSub = isLaSerena ? latestSubByStudent.get(String(s.id)) : undefined;
+                  const studentSub = canUseSubscriptions ? latestSubByStudent.get(String(s.id)) : undefined;
                   return (
                     <tr key={s.id}>
                       <td>

@@ -1253,9 +1253,12 @@ const App: React.FC = () => {
     init_point?: string | null;
   } | null>(null);
   const [isGeneratingSub, setIsGeneratingSub] = useState(false);
+  const [isUpdatingMySub, setIsUpdatingMySub] = useState(false);
+  const [paymentMonths, setPaymentMonths] = useState<1 | 2 | 3>(1);
+  const [paymentModalTab, setPaymentModalTab] = useState<'single' | 'auto'>('single');
 
   useEffect(() => {
-    if (role !== 'student' || !currentUser?.id || publicAcademy?.slug !== 'escueladeboxeolaserena') {
+    if (role !== 'student' || !currentUser?.id || isAllianceSlug(publicAcademy?.slug)) {
       setMyLaSerenaSub(null);
       return;
     }
@@ -1267,6 +1270,7 @@ const App: React.FC = () => {
         const mine = data.subscriptions.filter((s: any) => String(s.student_id) === String(currentUser.id));
         const best = mine.find((s: any) => s.status === 'authorized')
           || mine.find((s: any) => s.status === 'pending')
+          || mine.find((s: any) => s.status === 'paused')
           || mine[0]
           || null;
         setMyLaSerenaSub(best);
@@ -1687,16 +1691,20 @@ const App: React.FC = () => {
   };
 
 
-  const handleCreatePaymentLink = async (studentsOrStudent: Student | Student[]) => {
+  const handleCreatePaymentLink = async (studentsOrStudent: Student | Student[], months: 1 | 2 | 3 = 1) => {
     const isGroup = Array.isArray(studentsOrStudent);
     const studentsToPay = isGroup ? studentsOrStudent : [studentsOrStudent];
+    const cleanMonths = isGroup ? 1 : months;
+    const isAdvance = !isGroup && (cleanMonths > 1 || Boolean((studentsOrStudent as Student).isPaid));
 
-    // Guard: verificar si ya pagó este mes o tiene adelantos
-    const alreadyPaid = studentsToPay.filter(s => hasAlreadyPaidThisMonth(s));
-    if (alreadyPaid.length > 0) {
-      const s = alreadyPaid[0];
-      alert(`✅ ${s.name} ya tiene sus pagos al día hasta ${s.lastPaymentMonth}. No es necesario volver a pagar.`);
-      return;
+    // Guard solo para pagos grupales o normales no adelantados
+    if (!isAdvance) {
+      const alreadyPaid = studentsToPay.filter(s => hasAlreadyPaidThisMonth(s));
+      if (alreadyPaid.length > 0) {
+        const s = alreadyPaid[0];
+        alert(`✅ ${s.name} ya tiene sus pagos al día hasta ${s.lastPaymentMonth}.`);
+        return;
+      }
     }
 
     setIsGeneratingPayment(true);
@@ -1704,7 +1712,7 @@ const App: React.FC = () => {
       const amount = studentsToPay.reduce((acc: number, s: Student) => {
         const pp = !s.isPaid ? s.ficha?.pendingPromo : null;
         const unit = pp && Number(pp.totalCharge) > 0 ? Number(pp.totalCharge) : (s.monthlyFee || 40000);
-        return acc + unit;
+        return acc + (pp ? unit : unit * cleanMonths);
       }, 0);
       if (amount <= 0) {
         alert("⚠️ No hay mensualidades asignadas o el monto es cero.");
@@ -1729,6 +1737,8 @@ const App: React.FC = () => {
             sedeId: s.sedeId || s.sede_id
           })) : undefined,
           amount,
+          months: cleanMonths,
+          isAdvance,
           withSurcharge: passFeeToStudent
         })
       });
@@ -1798,7 +1808,37 @@ const App: React.FC = () => {
     }
   };
 
-  const openPaymentModal = (target: Student | Student[]) => {
+  const handleUpdateMySubscription = async (action: 'pause' | 'resume' | 'cancel') => {
+    if (!myLaSerenaSub?.mp_preapproval_id || isUpdatingMySub) return;
+    const msg = action === 'cancel'
+      ? '¿Cancelar tu pago automático mensual?'
+      : action === 'pause'
+        ? '¿Pausar tu pago automático mensual?'
+        : '¿Reactivar tu pago automático mensual?';
+    if (!window.confirm(msg)) return;
+    setIsUpdatingMySub(true);
+    try {
+      const res = await fetch(`${API_URL}/api/mp/subscriptions/${encodeURIComponent(myLaSerenaSub.mp_preapproval_id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.subscription) {
+        setMyLaSerenaSub(data.subscription);
+      } else {
+        alert(data.error || 'No se pudo actualizar la suscripción.');
+      }
+    } catch {
+      alert('Error de red al actualizar la suscripción.');
+    } finally {
+      setIsUpdatingMySub(false);
+    }
+  };
+
+  const openPaymentModal = (target: Student | Student[], initialTab: 'single' | 'auto' = 'single') => {
+    setPaymentMonths(1);
+    setPaymentModalTab(initialTab);
     setPaymentModalTarget(target);
     setShowPaymentModal(true);
   };
@@ -2086,7 +2126,9 @@ const App: React.FC = () => {
     }
   };
 
-  const [automation, setAutomation] = useState<AutomationConfig>({ reminderDay: 5, reminderEnabled: true, mercadoPago: true, transfer: true, whatsappTemplate: "Hola {nombre}...", emailTemplate: "Hola {nombre}..." });
+  const [automation, setAutomation] = useState<AutomationConfig>({ reminderDay: 5, reminderEnabled: true, mercadoPago: true, transfer: true, patEnabled: true, patCycleMode: '30_days_from_first_payment', whatsappTemplate: "Hola {nombre}...", emailTemplate: "Hola {nombre}..." });
+  const isPatAllowedForAcademy = !isAllianceSlug(publicAcademy?.slug)
+    && (automation?.patEnabled !== false || publicAcademy?.slug === 'escueladeboxeolaserena');
 
   const handleSaveAutomation = async (updatedAutomation: AutomationConfig) => {
     try {
@@ -3981,18 +4023,15 @@ const App: React.FC = () => {
                           };
                           return (
                             <motion.div 
-                              whileTap={{ scale: 0.95 }}
-                              onClick={() => {
-                                if (currentUser?.isPaid) return;
-                                openPaymentModal(currentUser!);
-                              }}
+                              whileTap={{ scale: 0.96 }}
+                              onClick={() => openPaymentModal(currentUser!)}
                               style={{ 
                                 background: currentUser?.isPaid || isScheduledFuture ? 'var(--panel-green-bg)' : 'var(--panel-red-bg)', 
                                 border: `1px solid ${currentUser?.isPaid || isScheduledFuture ? 'var(--panel-green-border)' : 'var(--panel-red-border)'}`, 
                                 borderRadius: '1.1rem', 
                                 padding: '1.3rem', 
                                 textAlign: 'center',
-                                cursor: currentUser?.isPaid ? 'default' : 'pointer',
+                                cursor: 'pointer',
                                 position: 'relative'
                               }}>
                               <CreditCard size={22} style={{ color: currentUser?.isPaid || isScheduledFuture ? 'var(--panel-ok-text, var(--logo-green))' : 'var(--panel-red-text, #ef4444)', marginBottom: '0.6rem' }} />
@@ -4021,14 +4060,17 @@ const App: React.FC = () => {
                                       : `Vigente hasta ${fmtShort(vu!)}`}
                                 </div>
                               )}
-                              {!currentUser?.isPaid && (
+                              {!currentUser?.isPaid ? (
                                 <div style={{ fontSize: '0.55rem', color: isScheduledFuture ? 'var(--panel-ok-text, var(--logo-green))' : 'var(--panel-red-text, #ef4444)', fontWeight: 800, marginTop: '4px' }}>
                                   {pp ? 'PAGAR PROMOCIÓN' : isScheduledFuture ? 'ADELANTAR PAGO' : 'PAGAR MENSUALIDAD'}
                                 </div>
-                              )}
-                              {publicAcademy?.slug === 'escueladeboxeolaserena' && myLaSerenaSub?.status === 'authorized' && (
+                              ) : myLaSerenaSub?.status === 'authorized' ? (
                                 <div style={{ fontSize: '0.56rem', color: 'var(--panel-ok-text, #047857)', fontWeight: 800, marginTop: '5px', background: 'var(--panel-green-bg, rgba(16,185,129,0.14))', borderRadius: '999px', padding: '2px 8px', display: 'inline-block' }}>
-                                  Suscripción automática activa
+                                  Auto-pago activo
+                                </div>
+                              ) : (
+                                <div style={{ fontSize: '0.55rem', color: 'var(--panel-ok-text, var(--logo-green))', fontWeight: 800, marginTop: '5px', letterSpacing: '0.04em' }}>
+                                  ADELANTAR / AUTO-PAGO
                                 </div>
                               )}
                             </motion.div>
@@ -4652,6 +4694,213 @@ const App: React.FC = () => {
                     </div>
                   </div>
 
+                  {/* Tarjeta 1.5: Pagos y Suscripción (vigencia, adelanto, auto-pago e historial) */}
+                  {!isAllianceSlug(publicAcademy?.slug) && Number(currentUser.monthlyFee || 0) > 0 && (() => {
+                    const fmtShortIso = (iso: string) => {
+                      const m = String(iso || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                      if (!m) return iso;
+                      const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+                      return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString('es-CL', { day: '2-digit', month: 'short', year: 'numeric' });
+                    };
+                    const rawValid = currentUser.ficha?.validUntil ? String(currentUser.ficha.validUntil).slice(0, 10) : null;
+                    const fallbackValid = !rawValid && currentUser.isPaid && currentUser.lastPaymentDate && /^\d{4}-\d{2}-\d{2}/.test(currentUser.lastPaymentDate)
+                      ? (() => {
+                          const [y, mo, da] = currentUser.lastPaymentDate.slice(0, 10).split('-').map(Number);
+                          const dt = new Date(y, mo - 1 + 1, da);
+                          return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+                        })()
+                      : null;
+                    const activeValidIso = rawValid || fallbackValid;
+                    const daysLeft = activeValidIso
+                      ? Math.round((new Date(`${activeValidIso}T00:00:00`).getTime() - new Date(`${todayChileIso()}T00:00:00`).getTime()) / 86400000)
+                      : 0;
+                    const coveredMonthsCount = daysLeft > 35 ? Math.max(2, Math.round(daysLeft / 30)) : 0;
+                    const realPayments = (Array.isArray(currentUser.history) ? currentUser.history : [])
+                      .filter((h: any) => h && !h._ficha && !h._progress && !h._competition_info && Number(h.amount) > 0)
+                      .slice()
+                      .sort((a: any, b: any) => String(b.date || '').localeCompare(String(a.date || '')));
+                    const isSubAuthorized = myLaSerenaSub?.status === 'authorized';
+                    const isSubPaused = myLaSerenaSub?.status === 'paused';
+                    const canOfferPat = isPatAllowedForAcademy && !String(currentUser.plan || '').toLowerCase().includes('diario');
+
+                    return (
+                      <div style={{ padding: '1.15rem', background: 'var(--panel-card)', borderRadius: '1.25rem', border: '1px solid var(--panel-border)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.9rem' }}>
+                          <div style={{ fontSize: '0.72rem', fontWeight: 900, color: 'var(--logo-green)', letterSpacing: '0.12em', textTransform: 'uppercase' }}>
+                            Pagos y Suscripción
+                          </div>
+                          <span style={{
+                            fontSize: '0.66rem',
+                            fontWeight: 800,
+                            padding: '0.2rem 0.6rem',
+                            borderRadius: '999px',
+                            background: currentUser.isPaid ? 'var(--panel-green-bg)' : 'var(--panel-red-bg)',
+                            color: currentUser.isPaid ? 'var(--panel-ok-text, var(--logo-green))' : 'var(--panel-red-text, #ef4444)',
+                            border: `1px solid ${currentUser.isPaid ? 'var(--panel-green-border)' : 'var(--panel-red-border)'}`,
+                          }}>
+                            {currentUser.isPaid ? 'Al día' : 'Pendiente'}
+                          </span>
+                        </div>
+
+                        <div style={{ padding: '0.85rem 0.95rem', background: 'var(--panel-surface)', borderRadius: '0.9rem', border: '1px solid var(--panel-border)', marginBottom: '0.8rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                          <div>
+                            <div style={{ fontSize: '0.64rem', fontWeight: 800, color: 'var(--panel-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                              Vigencia
+                            </div>
+                            <div style={{ fontWeight: 800, fontSize: '0.92rem', color: 'var(--panel-text)', marginTop: '0.12rem' }}>
+                              {activeValidIso && currentUser.isPaid
+                                ? `Hasta ${fmtShortIso(activeValidIso)}`
+                                : currentUser.isPaid
+                                  ? 'Mes en curso'
+                                  : 'Sin pago vigente'}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                            {coveredMonthsCount >= 2 && (
+                              <span style={{ fontSize: '0.66rem', fontWeight: 800, color: 'var(--logo-green)', background: 'var(--logo-green-soft, rgba(0,105,112,0.12))', padding: '0.22rem 0.6rem', borderRadius: '999px' }}>
+                                {coveredMonthsCount} meses cubiertos
+                              </span>
+                            )}
+                            {isSubAuthorized && (
+                              <span style={{ fontSize: '0.66rem', fontWeight: 800, color: '#047857', background: 'rgba(16,185,129,0.14)', padding: '0.22rem 0.6rem', borderRadius: '999px' }}>
+                                Auto-pago activo
+                              </span>
+                            )}
+                            {isSubPaused && (
+                              <span style={{ fontSize: '0.66rem', fontWeight: 800, color: '#b45309', background: 'rgba(245,158,11,0.15)', padding: '0.22rem 0.6rem', borderRadius: '999px' }}>
+                                Auto-pago pausado
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: canOfferPat && !isSubAuthorized && !isSubPaused ? '1fr 1fr' : '1fr', gap: '0.55rem', marginBottom: isSubAuthorized || isSubPaused || realPayments.length > 0 ? '0.9rem' : 0 }}>
+                          <motion.button
+                            whileTap={{ scale: 0.97 }}
+                            type="button"
+                            onClick={() => openPaymentModal(currentUser, 'single')}
+                            style={{
+                              padding: '0.75rem 0.85rem',
+                              borderRadius: '0.8rem',
+                              border: 'none',
+                              background: 'var(--logo-green)',
+                              color: '#fff',
+                              fontWeight: 800,
+                              fontSize: '0.78rem',
+                              cursor: 'pointer',
+                              fontFamily: 'inherit',
+                            }}
+                          >
+                            {currentUser.isPaid ? 'Adelantar meses' : 'Pagar mensualidad'}
+                          </motion.button>
+                          {canOfferPat && !isSubAuthorized && !isSubPaused && (
+                            <motion.button
+                              whileTap={{ scale: 0.97 }}
+                              type="button"
+                              onClick={() => openPaymentModal(currentUser, 'auto')}
+                              style={{
+                                padding: '0.75rem 0.85rem',
+                                borderRadius: '0.8rem',
+                                border: '1px solid var(--panel-border)',
+                                background: 'var(--panel-surface)',
+                                color: 'var(--panel-text)',
+                                fontWeight: 800,
+                                fontSize: '0.78rem',
+                                cursor: 'pointer',
+                                fontFamily: 'inherit',
+                              }}
+                            >
+                              Pago automático
+                            </motion.button>
+                          )}
+                        </div>
+
+                        {(isSubAuthorized || isSubPaused) && myLaSerenaSub && (
+                          <div style={{ padding: '0.8rem 0.95rem', background: 'var(--panel-surface)', borderRadius: '0.9rem', border: '1px solid var(--panel-border)', marginBottom: realPayments.length > 0 ? '0.9rem' : 0 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.55rem' }}>
+                              <div>
+                                <div style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--panel-text)' }}>
+                                  Suscripción mensual · {formatCLP(myLaSerenaSub.charge_amount)}
+                                </div>
+                                {myLaSerenaSub.next_payment_date && (
+                                  <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--panel-muted)', marginTop: '2px' }}>
+                                    Próximo cobro: {fmtShortIso(myLaSerenaSub.next_payment_date)}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: '0.5rem' }}>
+                              <button
+                                type="button"
+                                disabled={isUpdatingMySub}
+                                onClick={() => handleUpdateMySubscription(isSubPaused ? 'resume' : 'pause')}
+                                style={{ flex: 1, padding: '0.5rem 0.7rem', borderRadius: '0.65rem', border: '1px solid var(--panel-border)', background: 'var(--panel-card)', color: 'var(--panel-text)', fontWeight: 700, fontSize: '0.72rem', cursor: 'pointer', fontFamily: 'inherit' }}
+                              >
+                                {isSubPaused ? 'Reactivar' : 'Pausar'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isUpdatingMySub}
+                                onClick={() => handleUpdateMySubscription('cancel')}
+                                style={{ flex: 1, padding: '0.5rem 0.7rem', borderRadius: '0.65rem', border: '1px solid var(--panel-red-border)', background: 'transparent', color: 'var(--panel-red-text, #ef4444)', fontWeight: 700, fontSize: '0.72rem', cursor: 'pointer', fontFamily: 'inherit' }}
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {realPayments.length > 0 && (
+                          <div>
+                            <div style={{ fontSize: '0.64rem', fontWeight: 800, color: 'var(--panel-muted)', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: '0.5rem' }}>
+                              Historial ({realPayments.length})
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                              {realPayments.slice(0, 12).map((p: any, idx: number) => {
+                                const mCount = Number(p.months) || 1;
+                                const methodTxt = String(p.method || 'Pago').replace(/^Mercado Pago \(Suscripción\)$/i, 'Auto-pago');
+                                return (
+                                  <div
+                                    key={p.transaction_id || `${p.date}-${idx}`}
+                                    style={{
+                                      display: 'flex',
+                                      justifyContent: 'space-between',
+                                      alignItems: 'center',
+                                      gap: '0.6rem',
+                                      padding: '0.65rem 0.85rem',
+                                      background: 'var(--panel-surface)',
+                                      borderRadius: '0.75rem',
+                                      border: '1px solid var(--panel-border)',
+                                    }}
+                                  >
+                                    <div style={{ minWidth: 0 }}>
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                        <span style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--panel-text)' }}>
+                                          {fmtShortIso(p.date)}
+                                        </span>
+                                        {mCount > 1 && (
+                                          <span style={{ fontSize: '0.62rem', fontWeight: 800, color: 'var(--logo-green)', background: 'var(--logo-green-soft, rgba(0,105,112,0.12))', padding: '1px 6px', borderRadius: '999px' }}>
+                                            {mCount} meses
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--panel-muted)', marginTop: '1px' }}>
+                                        {methodTxt}{p.coveredUntil ? ` · Hasta ${fmtShortIso(p.coveredUntil)}` : ''}
+                                      </div>
+                                    </div>
+                                    <span style={{ fontSize: '0.84rem', fontWeight: 900, color: 'var(--panel-text)', whiteSpace: 'nowrap' }}>
+                                      {formatCLP(Number(p.amount) || 0)}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   {/* Tarjeta 2: Categoría de Competición IBJJF (solo disciplinas BJJ/MMA; oculto en Boxeo y Karate) */}
                   {currentUser && getAcademyDiscipline(publicAcademy?.slug).usesIBJJF && (
                     <div style={{ padding: '1.15rem', background: 'var(--panel-card)', borderRadius: '1.25rem', border: '1px solid var(--panel-border)' }}>
@@ -5036,11 +5285,53 @@ const App: React.FC = () => {
             const pp = !s.isPaid ? s.ficha?.pendingPromo : null;
             return pp && Number(pp.totalCharge) > 0 ? Number(pp.totalCharge) : (s.monthlyFee || 40000);
           };
-          const baseAmount = studentsArr.reduce((acc, s) => acc + getUnitCharge(s), 0) + enrollmentExtra;
-          const { charged, surcharge } = getSurcharge(baseAmount);
           const isGroup = studentsArr.length > 1;
-          const singlePendingPromo = !isGroup && studentsArr[0] && !studentsArr[0].isPaid ? studentsArr[0].ficha?.pendingPromo : null;
+          const singleStudent = !isGroup ? studentsArr[0] : null;
+          const singlePendingPromo = singleStudent && !singleStudent.isPaid ? singleStudent.ficha?.pendingPromo : null;
+          const isDailyPlan = Boolean(singleStudent && String(singleStudent.plan || '').toLowerCase().includes('diario'));
+          const canChooseMonths = Boolean(singleStudent && !singlePendingPromo && !isDailyPlan);
+          const effectiveMonths: 1 | 2 | 3 = canChooseMonths ? paymentMonths : 1;
+          const canShowPatTab = Boolean(
+            singleStudent
+            && !singlePendingPromo
+            && !isDailyPlan
+            && isPatAllowedForAcademy
+            && myLaSerenaSub?.status !== 'authorized'
+          );
+          const activePayTab: 'single' | 'auto' = canShowPatTab ? paymentModalTab : 'single';
 
+          const singleMonthlyBase = singleStudent ? getUnitCharge(singleStudent) : 0;
+          const baseAmount = isGroup
+            ? (studentsArr.reduce((acc, s) => acc + getUnitCharge(s), 0) + enrollmentExtra)
+            : ((singlePendingPromo ? singleMonthlyBase : singleMonthlyBase * effectiveMonths) + enrollmentExtra);
+          const { charged, surcharge } = getSurcharge(baseAmount);
+          const patPricing = getSurcharge(singleMonthlyBase);
+
+          const fmtShortPayIso = (iso: string) => {
+            const m = String(iso || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            if (!m) return iso;
+            const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+            return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString('es-CL', { day: '2-digit', month: 'short', year: 'numeric' });
+          };
+          const addCalendarMonthsIso = (iso: string, addM: number) => {
+            const m = String(iso || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            if (!m) return iso;
+            const d = new Date(Number(m[1]), Number(m[2]) - 1 + addM, Number(m[3]));
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+          };
+          const todayIsoNow = todayChileIso();
+          const coverageStartIso = (() => {
+            if (!singleStudent) return todayIsoNow;
+            const existingValid = singleStudent.ficha?.validUntil ? String(singleStudent.ficha.validUntil).slice(0, 10) : '';
+            if (existingValid && existingValid > todayIsoNow) return existingValid;
+            if (singleStudent.isPaid && singleStudent.lastPaymentDate && /^\d{4}-\d{2}-\d{2}/.test(singleStudent.lastPaymentDate)) {
+              const cycleEnd = addCalendarMonthsIso(singleStudent.lastPaymentDate.slice(0, 10), 1);
+              if (cycleEnd > todayIsoNow) return cycleEnd;
+            }
+            return todayIsoNow;
+          })();
+          const projectedUntilIso = addCalendarMonthsIso(coverageStartIso, effectiveMonths);
+          const patStartIso = singleStudent?.isPaid && coverageStartIso > todayIsoNow ? coverageStartIso : todayIsoNow;
 
           return (
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
@@ -5048,120 +5339,180 @@ const App: React.FC = () => {
               onClick={closePaymentModal}>
               <motion.div initial={{ y: 40, opacity: 0, scale: 0.97 }} animate={{ y: 0, opacity: 1, scale: 1 }} transition={{ type: 'spring', damping: 25 }}
                 onClick={(e: React.MouseEvent) => e.stopPropagation()}
-                style={{ width: '100%', maxWidth: '480px', background: '#fff', borderRadius: '2.5rem', overflow: 'hidden', boxShadow: '0 50px 120px rgba(0,0,0,0.4)', maxHeight: '92vh', display: 'flex', flexDirection: 'column' }}>
+                style={{ width: '100%', maxWidth: '460px', background: '#fff', borderRadius: '2rem', overflow: 'hidden', boxShadow: '0 40px 100px rgba(0,0,0,0.35)', maxHeight: '92vh', display: 'flex', flexDirection: 'column' }}>
                 
                 {/* Header */}
-                <div style={{ padding: '1.5rem 1.5rem 0', textAlign: 'center' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-                    <div style={{ width: 36 }} />
-                    <h2 style={{ fontSize: '1.3rem', fontWeight: 900, color: '#111', letterSpacing: '-0.5px' }}>Pagar Mensualidad</h2>
-                    <button onClick={closePaymentModal} style={{ width: 36, height: 36, borderRadius: '50%', border: '1px solid #e2e8f0', background: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#64748b' }}><X size={16} /></button>
+                <div style={{ padding: '1.35rem 1.4rem 0', textAlign: 'center' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.9rem' }}>
+                    <div style={{ width: 34 }} />
+                    <h2 style={{ fontSize: '1.15rem', fontWeight: 900, color: '#111', letterSpacing: '-0.3px', margin: 0 }}>
+                      {singleStudent?.isPaid ? 'Adelantar o Suscribir' : 'Pagar Mensualidad'}
+                    </h2>
+                    <button onClick={closePaymentModal} style={{ width: 34, height: 34, borderRadius: '50%', border: '1px solid #e2e8f0', background: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#64748b' }}><X size={16} /></button>
                   </div>
-                  
-                  <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '1rem', padding: '0.8rem 1rem', marginBottom: '1rem' }}>
-                    {studentsArr.map(s => {
-                      const pp = !s.isPaid ? s.ficha?.pendingPromo : null;
-                      return (
-                        <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.3rem 0', gap: '0.5rem' }}>
-                          <div style={{ textAlign: 'left' }}>
-                            <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#166534', display: 'block' }}>{s.name}</span>
-                            {pp && Number(pp.totalCharge) > 0 && (
-                              <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#15803d' }}>
-                                {pp.title || `Promo ${pp.benefitMonths}x${pp.payMonths}`} · {pp.benefitMonths} meses de vigencia
-                              </span>
-                            )}
-                          </div>
+
+                  {canShowPatTab && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.35rem', padding: '0.28rem', background: '#f1f5f9', borderRadius: '0.9rem', marginBottom: '0.9rem' }}>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentModalTab('single')}
+                        style={{
+                          padding: '0.58rem 0.6rem',
+                          borderRadius: '0.68rem',
+                          border: 'none',
+                          background: activePayTab === 'single' ? '#fff' : 'transparent',
+                          color: activePayTab === 'single' ? '#0f172a' : '#64748b',
+                          fontWeight: 800,
+                          fontSize: '0.8rem',
+                          cursor: 'pointer',
+                          boxShadow: activePayTab === 'single' ? '0 1px 4px rgba(15,23,42,0.08)' : 'none',
+                          fontFamily: 'inherit',
+                        }}
+                      >
+                        {singleStudent?.isPaid ? 'Adelantar' : 'Pagar mes'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentModalTab('auto')}
+                        style={{
+                          padding: '0.58rem 0.6rem',
+                          borderRadius: '0.68rem',
+                          border: 'none',
+                          background: activePayTab === 'auto' ? '#fff' : 'transparent',
+                          color: activePayTab === 'auto' ? '#0f172a' : '#64748b',
+                          fontWeight: 800,
+                          fontSize: '0.8rem',
+                          cursor: 'pointer',
+                          boxShadow: activePayTab === 'auto' ? '0 1px 4px rgba(15,23,42,0.08)' : 'none',
+                          fontFamily: 'inherit',
+                        }}
+                      >
+                        Pago automático
+                      </button>
+                    </div>
+                  )}
+
+                  {isGroup && (
+                    <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '1rem', padding: '0.75rem 0.95rem', marginBottom: '0.9rem' }}>
+                      {studentsArr.map(s => (
+                        <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.25rem 0', gap: '0.5rem' }}>
+                          <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#166534' }}>{s.name}</span>
                           <span style={{ fontSize: '0.8rem', fontWeight: 900, color: '#166534', whiteSpace: 'nowrap' }}>{formatCLP(getUnitCharge(s))}</span>
                         </div>
-                      );
-                    })}
-                    {enrollmentExtra > 0 && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.3rem 0', borderTop: '1px dashed #bbf7d0', marginTop: '0.25rem' }}>
-                        <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#166534' }}>Inscripción única (primera vez)</span>
-                        <span style={{ fontSize: '0.8rem', fontWeight: 900, color: '#166534' }}>{formatCLP(enrollmentExtra)}</span>
-                      </div>
-                    )}
-                    {(isGroup || enrollmentExtra > 0) && (
-                      <div style={{ borderTop: '1px solid #bbf7d0', marginTop: '0.5rem', paddingTop: '0.5rem', display: 'flex', justifyContent: 'space-between' }}>
-                        <span style={{ fontSize: '0.85rem', fontWeight: 900, color: '#166534' }}>Total</span>
-                        <span style={{ fontSize: '0.85rem', fontWeight: 900, color: '#166534' }}>{formatCLP(baseAmount)}</span>
-                      </div>
-                    )}
-                  </div>
-
-                  
+                      ))}
+                    </div>
+                  )}
                 </div>
-                <div style={{ flex: 1, overflowY: 'auto', padding: '0 1.5rem 1.5rem' }}>
-                  
-                  <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
-                    <div style={{ background: '#eff6ff', borderRadius: '1rem', padding: '1.2rem', border: '1px solid #bfdbfe' }}>
-                      <div style={{ fontSize: '0.7rem', fontWeight: 900, color: '#1e40af', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '0.6rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <MpLogo height={32} />
-                      </div>
-                      <p style={{ fontSize: '0.8rem', color: '#1e3a5f', lineHeight: 1.5, margin: 0, fontWeight: 600 }}>
-                        Este link te permite pagar tu mensualidad utilizando <b>cualquier método de pago</b>: transferencia bancaria, tu cuenta de Mercado Pago, o tarjetas de débito/crédito.
-                      </p>
-                    </div>
 
-                    <div style={{ background: '#f8fafc', borderRadius: '1rem', padding: '1.2rem', border: '1px solid #e2e8f0', margin: '0.5rem 0' }}>
-                      <div style={{ fontSize: '0.65rem', fontWeight: 900, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '0.8rem' }}>RESUMEN DE COBRO</div>
-
-                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.6rem 0', borderBottom: '1px solid #f1f5f9' }}>
-                        <span style={{ fontSize: '0.85rem', color: '#475569', fontWeight: 600 }}>Mensualidad Base</span>
-                        <span style={{ fontSize: '0.85rem', fontWeight: 800, color: '#0f172a' }}>{formatCLP(baseAmount)}</span>
-                      </div>
-                      {surcharge > 0 && (
-                        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.6rem 0', borderBottom: '1px solid #f1f5f9' }}>
-                          <span style={{ fontSize: '0.85rem', color: '#475569', fontWeight: 600 }}>Cargo plataforma Mercado Pago</span>
-                          <span style={{ fontSize: '0.85rem', fontWeight: 800, color: '#ef4444' }}>+ {formatCLP(surcharge)}</span>
+                <div style={{ flex: 1, overflowY: 'auto', padding: '0 1.4rem 1.4rem' }}>
+                  {activePayTab === 'single' ? (
+                    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+                      {canChooseMonths && (
+                        <div>
+                          <div style={{ fontSize: '0.66rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '0.45rem' }}>
+                            Cantidad de meses
+                          </div>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.45rem' }}>
+                            {([1, 2, 3] as const).map((m) => (
+                              <button
+                                key={m}
+                                type="button"
+                                onClick={() => setPaymentMonths(m)}
+                                style={{
+                                  padding: '0.62rem 0.4rem',
+                                  borderRadius: '0.8rem',
+                                  border: effectiveMonths === m ? '1.5px solid #0f172a' : '1px solid #e2e8f0',
+                                  background: effectiveMonths === m ? '#0f172a' : '#f8fafc',
+                                  color: effectiveMonths === m ? '#fff' : '#334155',
+                                  fontWeight: 800,
+                                  fontSize: '0.8rem',
+                                  cursor: 'pointer',
+                                  fontFamily: 'inherit',
+                                }}
+                              >
+                                {m === 1 ? '1 mes' : `${m} meses`}
+                              </button>
+                            ))}
+                          </div>
                         </div>
                       )}
-                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.8rem 0 0.2rem' }}>
-                        <span style={{ fontSize: '1rem', fontWeight: 900, color: '#0f172a' }}>Total a pagar</span>
-                        <span style={{ fontSize: '1.1rem', fontWeight: 900, color: '#3b82f6' }}>{formatCLP(charged)}</span>
-                      </div>
-                    </div>
 
-                    <button
-                      onClick={() => handleCreatePaymentLink(paymentModalTarget!)}
-                      disabled={isGeneratingPayment || isGeneratingSub}
-                      style={{ width: '100%', padding: '1.1rem', borderRadius: '1rem', border: 'none', background: isGeneratingPayment ? '#3d2bb3' : '#0a0080', color: '#fff', fontWeight: 900, fontSize: '0.95rem', cursor: isGeneratingPayment ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.75rem', boxShadow: '0 10px 25px rgba(10,0,128,0.28)', transition: 'all 0.2s', marginBottom: '0.6rem' }}>
-                      {isGeneratingPayment ? (
-                        <><span className="premium-spinner" style={{ width: '16px', height: '16px', borderTopColor: '#fff', borderRightColor: 'rgba(255,255,255,0.6)' }} /> Redirigiendo a portal seguro...</>
-                      ) : (
-                        <MpLogo variant="white" height={34} />
-                      )}
-                    </button>
-
-                    {publicAcademy?.slug === 'escueladeboxeolaserena'
-                      && !isGroup
-                      && !singlePendingPromo
-                      && studentsArr[0]
-                      && !String(studentsArr[0].plan || '').toLowerCase().includes('diario')
-                      && myLaSerenaSub?.status !== 'authorized' && (
-                      <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '0.9rem', marginTop: '0.25rem' }}>
-                        <div style={{ fontSize: '0.68rem', fontWeight: 900, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '0.35rem', textAlign: 'center' }}>
-                          O activa tu suscripción mensual automática
+                      <div style={{ background: '#f8fafc', borderRadius: '1rem', padding: '1rem 1.1rem', border: '1px solid #e2e8f0' }}>
+                        {singleStudent && (
+                          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.45rem 0', borderBottom: '1px solid #f1f5f9' }}>
+                            <span style={{ fontSize: '0.82rem', color: '#475569', fontWeight: 600 }}>Cobertura</span>
+                            <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#047857' }}>
+                              {singlePendingPromo
+                                ? `${singlePendingPromo.benefitMonths} meses`
+                                : `Hasta ${fmtShortPayIso(projectedUntilIso)}`}
+                            </span>
+                          </div>
+                        )}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.45rem 0', borderBottom: '1px solid #f1f5f9' }}>
+                          <span style={{ fontSize: '0.82rem', color: '#475569', fontWeight: 600 }}>
+                            {effectiveMonths > 1 ? `${effectiveMonths} meses × ${formatCLP(singleMonthlyBase)}` : 'Mensualidad'}
+                          </span>
+                          <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a' }}>{formatCLP(baseAmount - enrollmentExtra)}</span>
                         </div>
-                        <p style={{ fontSize: '0.74rem', color: '#475569', textAlign: 'center', margin: '0 0 0.7rem', lineHeight: 1.45 }}>
-                          Se descontarán <b>{formatCLP(charged)}/mes</b> automáticamente vía Mercado Pago desde hoy. Puedes pausar o cancelar cuando quieras.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => handleCreateStudentSubscription(studentsArr[0])}
-                          disabled={isGeneratingPayment || isGeneratingSub}
-                          style={{ width: '100%', padding: '0.95rem', borderRadius: '1rem', border: '1.5px solid #C81E2B', background: '#fff', color: '#C81E2B', fontWeight: 900, fontSize: '0.88rem', cursor: isGeneratingSub ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}
-                        >
-                          {isGeneratingSub ? 'Preparando suscripción...' : 'Activar suscripción mensual automática'}
-                        </button>
+                        {enrollmentExtra > 0 && (
+                          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.45rem 0', borderBottom: '1px solid #f1f5f9' }}>
+                            <span style={{ fontSize: '0.82rem', color: '#475569', fontWeight: 600 }}>Inscripción única</span>
+                            <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a' }}>{formatCLP(enrollmentExtra)}</span>
+                          </div>
+                        )}
+                        {surcharge > 0 && (
+                          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.45rem 0', borderBottom: '1px solid #f1f5f9' }}>
+                            <span style={{ fontSize: '0.82rem', color: '#475569', fontWeight: 600 }}>Cargo Mercado Pago</span>
+                            <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#ef4444' }}>+ {formatCLP(surcharge)}</span>
+                          </div>
+                        )}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.7rem 0 0.1rem' }}>
+                          <span style={{ fontSize: '0.96rem', fontWeight: 900, color: '#0f172a' }}>Total</span>
+                          <span style={{ fontSize: '1.08rem', fontWeight: 900, color: '#0a0080' }}>{formatCLP(charged)}</span>
+                        </div>
                       </div>
-                    )}
-                  </motion.div>
 
-                  <p style={{ fontSize: '0.6rem', color: '#94a3b8', textAlign: 'center', marginTop: '1rem', lineHeight: 1.4 }}>
-                    Pagos procesados de forma segura. Ante cualquier duda,{' '}
-                    <a href="mailto:contacto@dpsistemas.cl" style={{ color: '#16C47A', fontWeight: 700 }}>contáctanos</a>.
-                  </p>
+                      <button
+                        onClick={() => handleCreatePaymentLink(paymentModalTarget!, effectiveMonths)}
+                        disabled={isGeneratingPayment || isGeneratingSub}
+                        style={{ width: '100%', padding: '1rem', borderRadius: '0.95rem', border: 'none', background: isGeneratingPayment ? '#3d2bb3' : '#0a0080', color: '#fff', fontWeight: 900, fontSize: '0.95rem', cursor: isGeneratingPayment ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.75rem', boxShadow: '0 8px 22px rgba(10,0,128,0.22)' }}
+                      >
+                        {isGeneratingPayment ? (
+                          <><span className="premium-spinner" style={{ width: '16px', height: '16px', borderTopColor: '#fff', borderRightColor: 'rgba(255,255,255,0.6)' }} /> Abriendo Mercado Pago...</>
+                        ) : (
+                          <MpLogo variant="white" height={32} />
+                        )}
+                      </button>
+                    </motion.div>
+                  ) : singleStudent ? (
+                    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                      <div style={{ background: '#f8fafc', borderRadius: '1rem', padding: '1rem 1.1rem', border: '1px solid #e2e8f0' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.45rem 0', borderBottom: '1px solid #f1f5f9' }}>
+                          <span style={{ fontSize: '0.82rem', color: '#475569', fontWeight: 600 }}>Plan</span>
+                          <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a' }}>{planLabel(singleStudent.plan)}</span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.45rem 0', borderBottom: '1px solid #f1f5f9' }}>
+                          <span style={{ fontSize: '0.82rem', color: '#475569', fontWeight: 600 }}>Primer cobro</span>
+                          <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#047857' }}>
+                            {patStartIso > todayIsoNow ? fmtShortPayIso(patStartIso) : 'Hoy'}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.65rem 0 0.1rem' }}>
+                          <span style={{ fontSize: '0.94rem', fontWeight: 900, color: '#0f172a' }}>Cobro mensual</span>
+                          <span style={{ fontSize: '1.05rem', fontWeight: 900, color: '#0a0080' }}>{formatCLP(patPricing.charged)}/mes</span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleCreateStudentSubscription(singleStudent)}
+                        disabled={isGeneratingPayment || isGeneratingSub}
+                        style={{ width: '100%', padding: '1rem', borderRadius: '0.95rem', border: 'none', background: '#0f172a', color: '#fff', fontWeight: 800, fontSize: '0.9rem', cursor: isGeneratingSub ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', fontFamily: 'inherit' }}
+                      >
+                        {isGeneratingSub ? 'Preparando suscripción...' : 'Activar pago automático'}
+                      </button>
+                    </motion.div>
+                  ) : null}
                 </div>
               </motion.div>
             </motion.div>

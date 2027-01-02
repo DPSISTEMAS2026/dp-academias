@@ -2594,6 +2594,7 @@ app.post('/api/students/:id/sync-payments', async (req, res) => {
             const extParts = String(pay.external_reference || '').split(',').map(x => x.trim()).filter(Boolean);
             const isFamily = extParts.length > 1;
             const perAmount = isFamily ? Math.round(Number(pay.transaction_amount || 0) / extParts.length) : Number(pay.transaction_amount || 0);
+            const paidMonths = isFamily ? 1 : Math.max(1, Math.min(12, parseInt(pay.metadata?.months || '1', 10) || 1));
             const resApply = await applyConfirmedMpPaymentToStudent({
                 student: currentStudent,
                 academiaId,
@@ -2601,6 +2602,7 @@ app.post('/api/students/:id/sync-payments', async (req, res) => {
                 amount: perAmount,
                 method: isFamily ? 'Mercado Pago (Familiar)' : 'Mercado Pago',
                 txId: String(pay.id),
+                months: paidMonths,
             });
             if (resApply.updated && resApply.student) {
                 currentStudent = resApply.student;
@@ -2832,31 +2834,28 @@ async function findStudentsForMpPayment({ externalRef, payerEmail, description, 
     return { students: matched, acSlug };
 }
 
-async function applyConfirmedMpPaymentToStudent({ student, academiaId, acSlug = '', payDate, amount, method, txId }) {
+async function applyConfirmedMpPaymentToStudent({ student, academiaId, acSlug = '', payDate, amount, method, txId, months = 1 }) {
     if (!student || !student.id) return { updated: false, addedTx: false, student: null };
     const cleanTxId = String(txId || '').trim();
     const cleanPayDate = toChileDateString(payDate);
+    const cleanMonths = Math.max(1, Math.min(12, Math.round(Number(months) || 1)));
     const history = Array.isArray(student.history) ? [...student.history] : [];
     const alreadyHasTx = Boolean(cleanTxId) && history.some((h) => h && String(h.transaction_id || '') === cleanTxId);
-
-    if (!alreadyHasTx) {
-        history.push({
-            date: cleanPayDate,
-            status: 'Completado',
-            amount: Number(amount) || 0,
-            method: method || 'Mercado Pago',
-            transaction_id: cleanTxId || undefined,
-        });
-    }
 
     const nextFicha = student.ficha && typeof student.ficha === 'object'
         ? { ...student.ficha, enrollmentPaid: true }
         : { enrollmentPaid: true };
+    const prevValidUntilIso = normalizeIsoDateOnly(nextFicha.validUntil);
     if (nextFicha.validUntil && cleanPayDate >= String(nextFicha.validUntil).slice(0, 10)) {
         delete nextFicha.validUntil;
     }
 
+    const prevDate = typeof student.lastpaymentdate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(student.lastpaymentdate)
+        ? student.lastpaymentdate.slice(0, 10)
+        : null;
+
     let promoValidUntil = null;
+    let computedValidUntil = null;
     if (nextFicha.pendingPromo && Number(nextFicha.pendingPromo.benefitMonths) >= 1) {
         const pp = nextFicha.pendingPromo;
         promoValidUntil = computePromoValidUntil(cleanPayDate, pp.benefitMonths);
@@ -2879,17 +2878,45 @@ async function applyConfirmedMpPaymentToStudent({ student, academiaId, acSlug = 
                 .then(() => {})
                 .catch(() => {});
         }
+    } else if (!alreadyHasTx && isCohortPlan(student.plan)) {
+        // Extiende vigencia sin perder días ya pagados: si está al día, suma desde validUntil o lastPay+30d
+        let baseStartIso = cleanPayDate;
+        if (prevValidUntilIso && prevValidUntilIso > cleanPayDate) {
+            baseStartIso = prevValidUntilIso;
+        } else if (student.ispaid === true && prevDate) {
+            const prevCycleEnd = DateTime.fromISO(prevDate, { zone: 'America/Santiago' }).plus({ days: 30 }).toISODate();
+            if (prevCycleEnd && prevCycleEnd > cleanPayDate) {
+                baseStartIso = prevCycleEnd;
+            }
+        }
+        const baseDt = DateTime.fromISO(baseStartIso, { zone: 'America/Santiago' }).startOf('day');
+        if (baseDt.isValid) {
+            computedValidUntil = baseDt.plus({ months: cleanMonths }).toISODate();
+            if (computedValidUntil) {
+                nextFicha.validUntil = computedValidUntil;
+            }
+        }
+    }
+
+    const effectiveValidUntil = promoValidUntil || computedValidUntil || null;
+    if (!alreadyHasTx) {
+        history.push({
+            date: cleanPayDate,
+            status: 'Completado',
+            amount: Number(amount) || 0,
+            method: method || 'Mercado Pago',
+            transaction_id: cleanTxId || undefined,
+            months: cleanMonths,
+            ...(effectiveValidUntil ? { coveredUntil: effectiveValidUntil } : {}),
+        });
     }
 
     const paidExtra = await buildKodomoPaidFields(academiaId, { ...student, ficha: nextFicha }, cleanPayDate);
     const latestDate = latestCompletedPaymentDate(history) || cleanPayDate;
-    const prevDate = typeof student.lastpaymentdate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(student.lastpaymentdate)
-        ? student.lastpaymentdate.slice(0, 10)
-        : null;
     const bestDate = (!prevDate || latestDate >= prevDate) ? latestDate : prevDate;
 
-    const computedMonth = promoValidUntil
-        ? promoValidUntil.slice(0, 7)
+    const computedMonth = effectiveValidUntil
+        ? effectiveValidUntil.slice(0, 7)
         : (paidExtra.lastpaymentmonth || bestDate.slice(0, 7));
     const prevMonth = typeof student.lastpaymentmonth === 'string' && /^\d{4}-\d{2}/.test(student.lastpaymentmonth)
         ? student.lastpaymentmonth.slice(0, 7)
@@ -2901,13 +2928,14 @@ async function applyConfirmedMpPaymentToStudent({ student, academiaId, acSlug = 
         const { data: acRow } = await supabase.from('academias').select('slug').eq('id', Number(academiaId)).maybeSingle();
         slugResolved = String(acRow?.slug || '').toLowerCase();
     }
-    const shouldBePaid = student.ispaid === true || isPaymentDateStillValid(bestDate, slugResolved, student.plan);
+    const shouldBePaid = student.ispaid === true || Boolean(effectiveValidUntil && effectiveValidUntil >= chileDateStr()) || isPaymentDateStillValid(bestDate, slugResolved, student.plan);
 
     const needsRepair =
         !alreadyHasTx ||
         (shouldBePaid && student.ispaid !== true) ||
         student.lastpaymentdate !== bestDate ||
         student.lastpaymentmonth !== bestMonth ||
+        (effectiveValidUntil && normalizeIsoDateOnly(student.ficha?.validUntil) !== effectiveValidUntil) ||
         (paidExtra.scheduledclasses && JSON.stringify(paidExtra.scheduledclasses) !== JSON.stringify(student.scheduledclasses || []));
 
     if (!needsRepair) {
@@ -2951,11 +2979,14 @@ app.post('/api/checkout', async (req, res) => {
     try {
         const academiaId = academyIdOr401(req, res);
         if (!academiaId) return;
-        const { student, students, amount, withSurcharge } = req.body;
+        const { student, students, amount, withSurcharge, months: rawMonths, isAdvance } = req.body;
         const isGroup = Array.isArray(students) && students.length > 0;
+        const requestedMonths = isGroup ? 1 : Math.max(1, Math.min(6, Math.round(Number(rawMonths) || 1)));
+        const allowAdvance = !isGroup && (Boolean(isAdvance) || requestedMonths > 1);
 
         // ===== GUARD ANTI-DOBLE-COBRO =====
-        // Verificar que ningún alumno ya pagó este mes (o meses futuros adelantados)
+        // Si es pago normal sin adelanto, bloquea doble cobro del mismo mes.
+        // Si es pago adelantado (1-6 meses), permite extender vigencia hasta un máximo razonable (6 meses).
         const currentMonth = new Date().toISOString().substring(0, 7); // "2026-07"
         const idsToCheck = isGroup
             ? students.map(s => s.id)
@@ -2965,28 +2996,38 @@ app.post('/api/checkout', async (req, res) => {
         if (idsToCheck.length > 0) {
             const { data: owned } = await supabase
                 .from('students')
-                .select('id, name, ispaid, plan, birthdate, lastpaymentmonth, ficha, history, monthlyfee')
+                .select('id, name, ispaid, plan, birthdate, lastpaymentdate, lastpaymentmonth, ficha, history, monthlyfee')
                 .in('id', idsToCheck)
                 .eq('academia_id', academiaId);
             if (!owned || owned.length !== idsToCheck.length) {
                 return res.status(403).json({ error: 'Alumno no pertenece a esta academia.' });
             }
             ownedRows = owned;
-            const studentRecords = owned.filter((s) => s.ispaid === true && isCohortPlan(s.plan));
+            if (allowAdvance && ownedRows[0]) {
+                const maxAheadIso = DateTime.now().setZone('America/Santiago').plus({ months: 6 }).toISODate();
+                const currentValid = normalizeIsoDateOnly(ownedRows[0]?.ficha?.validUntil);
+                if (currentValid && maxAheadIso && currentValid > maxAheadIso) {
+                    return res.status(400).json({
+                        error: `Ya tienes mensualidad cubierta hasta ${currentValid}.`,
+                    });
+                }
+            } else {
+                const studentRecords = owned.filter((s) => s.ispaid === true && isCohortPlan(s.plan));
 
-            // Bloquear si lastpaymentmonth >= mes actual (cubre este mes Y pagos adelantados)
-            const alreadyPaid = (studentRecords || []).filter(s =>
-                s.lastpaymentmonth && s.lastpaymentmonth >= currentMonth
-            );
+                // Bloquear si lastpaymentmonth >= mes actual (cubre este mes Y pagos adelantados)
+                const alreadyPaid = (studentRecords || []).filter(s =>
+                    s.lastpaymentmonth && s.lastpaymentmonth >= currentMonth
+                );
 
-            if (alreadyPaid.length > 0) {
-                const names = alreadyPaid.map(s => s.name).join(', ');
-                const paidUntil = alreadyPaid.map(s => s.lastpaymentmonth).join(', ');
-                console.warn(`[CHECKOUT-GUARD] Bloqueado: ${names} — pagado hasta ${paidUntil}`);
-                return res.status(400).json({
-                    error: `Este alumno ya tiene sus pagos al día hasta ${alreadyPaid[0].lastpaymentmonth}. No es necesario volver a pagar.`,
-                    alreadyPaid: alreadyPaid.map(s => ({ name: s.name, paidUntil: s.lastpaymentmonth }))
-                });
+                if (alreadyPaid.length > 0) {
+                    const names = alreadyPaid.map(s => s.name).join(', ');
+                    const paidUntil = alreadyPaid.map(s => s.lastpaymentmonth).join(', ');
+                    console.warn(`[CHECKOUT-GUARD] Bloqueado: ${names} — pagado hasta ${paidUntil}`);
+                    return res.status(400).json({
+                        error: `Este alumno ya tiene sus pagos al día hasta ${alreadyPaid[0].lastpaymentmonth}. Usa "Adelantar" si deseas pagar meses futuros.`,
+                        alreadyPaid: alreadyPaid.map(s => ({ name: s.name, paidUntil: s.lastpaymentmonth }))
+                    });
+                }
             }
         }
         // ===== FIN GUARD =====
@@ -3041,6 +3082,10 @@ app.post('/api/checkout', async (req, res) => {
                 if (pl === 'verano') return `Escuela de Verano (2 meses · 16 clases) ${brand.name} - ${name}`;
                 if (!isCohortPlan(pl)) return `Clase individual ${brand.name} - ${name}`;
             }
+            if (!isGroup && (allowAdvance || requestedMonths > 1)) {
+                const mTxt = requestedMonths === 1 ? '1 mes adelantado' : `${requestedMonths} meses`;
+                return `Mensualidad (${mTxt}) ${brand.name} - ${name}`;
+            }
             return `Mensualidad ${brand.name} - ${name}`;
         };
 
@@ -3059,8 +3104,10 @@ app.post('/api/checkout', async (req, res) => {
             };
         }) : (() => {
             const pp = pendingPromoFor(student.id);
+            const rec = ownedById.get(String(student.id));
             const extraEnroll = needsEnrollmentFor(student.id) ? NORTHSIDE_ENROLLMENT_FEE : 0;
-            const base = (pp ? Number(pp.totalCharge) : Number(amount)) + extraEnroll;
+            const monthlyBase = Number(rec?.monthlyfee || 0) > 0 ? Number(rec.monthlyfee) : Number(amount);
+            const base = (pp ? Number(pp.totalCharge) : (allowAdvance ? (monthlyBase * requestedMonths) : Number(amount))) + extraEnroll;
             return [
                 {
                     id: student.id,
@@ -3108,7 +3155,12 @@ app.post('/api/checkout', async (req, res) => {
                     email: isGroup ? students[0].email : student.email
                 },
                 external_reference: isGroup ? students.map(s => s.id).join(',') : student.id.toString(),
-                metadata: { academia_id: academiaId, sede_id: targetSedeId },
+                metadata: {
+                    academia_id: academiaId,
+                    sede_id: targetSedeId,
+                    months: requestedMonths,
+                    is_advance: allowAdvance ? '1' : '0',
+                },
                 back_urls: {
                     success: `${returnOrigin}${returnBasePath}/?payment=success&rt=${rtParam}`.replace('/acceso/?', '/acceso?'),
                     failure: `${returnOrigin}${returnBasePath}/?payment=failure&rt=${rtParam}`.replace('/acceso/?', '/acceso?'),
@@ -3321,7 +3373,7 @@ app.post('/api/mp/create-subscription', async (req, res) => {
         if (studentId) {
             const { data } = await supabase
                 .from('students')
-                .select('id, name, email, sede_id, academia_id, plan, monthlyfee, ficha, history')
+                .select('id, name, email, sede_id, academia_id, plan, monthlyfee, ispaid, lastpaymentdate, ficha, history')
                 .eq('id', String(studentId))
                 .eq('academia_id', academiaId)
                 .maybeSingle();
@@ -3384,8 +3436,21 @@ app.post('/api/mp/create-subscription', async (req, res) => {
         const reason = `${brand.name} · ${resolvedPlanLabel}${student?.name ? ` (${student.name})` : ''}`.slice(0, 240);
 
         const studentFichaForPat = student ? pickFicha(student) : null;
-        const rawPatStart = normalizeIsoDateOnly(req.body?.billingStartDate || studentFichaForPat?.billingStartDate);
+        let rawPatStart = normalizeIsoDateOnly(req.body?.billingStartDate || studentFichaForPat?.billingStartDate);
         const todayIsoChile = chileDateStr();
+        if (!rawPatStart && student?.ispaid === true) {
+            const existingValid = normalizeIsoDateOnly(studentFichaForPat?.validUntil);
+            if (existingValid && existingValid > todayIsoChile) {
+                rawPatStart = existingValid;
+            } else if (typeof student.lastpaymentdate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(student.lastpaymentdate)) {
+                const nextCycleIso = DateTime.fromISO(student.lastpaymentdate.slice(0, 10), { zone: 'America/Santiago' })
+                    .plus({ months: 1 })
+                    .toISODate();
+                if (nextCycleIso && nextCycleIso > todayIsoChile) {
+                    rawPatStart = nextCycleIso;
+                }
+            }
+        }
         const patStartDateIso = rawPatStart && rawPatStart > todayIsoChile
             ? `${rawPatStart}T12:00:00.000-03:00`
             : null;
@@ -3455,6 +3520,7 @@ app.post('/api/mp/create-subscription', async (req, res) => {
             amount: chargeAmount,
             base_amount: numericAmount,
             surcharge_applied: applySurcharge,
+            start_date: rawPatStart && rawPatStart > todayIsoChile ? rawPatStart : todayIsoChile,
             subscription: savedSub || null,
         });
     } catch (error) {
@@ -4231,6 +4297,10 @@ app.post('/api/webhooks', async (req, res) => {
                         ? 'Transferencia MP'
                         : (matchedStudents.length > 1 ? 'Mercado Pago (Familiar)' : 'Mercado Pago');
 
+                const paidMonths = matchedStudents.length > 1
+                    ? 1
+                    : Math.max(1, Math.min(12, parseInt(payDetails.metadata?.months || '1', 10) || 1));
+
                 for (const student of matchedStudents) {
                     const applied = await applyConfirmedMpPaymentToStudent({
                         student,
@@ -4240,6 +4310,7 @@ app.post('/api/webhooks', async (req, res) => {
                         amount: historyAmount,
                         method: payMethod,
                         txId: String(paymentId),
+                        months: paidMonths,
                     });
                     if (applied.updated) {
                         console.log(`Student ${student.name} (${student.id}) updated successfully via Webhook (${paymentId}).`);
@@ -4316,6 +4387,9 @@ app.post('/api/payments/confirm-return', async (req, res) => {
                             });
                             const historyAmount = matchedStudents.length > 1 ? Math.round(amount / matchedStudents.length) : amount;
                             const payMethod = matchedStudents.length > 1 ? 'Mercado Pago (Familiar)' : 'Mercado Pago';
+                            const paidMonths = matchedStudents.length > 1
+                                ? 1
+                                : Math.max(1, Math.min(12, parseInt(payDetails.metadata?.months || '1', 10) || 1));
 
                             for (const student of matchedStudents) {
                                 const applied = await applyConfirmedMpPaymentToStudent({
@@ -4326,6 +4400,7 @@ app.post('/api/payments/confirm-return', async (req, res) => {
                                     amount: historyAmount,
                                     method: payMethod,
                                     txId: String(paymentId),
+                                    months: paidMonths,
                                 });
                                 if (applied.student) updatedStudents.push(formatStudent(applied.student));
                             }
@@ -4581,6 +4656,9 @@ async function syncTransferPaymentsForSede(sedeId) {
             const payMethod = isTransfer
                 ? 'Transferencia MP'
                 : (matchedStudents.length > 1 ? 'Mercado Pago (Familiar)' : 'Mercado Pago');
+            const paidMonths = matchedStudents.length > 1
+                ? 1
+                : Math.max(1, Math.min(12, parseInt(payment.metadata?.months || '1', 10) || 1));
 
             for (const student of matchedStudents) {
                 const latestLocal = studentMap.get(String(student.id)) || student;
@@ -4593,6 +4671,7 @@ async function syncTransferPaymentsForSede(sedeId) {
                     amount: perStudentAmount,
                     method: payMethod,
                     txId,
+                    months: paidMonths,
                 });
 
                 if (applied.updated && applied.student) {
@@ -7426,6 +7505,94 @@ app.post('/api/auth/login', async (req, res) => {
 });
 
 // --- WHATSAPP API INTEGRATION ENDPOINTS (Meta Cloud API · Plantillas UTILITY) ---
+// Academias excluidas explícitamente de mensajería DP Academias (demo pública y externas como Alliance)
+const WHATSAPP_EXCLUDED_ACADEMY_IDS = new Set([1, 6]);
+const WHATSAPP_EXCLUDED_SLUGS = new Set(['dpdemo', 'allianceprovidencia']);
+
+function isWhatsAppAcademyExcluded(academiaId, slug = '') {
+    if (WHATSAPP_EXCLUDED_ACADEMY_IDS.has(Number(academiaId))) return true;
+    const cleanSlug = String(slug || '').trim().toLowerCase();
+    return Boolean(cleanSlug && WHATSAPP_EXCLUDED_SLUGS.has(cleanSlug));
+}
+
+function formatWhatsAppPlanName(rawPlan, pendingPromo = null) {
+    const clean = String(rawPlan || '').trim();
+    let label = clean;
+    const lower = clean.toLowerCase();
+    if (!clean) {
+        label = 'Mensualidad';
+    } else if (/^1(x)?$/i.test(clean) || lower === '1 x semana' || lower === '1x semana') {
+        label = 'Plan 1x Semana';
+    } else if (/^2(x)?$/i.test(clean) || lower === '2 x semana' || lower === '2x semana') {
+        label = 'Plan 2x Semana';
+    } else if (/^3(x)?$/i.test(clean) || lower === '3 x semana' || lower === '3x semana') {
+        label = 'Plan 3x Semana';
+    } else if (/^4(x)?$/i.test(clean) || lower === '4 x semana' || lower === '4x semana') {
+        label = 'Plan 4x Semana';
+    } else if (lower === 'ilimitado' || lower === 'full') {
+        label = 'Plan Ilimitado';
+    } else if (lower === 'full rana') {
+        label = 'Plan Full Rana';
+    } else if (lower === 'bjj' || lower === 'mma' || lower === 'bjj + mma' || lower === 'boxeo' || lower === 'karate') {
+        label = `Plan ${clean}`;
+    } else if (lower.startsWith('alliance_')) {
+        const map = {
+            alliance_adult_monthly: 'Plan Adulto Mensual',
+            alliance_kids_monthly: 'Plan Kids Mensual',
+            alliance_adult_auto_semiannual: 'Plan Adulto Semestral',
+            alliance_adult_auto_annual: 'Plan Adulto Anual',
+        };
+        label = map[lower] || 'Mensualidad';
+    } else if (!/^(plan|mensualidad|escuela|clase|promo)/i.test(clean)) {
+        label = `Plan ${clean}`;
+    }
+    if (pendingPromo?.title) {
+        return `${pendingPromo.title} (${label})`;
+    }
+    return label;
+}
+
+function isExcludedAdminOrSupportStudent(student, adminEmailSet) {
+    if (!student) return true;
+    const email = String(student.email || '').trim().toLowerCase();
+    const idStr = String(student.id || '').trim().toLowerCase();
+    const nameStr = String(student.name || '').trim().toLowerCase();
+    const planStr = String(student.plan || '').trim().toLowerCase();
+    if (email && (adminEmailSet.has(email) || email === 'contacto@dpsistemas.cl' || email.endsWith('@dpsistemas.cl'))) {
+        return true;
+    }
+    if (nameStr === 'dp soporte' || idStr.includes('dp-test') || idStr.includes('dp-diego') || idStr.includes('dp_soporte')) {
+        return true;
+    }
+    if (planStr.includes('profesor') || planStr.includes('desc. 100%')) {
+        return true;
+    }
+    return false;
+}
+
+// Marca determinista exclusivamente desde BD para WhatsApp (jamás depende de req.origin ni de otro tenant)
+async function getDeterministicWhatsAppBrand(academiaId) {
+    const numId = Number(academiaId);
+    if (!numId) return null;
+    const { data: row } = await supabase
+        .from('academias')
+        .select('id, slug, name, custom_domain')
+        .eq('id', numId)
+        .maybeSingle();
+    if (!row) return null;
+    const cleanDomain = String(row.custom_domain || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '').trim();
+    const cleanSlug = String(row.slug || '').trim().toLowerCase();
+    const loginUrl = cleanDomain
+        ? `https://${cleanDomain}/acceso`
+        : `https://academias.dpsistemas.cl/acceso${cleanSlug ? `?academia=${encodeURIComponent(cleanSlug)}` : ''}`;
+    return {
+        id: Number(row.id),
+        slug: cleanSlug,
+        name: String(row.name || '').trim(),
+        customDomain: cleanDomain,
+        loginUrl,
+    };
+}
 
 function formatWhatsAppPhone(phone) {
     if (!phone) return '';
@@ -7451,12 +7618,15 @@ function formatDueDateEsCL(iso) {
     return dt.setLocale('es').toFormat('dd LLL yyyy');
 }
 
-function buildWhatsAppReminderPreview({ firstName, academyName, planName, amount, dueLabel, loginUrl }) {
+function buildWhatsAppReminderPreview({ firstName, academyName, planName, amount, dueLabel, loginUrl, stage = 'pre3' }) {
     const amountTxt = `$${Math.round(Number(amount) || 0).toLocaleString('es-CL')}`;
+    if (stage === 'overdue' && String(process.env.WHATSAPP_OVERDUE_TEMPLATE_NAME || '').trim()) {
+        return `Hola ${firstName}, te avisamos desde ${academyName} que tu ${planName} (${amountTxt}) venció el ${dueLabel}. Puedes regularizarlo ingresando a tu portal o app: ${loginUrl}`;
+    }
     return `Hola ${firstName}, te escribimos desde ${academyName} para recordarte tu ${planName} (${amountTxt}), con vencimiento el ${dueLabel}. Puedes revisarlo o pagarlo ingresando a tu portal o app: ${loginUrl}`;
 }
 
-async function sendWhatsAppMonthlyTemplate({ phone, firstName, academyName, planName, amount, dueLabel, loginUrl }) {
+async function sendWhatsAppMonthlyTemplate({ phone, firstName, academyName, planName, amount, dueLabel, loginUrl, stage = 'pre3' }) {
     const formattedPhone = formatWhatsAppPhone(phone);
     if (!formattedPhone || formattedPhone.length < 10) {
         return { ok: false, mode: 'INVALID_PHONE', error: 'Teléfono inválido para WhatsApp.' };
@@ -7474,9 +7644,12 @@ async function sendWhatsAppMonthlyTemplate({ phone, firstName, academyName, plan
         amount,
         dueLabel: cleanDue,
         loginUrl: cleanUrl,
+        stage,
     });
 
-    const templateName = String(process.env.WHATSAPP_TEMPLATE_NAME || 'dp_recordatorio_mensualidad').trim();
+    const overdueTpl = String(process.env.WHATSAPP_OVERDUE_TEMPLATE_NAME || 'dp_mensualidad_vencida').trim();
+    const defaultTpl = String(process.env.WHATSAPP_TEMPLATE_NAME || 'dp_recordatorio_mensualidad').trim();
+    const preferredTpl = (stage === 'overdue' && overdueTpl) ? overdueTpl : defaultTpl;
     const templateLang = String(process.env.WHATSAPP_TEMPLATE_LANG || 'es').trim();
     const apiUrl = String(process.env.WHATSAPP_API_URL || 'https://graph.facebook.com/v21.0').replace(/\/+$/, '');
 
@@ -7485,7 +7658,7 @@ async function sendWhatsAppMonthlyTemplate({ phone, firstName, academyName, plan
             ok: true,
             mode: 'SIMULATION_MODE',
             recipient: formattedPhone,
-            templateName,
+            templateName: preferredTpl,
             preview,
             waMeUrl: `https://wa.me/${formattedPhone}?text=${encodeURIComponent(preview)}`,
         };
@@ -7493,43 +7666,59 @@ async function sendWhatsAppMonthlyTemplate({ phone, firstName, academyName, plan
 
     const token = String(process.env.WHATSAPP_API_TOKEN || '').trim();
     const phoneId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
-    const apiRes = await fetch(`${apiUrl}/${phoneId}/messages`, {
-        method: 'POST',
-        headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-            messaging_product: 'whatsapp',
-            recipient_type: 'individual',
-            to: formattedPhone,
-            type: 'template',
-            template: {
-                name: templateName,
-                language: { code: templateLang },
-                components: [
-                    {
-                        type: 'body',
-                        parameters: [
-                            { type: 'text', text: cleanFirst },
-                            { type: 'text', text: cleanAcademy },
-                            { type: 'text', text: cleanPlan },
-                            { type: 'text', text: amountTxt },
-                            { type: 'text', text: cleanDue },
-                            { type: 'text', text: cleanUrl },
-                        ],
-                    },
-                ],
+    const sendWithTemplate = async (tplName) => {
+        const res = await fetch(`${apiUrl}/${phoneId}/messages`, {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${token}`,
+                'Content-Type': 'application/json',
             },
-        }),
-    });
-    const data = await apiRes.json().catch(() => ({}));
+            body: JSON.stringify({
+                messaging_product: 'whatsapp',
+                recipient_type: 'individual',
+                to: formattedPhone,
+                type: 'template',
+                template: {
+                    name: tplName,
+                    language: { code: templateLang },
+                    components: [
+                        {
+                            type: 'body',
+                            parameters: [
+                                { type: 'text', text: cleanFirst },
+                                { type: 'text', text: cleanAcademy },
+                                { type: 'text', text: cleanPlan },
+                                { type: 'text', text: amountTxt },
+                                { type: 'text', text: cleanDue },
+                                { type: 'text', text: cleanUrl },
+                            ],
+                        },
+                    ],
+                },
+            }),
+        });
+        const body = await res.json().catch(() => ({}));
+        return { res, body };
+    };
+
+    let usedTemplate = preferredTpl;
+    let { res: apiRes, body: data } = await sendWithTemplate(usedTemplate);
+    // Si la plantilla de vencido aún está en revisión en Meta (error 132001 / template not found), cae limpio a la plantilla aprobada
+    if (!apiRes.ok && usedTemplate !== defaultTpl) {
+        const errCode = Number(data?.error?.code || 0);
+        const errMsg = String(data?.error?.message || '').toLowerCase();
+        if (errCode === 132001 || errCode === 132015 || errMsg.includes('template') || errMsg.includes('exist')) {
+            console.warn(`[WA] Plantilla ${usedTemplate} aún no disponible en Meta (${data?.error?.message}); usando ${defaultTpl}.`);
+            usedTemplate = defaultTpl;
+            ({ res: apiRes, body: data } = await sendWithTemplate(usedTemplate));
+        }
+    }
     if (!apiRes.ok) {
         return {
             ok: false,
             mode: 'LIVE_API',
             recipient: formattedPhone,
-            templateName,
+            templateName: usedTemplate,
             preview,
             error: data?.error?.message || `Error Meta API (${apiRes.status})`,
             details: data,
@@ -7539,48 +7728,71 @@ async function sendWhatsAppMonthlyTemplate({ phone, firstName, academyName, plan
         ok: true,
         mode: 'LIVE_API',
         recipient: formattedPhone,
-        templateName,
+        templateName: usedTemplate,
         preview,
         providerMessageId: data?.messages?.[0]?.id || null,
         responseData: data,
     };
 }
 
-async function computeDueWhatsAppCandidates({ academiaId, sedeId, autoCfg, req = null }) {
+async function computeDueWhatsAppCandidates({ academiaId, sedeId, autoCfg }) {
+    const numAcademyId = Number(academiaId);
+    const numSedeId = Number(sedeId);
+    const brand = await getDeterministicWhatsAppBrand(numAcademyId);
+    if (!brand || isWhatsAppAcademyExcluded(numAcademyId, brand.slug)) {
+        return {
+            brand: brand || { id: numAcademyId, slug: '', name: '', loginUrl: '' },
+            candidates: [],
+            alreadySentCount: 0,
+            excludedAcademy: true,
+        };
+    }
+
     const todayDt = DateTime.now().setZone('America/Santiago').startOf('day');
-    const todayIso = todayDt.toISODate();
     const excludeInactiveDays = Math.max(15, Number(autoCfg?.whatsappExcludeInactiveDays) || 60);
-    const cycleMode = autoCfg?.patCycleMode === '30_days_from_first_payment' ? '30_days_from_first_payment' : 'fixed_day';
+    // Ciclo estándar DP Academias: 30 días desde el último pago (o validUntil exacto).
+    // Solo usa día fijo si la sede lo eligió explícitamente en configuración.
+    const cycleMode = autoCfg?.patCycleMode === 'fixed_day' ? 'fixed_day' : '30_days_from_first_payment';
     const reminderDay = Math.min(28, Math.max(1, Number(autoCfg?.reminderDay) || 5));
 
-    const [brand, { data: students }, { data: activeSubs }, { data: sentLogs }] = await Promise.all([
-        getAcademyBrand(academiaId, req),
+    const [{ data: students }, { data: activeSubs }, { data: sentLogs }, { data: academyAdmins }] = await Promise.all([
         supabase
             .from('students')
-            .select('id, name, phone, plan, monthlyfee, ispaid, lastpaymentdate, lastpaymentmonth, joindate, ficha, history, sede_id')
-            .eq('academia_id', Number(academiaId))
-            .eq('sede_id', Number(sedeId)),
+            .select('id, academia_id, sede_id, name, email, phone, plan, monthlyfee, ispaid, lastpaymentdate, lastpaymentmonth, joindate, ficha, history')
+            .eq('academia_id', numAcademyId)
+            .eq('sede_id', numSedeId),
         supabase
             .from('student_subscriptions')
             .select('student_id')
-            .eq('academia_id', Number(academiaId))
+            .eq('academia_id', numAcademyId)
             .eq('status', 'authorized'),
         supabase
             .from('whatsapp_reminder_logs')
             .select('student_id, cycle_key, status')
-            .eq('academia_id', Number(academiaId))
+            .eq('academia_id', numAcademyId)
             .eq('status', 'sent'),
+        supabase
+            .from('admins')
+            .select('email')
+            .eq('academia_id', numAcademyId),
     ]);
 
     const patStudentIds = new Set((activeSubs || []).map((r) => String(r.student_id)));
     const sentSet = new Set((sentLogs || []).map((l) => `${String(l.student_id)}|${String(l.cycle_key)}`));
+    const adminEmailSet = new Set(
+        (academyAdmins || []).map((a) => String(a.email || '').trim().toLowerCase()).filter(Boolean)
+    );
 
     const candidates = [];
     let alreadySentCount = 0;
 
     for (const s of students || []) {
+        // Triple candado de aislamiento multi-tenant: jamás cruzar academias ni sedes
+        if (Number(s.academia_id) !== numAcademyId || Number(s.sede_id) !== numSedeId) continue;
+        if (isExcludedAdminOrSupportStudent(s, adminEmailSet)) continue;
+
         const fee = Number(s.monthlyfee) || 0;
-        if (fee <= 0) continue; // becado
+        if (fee <= 0) continue; // becado / sin cobro
         if (patStudentIds.has(String(s.id))) continue; // PAT automático activo
         const phone = formatWhatsAppPhone(s.phone);
         if (!phone || phone.length < 10) continue;
@@ -7590,7 +7802,10 @@ async function computeDueWhatsAppCandidates({ academiaId, sedeId, autoCfg, req =
             ? s.lastpaymentdate.slice(0, 10)
             : null;
 
-        // Excluir inactivos (> N días sin pago y sin validUntil vigente ni cobro programado futuro)
+        // Excluir inactivos (marcados Inactivo sin pago vigente)
+        if (ficha?.crossheroStatus === 'Inactivo' && !s.ispaid) {
+            continue;
+        }
         const rawValidUntil = ficha?.validUntil ? String(ficha.validUntil).slice(0, 10) : '';
         const validUntilDt = /^\d{4}-\d{2}-\d{2}$/.test(rawValidUntil)
             ? DateTime.fromISO(rawValidUntil, { zone: 'America/Santiago' }).startOf('day')
@@ -7603,66 +7818,59 @@ async function computeDueWhatsAppCandidates({ academiaId, sedeId, autoCfg, req =
             billingStartDt?.isValid && (!lastPayIso || lastPayIso < rawBillingStart)
         );
 
-        if (!validUntilDt?.isValid && !(usesBillingStartForFirstCycle && todayDt < billingStartDt)) {
-            if (!lastPayIso) {
-                const joinDt = s.joindate ? DateTime.fromISO(String(s.joindate).slice(0, 10), { zone: 'America/Santiago' }).startOf('day') : null;
-                if (ficha?.crossheroStatus === 'Inactivo' || (joinDt?.isValid && todayDt.diff(joinDt, 'days').days >= excludeInactiveDays)) {
-                    continue;
-                }
-            } else {
-                const lpDt = DateTime.fromISO(lastPayIso, { zone: 'America/Santiago' }).startOf('day');
-                if (lpDt.isValid && !s.ispaid && todayDt.diff(lpDt, 'days').days >= excludeInactiveDays) {
-                    continue;
-                }
+        // Excluir cuentas que nunca han registrado pago en la app (ni validUntil ni fecha de inicio programada)
+        if (!validUntilDt?.isValid && !lastPayIso && !(usesBillingStartForFirstCycle && !s.ispaid)) {
+            continue;
+        }
+
+        // Excluir alumnos inactivos > N días desde su último pago (cuando no tienen vigencia futura)
+        if (!validUntilDt?.isValid && lastPayIso) {
+            const lpDt = DateTime.fromISO(lastPayIso, { zone: 'America/Santiago' }).startOf('day');
+            if (lpDt.isValid && !s.ispaid && todayDt.diff(lpDt, 'days').days >= excludeInactiveDays) {
+                continue;
             }
         }
 
-        let dueIso = null;
-        let cycleKey = null;
-        let isDueNow = false;
-
+        let dueDt = null;
         if (validUntilDt?.isValid) {
-            dueIso = validUntilDt.toISODate();
-            cycleKey = dueIso;
-            const daysUntil = Math.round(validUntilDt.diff(todayDt, 'days').days);
-            isDueNow = daysUntil <= 3 && daysUntil >= -7;
+            dueDt = validUntilDt;
         } else if (usesBillingStartForFirstCycle && !s.ispaid) {
-            dueIso = billingStartDt.toISODate();
-            cycleKey = dueIso;
-            const daysUntil = Math.round(billingStartDt.diff(todayDt, 'days').days);
-            isDueNow = daysUntil <= 3 && daysUntil >= -7;
-        } else if (cycleMode === '30_days_from_first_payment') {
-            if (lastPayIso) {
-                const dueDt = DateTime.fromISO(lastPayIso, { zone: 'America/Santiago' }).startOf('day').plus({ days: 30 });
-                dueIso = dueDt.toISODate();
-                cycleKey = dueIso;
-                const daysUntil = Math.round(dueDt.diff(todayDt, 'days').days);
-                isDueNow = daysUntil <= 3 && daysUntil >= -7;
-            } else if (!s.ispaid) {
-                dueIso = todayIso;
-                cycleKey = todayIso.slice(0, 7);
-                isDueNow = true;
-            }
-        } else {
-            const fixedDue = todayDt.set({ day: Math.min(reminderDay, todayDt.daysInMonth) });
-            dueIso = fixedDue.toISODate();
-            cycleKey = todayIso.slice(0, 7);
-            const daysUntil = Math.round(fixedDue.diff(todayDt, 'days').days);
-            isDueNow = !s.ispaid && daysUntil <= 2;
+            dueDt = billingStartDt;
+        } else if (cycleMode === '30_days_from_first_payment' && lastPayIso) {
+            dueDt = DateTime.fromISO(lastPayIso, { zone: 'America/Santiago' }).startOf('day').plus({ days: 30 });
+        } else if (cycleMode === 'fixed_day' && !s.ispaid) {
+            dueDt = todayDt.set({ day: Math.min(reminderDay, todayDt.daysInMonth) });
         }
 
-        if (!isDueNow || !cycleKey) continue;
+        if (!dueDt?.isValid) continue;
+        const dueIso = dueDt.toISODate();
+        const daysUntil = Math.round(dueDt.diff(todayDt, 'days').days);
 
-        if (sentSet.has(`${String(s.id)}|${cycleKey}`)) {
+        // Dos avisos por ciclo:
+        // 1) pre3: 1 a 3 días antes del vencimiento
+        // 2) overdue: día de vencimiento hasta 7 días vencido (solo si venció; si pagó adelantado dueDt ya es futuro)
+        let stage = null;
+        let cycleKey = null;
+        if (daysUntil >= 1 && daysUntil <= 3) {
+            stage = 'pre3';
+            cycleKey = `${dueIso}:pre3`;
+        } else if (daysUntil <= 0 && daysUntil >= -7) {
+            stage = 'overdue';
+            cycleKey = `${dueIso}:overdue`;
+        } else {
+            continue;
+        }
+
+        const alreadySentThisStage = sentSet.has(`${String(s.id)}|${cycleKey}`)
+            || (stage === 'pre3' && sentSet.has(`${String(s.id)}|${dueIso}`));
+        if (alreadySentThisStage) {
             alreadySentCount++;
             continue;
         }
 
         const pendingPromo = !s.ispaid ? ficha?.pendingPromo : null;
         const chargeAmount = pendingPromo && Number(pendingPromo.totalCharge) > 0 ? Number(pendingPromo.totalCharge) : fee;
-        const planDisplay = pendingPromo?.title
-            ? `${pendingPromo.title} (${s.plan || 'Plan'})`
-            : (s.plan || 'Mensualidad');
+        const planDisplay = formatWhatsAppPlanName(s.plan, pendingPromo);
         const dueLabel = formatDueDateEsCL(dueIso);
         const firstName = String(s.name || 'Alumno').trim().split(/\s+/)[0] || 'Alumno';
         const preview = buildWhatsAppReminderPreview({
@@ -7672,9 +7880,13 @@ async function computeDueWhatsAppCandidates({ academiaId, sedeId, autoCfg, req =
             amount: chargeAmount,
             dueLabel,
             loginUrl: brand.loginUrl,
+            stage,
         });
 
         candidates.push({
+            academiaId: numAcademyId,
+            academiaSlug: brand.slug,
+            sedeId: numSedeId,
             studentId: String(s.id),
             studentName: s.name,
             firstName,
@@ -7683,6 +7895,7 @@ async function computeDueWhatsAppCandidates({ academiaId, sedeId, autoCfg, req =
             amount: chargeAmount,
             dueDate: dueIso,
             dueLabel,
+            stage,
             cycleKey,
             academyName: brand.name,
             loginUrl: brand.loginUrl,
@@ -7690,11 +7903,23 @@ async function computeDueWhatsAppCandidates({ academiaId, sedeId, autoCfg, req =
         });
     }
 
-    return { brand, candidates, alreadySentCount };
+    return { brand, candidates, alreadySentCount, excludedAcademy: false };
 }
 
-async function runWhatsAppRemindersForSede({ academiaId, sedeId, autoCfg, dryRun = false, onlyStudentId = null, req = null }) {
-    const { candidates, alreadySentCount } = await computeDueWhatsAppCandidates({ academiaId, sedeId, autoCfg, req });
+async function runWhatsAppRemindersForSede({ academiaId, sedeId, autoCfg, dryRun = false, onlyStudentId = null }) {
+    const numAcademyId = Number(academiaId);
+    const numSedeId = Number(sedeId);
+    if (isWhatsAppAcademyExcluded(numAcademyId)) {
+        return { mode: 'EXCLUDED_ACADEMY', eligible: 0, alreadySent: 0, sent: 0, failed: 0, candidates: [] };
+    }
+    const { brand, candidates, alreadySentCount, excludedAcademy } = await computeDueWhatsAppCandidates({
+        academiaId: numAcademyId,
+        sedeId: numSedeId,
+        autoCfg,
+    });
+    if (excludedAcademy) {
+        return { mode: 'EXCLUDED_ACADEMY', eligible: 0, alreadySent: 0, sent: 0, failed: 0, candidates: [] };
+    }
     const filtered = onlyStudentId
         ? candidates.filter((c) => String(c.studentId) === String(onlyStudentId))
         : candidates;
@@ -7703,6 +7928,9 @@ async function runWhatsAppRemindersForSede({ academiaId, sedeId, autoCfg, dryRun
     if (dryRun || !configured) {
         return {
             mode: configured ? 'DRY_RUN' : 'SIMULATION_MODE',
+            academiaId: numAcademyId,
+            academyName: brand?.name || '',
+            loginUrl: brand?.loginUrl || '',
             eligible: filtered.length,
             alreadySent: alreadySentCount,
             sent: 0,
@@ -7715,6 +7943,10 @@ async function runWhatsAppRemindersForSede({ academiaId, sedeId, autoCfg, dryRun
     let failed = 0;
     const results = [];
     for (const c of filtered) {
+        // Verificación final de pertenencia antes de disparar la API de Meta
+        if (Number(c.academiaId) !== numAcademyId || Number(c.sedeId) !== numSedeId || !c.academyName || !c.loginUrl) {
+            continue;
+        }
         const res = await sendWhatsAppMonthlyTemplate({
             phone: c.phone,
             firstName: c.firstName,
@@ -7723,13 +7955,14 @@ async function runWhatsAppRemindersForSede({ academiaId, sedeId, autoCfg, dryRun
             amount: c.amount,
             dueLabel: c.dueLabel,
             loginUrl: c.loginUrl,
+            stage: c.stage,
         });
         const status = res.ok ? 'sent' : 'failed';
         if (res.ok) sent++;
         else failed++;
         await supabase.from('whatsapp_reminder_logs').upsert({
-            academia_id: Number(academiaId),
-            sede_id: Number(sedeId),
+            academia_id: numAcademyId,
+            sede_id: numSedeId,
             student_id: c.studentId,
             student_name: c.studentName,
             phone: c.phone,
@@ -7743,13 +7976,13 @@ async function runWhatsAppRemindersForSede({ academiaId, sedeId, autoCfg, dryRun
             error_detail: res.ok ? null : String(res.error || 'Error enviando WhatsApp').slice(0, 300),
             sent_at: new Date().toISOString(),
         }, { onConflict: 'academia_id,student_id,cycle_key' });
-        results.push({ studentId: c.studentId, studentName: c.studentName, status, error: res.error || null });
+        results.push({ studentId: c.studentId, studentName: c.studentName, stage: c.stage, status, error: res.error || null });
     }
 
     return { mode: 'LIVE_API', eligible: filtered.length, alreadySent: alreadySentCount, sent, failed, results };
 }
 
-// Cron diario de recordatorios WhatsApp (09:30 hora de Chile · máximo 1 mensaje por alumno por ciclo)
+// Cron diario de recordatorios WhatsApp (09:30 hora de Chile · hasta 2 avisos por ciclo: -3 días y vencido)
 cron.schedule('30 9 * * *', async () => {
     if (!isWhatsAppCloudConfigured()) return;
     try {
@@ -7760,6 +7993,7 @@ cron.schedule('30 9 * * *', async () => {
             .eq('title', 'SYSTEM_AUTOMATION');
         for (const row of autoRows || []) {
             if (!row.academia_id || !row.sede_id || !row.body) continue;
+            if (isWhatsAppAcademyExcluded(row.academia_id)) continue;
             let cfg = null;
             try { cfg = JSON.parse(row.body); } catch { continue; }
             if (cfg?.whatsappMonthlyReminder !== true) continue;
@@ -7785,6 +8019,7 @@ app.get('/api/whatsapp/status', (req, res) => {
         configured: isConfigured,
         phoneId: process.env.WHATSAPP_PHONE_NUMBER_ID || 'Sin configurar',
         templateName: process.env.WHATSAPP_TEMPLATE_NAME || 'dp_recordatorio_mensualidad',
+        overdueTemplateName: process.env.WHATSAPP_OVERDUE_TEMPLATE_NAME || null,
         templateLang: process.env.WHATSAPP_TEMPLATE_LANG || 'es',
         mode: isConfigured ? 'PRODUCTION_API' : 'SIMULATION_MODE',
     });
@@ -7802,27 +8037,31 @@ app.get('/api/admin/whatsapp/summary', async (req, res) => {
             supabase.from('news').select('body').eq('title', 'SYSTEM_AUTOMATION').eq('academia_id', academiaId).eq('sede_id', sedeId).maybeSingle(),
             supabase.from('whatsapp_reminder_logs').select('*').eq('academia_id', academiaId).order('sent_at', { ascending: false }).limit(25),
         ]);
-        let autoCfg = { reminderDay: 5, whatsappMonthlyReminder: false, whatsappExcludeInactiveDays: 60 };
+        let autoCfg = { reminderDay: 5, patCycleMode: '30_days_from_first_payment', whatsappMonthlyReminder: false, whatsappExcludeInactiveDays: 60 };
         if (autoRow?.body) {
             try { autoCfg = { ...autoCfg, ...JSON.parse(autoRow.body) }; } catch { /* noop */ }
         }
-        const { brand, candidates, alreadySentCount } = await computeDueWhatsAppCandidates({ academiaId, sedeId, autoCfg, req });
+        const { brand, candidates, alreadySentCount, excludedAcademy } = await computeDueWhatsAppCandidates({ academiaId, sedeId, autoCfg });
         const samplePreview = candidates[0]?.preview || buildWhatsAppReminderPreview({
             firstName: 'Camila',
-            academyName: brand.name,
-            planName: 'Plan Mensual Full',
-            amount: 42000,
+            academyName: brand.name || 'Tu Academia',
+            planName: 'Plan Mensual',
+            amount: 40000,
             dueLabel: formatDueDateEsCL(DateTime.now().setZone('America/Santiago').plus({ days: 3 }).toISODate()),
-            loginUrl: brand.loginUrl,
+            loginUrl: brand.loginUrl || 'https://academias.dpsistemas.cl/acceso',
         });
 
         res.json({
             configured: isWhatsAppCloudConfigured(),
+            excludedAcademy: Boolean(excludedAcademy),
+            academyName: brand.name,
+            loginUrl: brand.loginUrl,
             templateName: process.env.WHATSAPP_TEMPLATE_NAME || 'dp_recordatorio_mensualidad',
+            overdueTemplateName: process.env.WHATSAPP_OVERDUE_TEMPLATE_NAME || null,
             templateLang: process.env.WHATSAPP_TEMPLATE_LANG || 'es',
             candidatesCount: candidates.length,
             alreadySentThisCycle: alreadySentCount,
-            candidates: candidates.slice(0, 15),
+            candidates: candidates.slice(0, 25),
             logs: logs || [],
             samplePreview,
         });
@@ -7836,16 +8075,19 @@ app.post('/api/admin/whatsapp/test', async (req, res) => {
         const academiaId = academyIdOr401(req, res);
         if (!academiaId) return;
         if (!isAdminRole(req.auth?.role)) return res.status(403).json({ error: 'Solo administradores.' });
+        const brand = await getDeterministicWhatsAppBrand(academiaId);
+        if (!brand || isWhatsAppAcademyExcluded(academiaId, brand.slug)) {
+            return res.status(403).json({ error: 'Esta academia está excluida del servicio WhatsApp de DP Academias.' });
+        }
         const phone = String(req.body?.phone || '').trim();
         if (!phone) return res.status(400).json({ error: 'Ingresa un número de WhatsApp para enviar la prueba.' });
-        const brand = await getAcademyBrand(academiaId, req);
         const sampleDue = formatDueDateEsCL(DateTime.now().setZone('America/Santiago').plus({ days: 3 }).toISODate());
         const result = await sendWhatsAppMonthlyTemplate({
             phone,
             firstName: String(req.body?.firstName || 'Prueba'),
             academyName: brand.name,
-            planName: String(req.body?.planName || 'Plan Mensual Full'),
-            amount: Number(req.body?.amount) || 42000,
+            planName: formatWhatsAppPlanName(req.body?.planName || 'Plan Mensual'),
+            amount: Number(req.body?.amount) || 40000,
             dueLabel: sampleDue,
             loginUrl: brand.loginUrl,
         });
@@ -7871,7 +8113,7 @@ app.post('/api/admin/whatsapp/run-reminders', async (req, res) => {
             .eq('academia_id', academiaId)
             .eq('sede_id', sedeId)
             .maybeSingle();
-        let autoCfg = { reminderDay: 5, whatsappMonthlyReminder: true, whatsappExcludeInactiveDays: 60 };
+        let autoCfg = { reminderDay: 5, patCycleMode: '30_days_from_first_payment', whatsappMonthlyReminder: true, whatsappExcludeInactiveDays: 60 };
         if (autoRow?.body) {
             try { autoCfg = { ...autoCfg, ...JSON.parse(autoRow.body) }; } catch { /* noop */ }
         }
@@ -7881,7 +8123,6 @@ app.post('/api/admin/whatsapp/run-reminders', async (req, res) => {
             autoCfg,
             dryRun: req.body?.dryRun === true,
             onlyStudentId: req.body?.studentId || null,
-            req,
         });
         res.json(summary);
     } catch (e) {

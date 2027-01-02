@@ -184,6 +184,7 @@ export default function PaymentsPanel({
   const [waTestPhone, setWaTestPhone] = useState('');
   const [waTestBusy, setWaTestBusy] = useState(false);
   const [waTestMsg, setWaTestMsg] = useState('');
+  const [waRunBusy, setWaRunBusy] = useState(false);
   const [showWaLogs, setShowWaLogs] = useState(false);
   const [showWaCandidates, setShowWaCandidates] = useState(false);
 
@@ -257,6 +258,32 @@ export default function PaymentsPanel({
       setWaTestMsg(err instanceof Error ? err.message : 'Error al probar WhatsApp.');
     } finally {
       setWaTestBusy(false);
+    }
+  };
+
+  const handleRunWaRemindersNow = async () => {
+    if (!apiUrl || waRunBusy || !waSummary || waSummary.candidatesCount <= 0) return;
+    const acLabel = waSummary.academyName || 'esta academia';
+    if (!window.confirm(`¿Enviar ${waSummary.candidatesCount} recordatorio(s) de WhatsApp de ${acLabel} ahora?`)) return;
+    setWaRunBusy(true);
+    setWaTestMsg('');
+    try {
+      const qs = sedeId ? `?sedeId=${encodeURIComponent(String(sedeId))}` : '';
+      const res = await fetch(`${apiUrl}/api/admin/whatsapp/run-reminders${qs}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dryRun: false }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'No se pudieron enviar los recordatorios.');
+      setWaTestMsg(
+        `✓ Envío completado (${acLabel}): ${data.sent ?? 0} enviados${data.failed ? `, ${data.failed} fallidos` : ''}.`
+      );
+      loadWaSummary();
+    } catch (err) {
+      setWaTestMsg(err instanceof Error ? err.message : 'Error al enviar recordatorios.');
+    } finally {
+      setWaRunBusy(false);
     }
   };
 
@@ -775,6 +802,20 @@ export default function PaymentsPanel({
                           </div>
                         )}
                       </div>
+                    )}
+
+                    {waSummary.candidatesCount > 0 && waSummary.configured && (
+                      <button
+                        type="button"
+                        className="pay-mp-btn"
+                        disabled={waRunBusy}
+                        onClick={handleRunWaRemindersNow}
+                        style={{ width: '100%' }}
+                      >
+                        {waRunBusy
+                          ? 'Enviando recordatorios…'
+                          : `Enviar avisos de hoy (${waSummary.candidatesCount})`}
+                      </button>
                     )}
 
                     <div className="pay-wa-test-row">

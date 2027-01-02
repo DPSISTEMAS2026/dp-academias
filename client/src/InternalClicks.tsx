@@ -103,6 +103,44 @@ type MpMetricsPayload = {
   academies: MpMetricsAcademy[];
 };
 
+type WaInternalItem = {
+  academiaId: number;
+  sedeId: number;
+  slug: string;
+  academyName: string;
+  sedeName: string;
+  loginUrl: string;
+  waEnabled: boolean;
+  candidatesCount: number;
+  pre3Count: number;
+  overdueCount: number;
+  alreadySentThisCycle: number;
+  monthSent: number;
+  estimatedUsdToday: number;
+  candidates: Array<{
+    studentId: string;
+    studentName: string;
+    planName: string;
+    amount: number;
+    dueLabel: string;
+    stage: string;
+    loginUrl: string;
+    preview: string;
+  }>;
+};
+
+type WaInternalPayload = {
+  configured: boolean;
+  templateName: string;
+  overdueTemplateName: string;
+  unitCostUsd: number;
+  totalToday: number;
+  estimatedUsdToday: number;
+  totalMonthSent: number;
+  estimatedUsdMonth: number;
+  items: WaInternalItem[];
+};
+
 const KEY_STORAGE = 'dp_interno_key';
 
 type Props = { apiUrl: string };
@@ -110,8 +148,11 @@ type Props = { apiUrl: string };
 export default function InternalClicks({ apiUrl }: Props) {
   const [key, setKey] = useState(() => sessionStorage.getItem(KEY_STORAGE) || '');
   const [draft, setDraft] = useState('');
-  const [tab, setTab] = useState<'academias' | 'mercadopago' | 'onboarding' | 'clicks'>('academias');
+  const [tab, setTab] = useState<'academias' | 'mercadopago' | 'whatsapp' | 'onboarding' | 'clicks'>('academias');
   const [mpMetrics, setMpMetrics] = useState<MpMetricsPayload | null>(null);
+  const [waInternal, setWaInternal] = useState<WaInternalPayload | null>(null);
+  const [waRunningTarget, setWaRunningTarget] = useState<string | null>(null);
+  const [waExpandedAc, setWaExpandedAc] = useState<number | null>(null);
   const [rows, setRows] = useState<ClickRow[]>([]);
   const [links, setLinks] = useState<OnboardingLink[]>([]);
   const [submissions, setSubmissions] = useState<OnboardingSubmission[]>([]);
@@ -208,12 +249,49 @@ export default function InternalClicks({ apiUrl }: Props) {
       .catch(() => {});
   };
 
+  const loadWaInternal = (secret: string) => {
+    return fetch(`${apiUrl}/api/internal/whatsapp/summary`, {
+      headers: { 'X-Internal-Key': secret },
+    })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = await res.json().catch(() => null);
+        if (data && Array.isArray(data.items)) setWaInternal(data);
+      })
+      .catch(() => {});
+  };
+
+  const handleRunInternalWa = async (academiaId?: number, label?: string, count?: number) => {
+    if (!key || waRunningTarget) return;
+    const scopeTxt = academiaId ? `${label || `Academia ${academiaId}`} (${count ?? 0} avisos)` : `TODAS las academias activas (${waInternal?.totalToday ?? 0} avisos)`;
+    if (!window.confirm(`¿Enviar recordatorios WhatsApp de ${scopeTxt} ahora?`)) return;
+    setWaRunningTarget(academiaId ? String(academiaId) : 'all');
+    setError('');
+    setNotice('');
+    try {
+      const res = await fetch(`${apiUrl}/api/internal/whatsapp/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Internal-Key': key },
+        body: JSON.stringify(academiaId ? { academiaId } : {}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'No se pudo ejecutar el envío.');
+      setNotice(`WhatsApp enviado: ${data.totalSent ?? 0} enviados${data.totalFailed ? `, ${data.totalFailed} fallidos` : ''}.`);
+      await loadWaInternal(key);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error al enviar WhatsApp.');
+    } finally {
+      setWaRunningTarget(null);
+    }
+  };
+
   const loadAll = (secret: string) => {
     loadClicks(secret)
       .then(() => Promise.all([
         loadOnboarding(secret),
         loadAcademies(secret),
         loadMpMetrics(secret),
+        loadWaInternal(secret),
       ]).catch((e) => setError(e instanceof Error ? e.message : 'Error cargando datos internos.')))
       .catch((err) => {
         setUnlocked(false);
@@ -451,6 +529,13 @@ export default function InternalClicks({ apiUrl }: Props) {
                   onClick={() => setTab('mercadopago')}
                 >
                   Mercado Pago ({mpMetrics?.totals.monthTxCount ?? 0} mes)
+                </button>
+                <button
+                  type="button"
+                  className={`dp-ob-tab${tab === 'whatsapp' ? ' is-active' : ''}`}
+                  onClick={() => setTab('whatsapp')}
+                >
+                  WhatsApp ({waInternal?.totalToday ?? 0} hoy)
                 </button>
                 <button
                   type="button"
@@ -858,6 +943,112 @@ export default function InternalClicks({ apiUrl }: Props) {
                   </div>
                 </section>
               </>
+            )}
+
+            {tab === 'whatsapp' && (
+              <section className="dp-ob-card">
+                <div className="dp-ob-card-head" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.8rem' }}>
+                  <div>
+                    <h2 className="dp-ob-step-title" style={{ margin: 0 }}>WhatsApp · Control Central DP Sistemas</h2>
+                    <span style={{ fontSize: '0.82rem', color: '#64748b' }}>
+                      Solo tú puedes disparar envíos manuales · Cron automático 09:30 Chile · Excluye demo, Alliance y admins
+                    </span>
+                  </div>
+                  {waInternal && waInternal.totalToday > 0 && waInternal.configured && (
+                    <button
+                      type="button"
+                      disabled={Boolean(waRunningTarget)}
+                      onClick={() => handleRunInternalWa()}
+                      className="dp-ob-btn dp-ob-btn-primary"
+                    >
+                      {waRunningTarget === 'all' ? 'Enviando…' : `Enviar todos los de hoy (${waInternal.totalToday})`}
+                    </button>
+                  )}
+                </div>
+
+                {waInternal && (
+                  <>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
+                      <div style={{ padding: '0.85rem 1rem', borderRadius: 12, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                        <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Por avisar hoy</div>
+                        <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#0f172a' }}>{waInternal.totalToday}</div>
+                      </div>
+                      <div style={{ padding: '0.85rem 1rem', borderRadius: 12, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                        <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Costo estimado hoy</div>
+                        <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#006970' }}>
+                          USD ${waInternal.estimatedUsdToday.toFixed(2)}
+                        </div>
+                      </div>
+                      <div style={{ padding: '0.85rem 1rem', borderRadius: 12, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                        <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Enviados este mes</div>
+                        <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#0f172a' }}>{waInternal.totalMonthSent}</div>
+                      </div>
+                      <div style={{ padding: '0.85rem 1rem', borderRadius: 12, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                        <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Costo mes actual</div>
+                        <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#0f172a' }}>
+                          USD ${waInternal.estimatedUsdMonth.toFixed(2)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+                      {waInternal.items.map((item) => {
+                        const expanded = waExpandedAc === item.academiaId;
+                        return (
+                          <div key={`${item.academiaId}-${item.sedeId}`} className="dp-ob-list-item">
+                            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem' }}>
+                              <div>
+                                <strong style={{ fontSize: '0.96rem', color: '#0f172a' }}>{item.academyName}</strong>
+                                <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: 2 }}>
+                                  <code>{item.loginUrl}</code> · Cron: <strong>{item.waEnabled ? 'Activo' : 'Off'}</strong> · Mes: {item.monthSent} enviados
+                                </div>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                                <span style={{ fontSize: '0.78rem', fontWeight: 800, color: item.candidatesCount > 0 ? '#006970' : '#64748b', background: '#f1f5f9', padding: '0.28rem 0.65rem', borderRadius: 999 }}>
+                                  {item.candidatesCount} hoy ({item.pre3Count} por vencer · {item.overdueCount} vencidos · USD ${item.estimatedUsdToday.toFixed(2)})
+                                </span>
+                                {item.candidatesCount > 0 && (
+                                  <button
+                                    type="button"
+                                    className="dp-ob-btn"
+                                    style={{ padding: '0.38rem 0.7rem', fontSize: '0.78rem' }}
+                                    onClick={() => setWaExpandedAc(expanded ? null : item.academiaId)}
+                                  >
+                                    {expanded ? 'Ocultar' : 'Ver lista'}
+                                  </button>
+                                )}
+                                {item.candidatesCount > 0 && waInternal.configured && (
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(waRunningTarget)}
+                                    onClick={() => handleRunInternalWa(item.academiaId, item.academyName, item.candidatesCount)}
+                                    className="dp-ob-btn dp-ob-btn-primary"
+                                    style={{ padding: '0.38rem 0.75rem', fontSize: '0.78rem' }}
+                                  >
+                                    {waRunningTarget === String(item.academiaId) ? 'Enviando…' : 'Enviar'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            {expanded && item.candidates.length > 0 && (
+                              <div style={{ marginTop: '0.65rem', paddingTop: '0.65rem', borderTop: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                                {item.candidates.map((c) => (
+                                  <div key={`${c.studentId}-${c.stage}`} style={{ fontSize: '0.8rem', color: '#334155', display: 'flex', justifyContent: 'space-between', gap: '0.6rem', flexWrap: 'wrap' }}>
+                                    <span><strong>{c.studentName}</strong> · {c.planName} (${c.amount.toLocaleString('es-CL')})</span>
+                                    <span style={{ color: c.stage === 'overdue' ? '#b91c1c' : '#0369a1', fontWeight: 700 }}>
+                                      {c.stage === 'overdue' ? 'Vencido' : 'Por vencer'} ({c.dueLabel})
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </section>
             )}
 
             {tab === 'clicks' && (

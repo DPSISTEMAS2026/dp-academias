@@ -8070,11 +8070,152 @@ app.get('/api/admin/whatsapp/summary', async (req, res) => {
     }
 });
 
+function isDpPlatformOperator(req) {
+    if (internalKeyOk(req)) return true;
+    const email = String(req.auth?.email || '').trim().toLowerCase();
+    return Boolean(isAdminRole(req.auth?.role) && (email === 'contacto@dpsistemas.cl' || email.endsWith('@dpsistemas.cl')));
+}
+
+app.get('/api/internal/whatsapp/summary', async (req, res) => {
+    if (!internalKeyOk(req)) return res.status(401).json({ error: 'No autorizado.' });
+    try {
+        const monthStartIso = DateTime.now().setZone('America/Santiago').startOf('month').toUTC().toISO();
+        const [{ data: academies }, { data: sedes }, { data: autoRows }, { data: monthLogs }] = await Promise.all([
+            supabase.from('academias').select('id, slug, name, custom_domain, status').order('id', { ascending: true }),
+            supabase.from('sedes').select('id, academia_id, name').order('id', { ascending: true }),
+            supabase.from('news').select('academia_id, sede_id, body').eq('title', 'SYSTEM_AUTOMATION'),
+            supabase.from('whatsapp_reminder_logs').select('academia_id, status, sent_at').eq('status', 'sent').gte('sent_at', monthStartIso),
+        ]);
+
+        const autoMap = new Map();
+        for (const r of autoRows || []) {
+            try { autoMap.set(`${r.academia_id}:${r.sede_id}`, JSON.parse(r.body)); } catch { /* noop */ }
+        }
+        const monthSentByAc = new Map();
+        for (const l of monthLogs || []) {
+            const k = Number(l.academia_id);
+            monthSentByAc.set(k, (monthSentByAc.get(k) || 0) + 1);
+        }
+
+        const items = [];
+        for (const ac of academies || []) {
+            if (isWhatsAppAcademyExcluded(ac.id, ac.slug)) continue;
+            const acSedes = (sedes || []).filter((s) => Number(s.academia_id) === Number(ac.id));
+            for (const s of acSedes) {
+                const autoCfg = {
+                    reminderDay: 5,
+                    patCycleMode: '30_days_from_first_payment',
+                    whatsappMonthlyReminder: false,
+                    whatsappExcludeInactiveDays: 60,
+                    ...(autoMap.get(`${ac.id}:${s.id}`) || {}),
+                };
+                const { brand, candidates, alreadySentCount } = await computeDueWhatsAppCandidates({
+                    academiaId: ac.id,
+                    sedeId: s.id,
+                    autoCfg,
+                });
+                const pre3Count = candidates.filter((c) => c.stage === 'pre3').length;
+                const overdueCount = candidates.filter((c) => c.stage === 'overdue').length;
+                const monthSent = monthSentByAc.get(Number(ac.id)) || 0;
+                items.push({
+                    academiaId: Number(ac.id),
+                    sedeId: Number(s.id),
+                    slug: ac.slug,
+                    academyName: brand.name,
+                    sedeName: s.name,
+                    loginUrl: brand.loginUrl,
+                    waEnabled: autoCfg.whatsappMonthlyReminder === true,
+                    candidatesCount: candidates.length,
+                    pre3Count,
+                    overdueCount,
+                    alreadySentThisCycle: alreadySentCount,
+                    monthSent,
+                    estimatedUsdToday: Number((candidates.length * 0.02).toFixed(2)),
+                    candidates: candidates.slice(0, 40),
+                });
+            }
+        }
+
+        const totalToday = items.reduce((a, x) => a + x.candidatesCount, 0);
+        const totalMonthSent = (monthLogs || []).length;
+        res.json({
+            configured: isWhatsAppCloudConfigured(),
+            templateName: process.env.WHATSAPP_TEMPLATE_NAME || 'dp_recordatorio_mensualidad',
+            overdueTemplateName: process.env.WHATSAPP_OVERDUE_TEMPLATE_NAME || 'dp_mensualidad_vencida',
+            unitCostUsd: 0.02,
+            totalToday,
+            estimatedUsdToday: Number((totalToday * 0.02).toFixed(2)),
+            totalMonthSent,
+            estimatedUsdMonth: Number((totalMonthSent * 0.02).toFixed(2)),
+            items,
+        });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/internal/whatsapp/run', async (req, res) => {
+    if (!internalKeyOk(req)) return res.status(401).json({ error: 'No autorizado.' });
+    try {
+        const targetAcademiaId = req.body?.academiaId ? Number(req.body.academiaId) : null;
+        const targetSedeId = req.body?.sedeId ? Number(req.body.sedeId) : null;
+        const dryRun = req.body?.dryRun === true;
+
+        if (targetAcademiaId && isWhatsAppAcademyExcluded(targetAcademiaId)) {
+            return res.status(403).json({ error: 'Academia excluida de DP Academias WhatsApp.' });
+        }
+
+        const [{ data: sedes }, { data: autoRows }] = await Promise.all([
+            supabase.from('sedes').select('id, academia_id, name'),
+            supabase.from('news').select('academia_id, sede_id, body').eq('title', 'SYSTEM_AUTOMATION'),
+        ]);
+        const autoMap = new Map();
+        for (const r of autoRows || []) {
+            try { autoMap.set(`${r.academia_id}:${r.sede_id}`, JSON.parse(r.body)); } catch { /* noop */ }
+        }
+
+        const targets = (sedes || []).filter((s) => {
+            if (isWhatsAppAcademyExcluded(s.academia_id)) return false;
+            if (targetAcademiaId && Number(s.academia_id) !== targetAcademiaId) return false;
+            if (targetSedeId && Number(s.id) !== targetSedeId) return false;
+            const cfg = autoMap.get(`${s.academia_id}:${s.id}`);
+            return targetAcademiaId ? true : cfg?.whatsappMonthlyReminder === true;
+        });
+
+        const results = [];
+        let totalSent = 0;
+        let totalFailed = 0;
+        for (const s of targets) {
+            const autoCfg = {
+                reminderDay: 5,
+                patCycleMode: '30_days_from_first_payment',
+                whatsappMonthlyReminder: true,
+                whatsappExcludeInactiveDays: 60,
+                ...(autoMap.get(`${s.academia_id}:${s.id}`) || {}),
+            };
+            const summary = await runWhatsAppRemindersForSede({
+                academiaId: s.academia_id,
+                sedeId: s.id,
+                autoCfg,
+                dryRun,
+            });
+            totalSent += summary.sent || 0;
+            totalFailed += summary.failed || 0;
+            results.push({ academiaId: s.academia_id, sedeId: s.id, ...summary });
+        }
+        res.json({ dryRun, totalSent, totalFailed, results });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
 app.post('/api/admin/whatsapp/test', async (req, res) => {
     try {
         const academiaId = academyIdOr401(req, res);
         if (!academiaId) return;
-        if (!isAdminRole(req.auth?.role)) return res.status(403).json({ error: 'Solo administradores.' });
+        if (!isDpPlatformOperator(req)) {
+            return res.status(403).json({ error: 'Solo DP Sistemas puede ejecutar envíos manuales de WhatsApp.' });
+        }
         const brand = await getDeterministicWhatsAppBrand(academiaId);
         if (!brand || isWhatsAppAcademyExcluded(academiaId, brand.slug)) {
             return res.status(403).json({ error: 'Esta academia está excluida del servicio WhatsApp de DP Academias.' });
@@ -8102,7 +8243,9 @@ app.post('/api/admin/whatsapp/run-reminders', async (req, res) => {
     try {
         const academiaId = academyIdOr401(req, res);
         if (!academiaId) return;
-        if (!isAdminRole(req.auth?.role)) return res.status(403).json({ error: 'Solo administradores.' });
+        if (!isDpPlatformOperator(req)) {
+            return res.status(403).json({ error: 'Solo DP Sistemas puede ejecutar envíos manuales de WhatsApp.' });
+        }
         const sedeId = await resolveSedeForAcademy(req, academiaId);
         if (!sedeId) return res.status(403).json({ error: 'Sede inválida.' });
 
@@ -8130,9 +8273,12 @@ app.post('/api/admin/whatsapp/run-reminders', async (req, res) => {
     }
 });
 
-// Send single WhatsApp message or template (legacy endpoint compatible)
+// Send single WhatsApp message or template (restringido exclusivamente a operador DP Sistemas)
 app.post('/api/whatsapp/send', async (req, res) => {
     try {
+        if (!isDpPlatformOperator(req)) {
+            return res.status(403).json({ error: 'Solo DP Sistemas puede ejecutar envíos manuales de WhatsApp.' });
+        }
         const { phone, message, studentName, amount, planName, dueDate } = req.body;
         if (!phone) {
             return res.status(400).json({ error: 'Número de teléfono es requerido' });
